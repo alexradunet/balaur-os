@@ -1,0 +1,34 @@
+# Answer file for Alpine's setup-alpine: the development VM's install, written down.
+# `vm/vm.sh install` serves it to the live ISO and prints the line to type there.
+# setup-alpine runs this file as a shell script (`. answers`), as root: keep it to plain
+# assignments. Template: `setup-alpine -c <file>` on any Alpine system.
+# Left out on purpose: the root and alex passwords. setup-alpine asks for them; they are secrets.
+
+# The serial console's keys come from the host terminal; the VM's own screen keeps the
+# kernel's default layout.
+KEYMAPOPTS=none
+HOSTNAMEOPTS=balaur
+# PLAN.md's device manager, stated rather than left to the default.
+DEVDOPTS=mdev
+INTERFACESOPTS="auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp
+hostname balaur
+"
+TIMEZONEOPTS="Europe/Bucharest"
+PROXYOPTS=none
+# The first mirror, the CDN: the same on every install, unlike "fastest" (-f).
+APKREPOSOPTS="-1"
+# -a: admin (the wheel group, and doas). -u: unlock the account.
+USEROPTS="-a -u -g audio,input,video,netdev alex"
+# Filled in by vm/vm.sh install with this machine's VM key (it lives outside the repository).
+USERSSHKEY="__VM_SSH_KEY__"
+# Development access to the VM: vm/vm.sh ssh, and the agent.
+SSHDOPTS=openssh
+# PLAN.md: BusyBox ntpd. Left out, setup-alpine skipped the question and set up no clock sync.
+NTPOPTS=busybox
+DISKOPTS="-m sys /dev/vda"
+LBUOPTS=none
+APKCACHEOPTS=none

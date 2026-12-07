@@ -9,8 +9,10 @@
 #   vm/vm.sh shot [file.png]  save the VM's display as a PNG (default vm/shots/<time>.png)
 #   vm/vm.sh ssh [cmd...]     ssh into the guest through the forwarded port
 #   vm/vm.sh qmp <cmd> [json] send one QMP command and print its reply
+#   vm/vm.sh install          serve vm/answers to the live ISO and print the line to type there
 # Put the Alpine *standard* x86_64 ISO at vm/alpine.iso; it is attached while it is there.
-# Settings: VM_MEM (8G), VM_CPUS (4), VM_DISK_SIZE (32G), VM_SSH_PORT (2222), VM_USER ($USER).
+# Settings: VM_MEM (8G), VM_CPUS (4), VM_DISK_SIZE (32G), VM_SSH_PORT (2222), VM_USER ($USER),
+# VM_ANSWERS_PORT (8099).
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 disk="$dir/balaur.qcow2"
@@ -26,6 +28,12 @@ ssh_port="${VM_SSH_PORT:-2222}"
 key="${XDG_STATE_HOME:-$HOME/.local/state}/balaur-os/vm_ed25519"
 
 die() { echo "vm: $*" >&2; exit 1; }
+
+ensure_key() {
+  [[ -f "$key" ]] && return
+  mkdir -p "$(dirname "$key")" && chmod 700 "$(dirname "$key")"
+  ssh-keygen -q -t ed25519 -N "" -C "balaur-os dev vm" -f "$key"
+}
 
 # One QMP exchange: read the greeting, enter command mode, send the command, print the
 # first reply that is not an event. QMP is JSON lines over the unix socket.
@@ -108,5 +116,20 @@ case "${1:-}" in
     exec ssh -p "$ssh_port" "${key_args[@]}" -o StrictHostKeyChecking=accept-new \
       -o UserKnownHostsFile="$dir/known_hosts" "${VM_USER:-$USER}@127.0.0.1" "$@" ;;
   qmp) shift; qmp "$@" ;;
-  *) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  install)
+    # QEMU's user-mode network shows the host's loopback to the guest as 10.0.2.2, so a
+    # server bound to 127.0.0.1 here is reachable from the VM and from nowhere else.
+    ensure_key
+    port="${VM_ANSWERS_PORT:-8099}"
+    serve="$(mktemp -d)"
+    trap 'rm -rf "$serve"' EXIT
+    pub="$(cat "$key.pub")"
+    sed "s|__VM_SSH_KEY__|$pub|" "$dir/answers" > "$serve/answers"
+    echo "Serving vm/answers (with this machine's VM key). At the live ISO, log in as root and type:"
+    echo
+    echo "  ERASE_DISKS=/dev/vda setup-alpine -f http://10.0.2.2:$port/answers"
+    echo
+    echo "It asks only for the root and alex passwords, then installs. Ctrl+C here when it is done."
+    python3 -m http.server --bind 127.0.0.1 --directory "$serve" "$port" ;;
+  *) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

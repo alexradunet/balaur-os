@@ -358,7 +358,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 ## Self-evolution, updates and rollback
 
-**Decision:** one git repository holds the whole system definition (balaur and screen source, `/etc`, Alpine's package list `/etc/apk/world`), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked `/etc` and package list, with the previous kernel kept bootable; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it.
+**Decision:** one git repository holds the whole system definition (balaur and screen source, `/etc`, Alpine's package list `/etc/apk/world`), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked `/etc` and package list, with the previous kernel kept bootable; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it. A fresh install is reproducible from Alpine's stock ISO plus a git-tracked setup-alpine answer file (`vm/answers`); we don't build our own ISO.
 
 **Learn: making change safe**
 
@@ -369,6 +369,8 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 - **Snapshot (copy-on-write)** — btrfs and qcow2 can freeze the whole disk's state in an instant, because the snapshot shares unchanged data and only new writes take space.
 - **Declarative vs imperative configuration** — imperative is a list of commands that got you here; declarative is a description of the end state the system rebuilds itself to match. Git-tracking `/etc` and `/etc/apk/world` moves Alpine a step toward declarative.
 - **Boot fallback** — keeping an older kernel and its files bootable, so a bad kernel can be undone from the boot menu.
+- **Answer file** — a list of answers for an installer's questions, so the same install can be repeated without typing. Alpine's `setup-alpine -f` reads one from a file or URL; `setup-alpine -c` writes a template. It is a shell script of plain assignments, run as root.
+- **apkovl (overlay)** — a `.apkovl.tar.gz` archive of configuration files that Alpine's initramfs lays over the live system at boot. It is the mechanism behind lbu, and a way to configure a stock ISO without rebuilding it.
 
 ### Mechanisms
 
@@ -381,6 +383,9 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 | Alpine lbu (diskless mode) | Alpine-native | System runs from RAM; changes persist only after `lbu commit`, a natural try-then-keep | Unusual workflow for development | Worth an experiment |
 | RAUC A/B images | Industrial | Signed, atomic whole-image updates | Needs an image build host; fights on-device evolution | No: we evolve on the device, on Alpine as shipped |
 | NixOS generations | Mature | Best rollback of all | Different base distribution | Not with Alpine |
+| Stock ISO + setup-alpine answer file | Alpine-native | One small git-tracked file repeats the install; the ISO stays as shipped; `ERASE_DISKS` skips the erase prompt; only the passwords stay interactive | Covers the install only, not packages added later (those live in `/etc/apk/world`); the VM's file also installs openssh for development access | **Choose** |
+| Stock ISO + apkovl on boot media | Alpine-native | Configures the live system with no network to a host, for real hardware | We write the overlay and its first-boot script; the `apkovl=` boot option is *(unverified detail)* | Later: first install on real hardware |
+| Custom ISO (Alpine's mkimage.sh with our profile) | Alpine's own tool *(unverified detail)* | Fully offline install with our packages and firmware | An image build step; repackages Alpine's ISO, against the as-shipped rule | No, unless offline installs become a real need |
 
 ### The change loop the agent follows
 
@@ -454,6 +459,7 @@ The real reasons to prefer Rust are one toolchain for the agent, trivial static 
 | Layer | v0 choice | Proven fallback |
 | --- | --- | --- |
 | Base | Alpine Linux (musl) | Debian minbase (glibc) |
+| Install | Stock ISO + setup-alpine answer file | apkovl on boot media |
 | Init and supervision | BusyBox init + OpenRC | runit |
 | Device manager | mdev | mdevd, then eudev |
 | Agent and sessions | balaur, a pi-style agent with its own PTY runtime (Rust, ours) | tmux |
@@ -476,6 +482,7 @@ The real reasons to prefer Rust are one toolchain for the agent, trivial static 
 - [ ] **NVIDIA desktop:** confirm simpledrm gives a usable picture on the RTX 5060 Ti at the firmware's resolution (and that Alpine's linux-lts has simpledrm enabled, *unverified*). Optionally test whether Alpine's nouveau drives the display.
 - [ ] **Default model** for balaur.
 - [ ] **tmux:** keep it installed long-term, or remove it once balaur is stable.
+- [ ] **openssh:** the development VM installs it for access. Keep it on the device too (remote access, screen over SSH), or keep it VM-only.
 
 ## Adversarial review, Dec 7, 2026
 
@@ -501,3 +508,4 @@ A multi-source review checked whether each choice is the most minimal option tha
 - HarfRust and rustybuzz deprecation
 - yaft-drm, opalterm
 - Claude Code setup, openai/codex
+- Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
