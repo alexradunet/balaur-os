@@ -101,7 +101,7 @@ Verdict
 Alpine Linux (musl, BusyBox, apk)
 Long-running; widely used as a container base
 Tiny; apk on the device; Rust/cargo packaged; diskless RAM mode
-glibc-only binaries need workarounds; NVIDIA is not officially supported (kernel-side display only, see Hardware extras)
+glibc-only binaries need workarounds; no NVIDIA driver packaged for Blackwell (the RTX 5060 Ti runs on simpledrm, see Hardware extras)
 Choose for v0
 Buildroot
 Industrial; Home Assistant OS is built on it
@@ -569,7 +569,7 @@ Hardware extras in the image
 • wireless-regdb, so Wi-Fi uses the channels legal in Romania.
 • Firmware for the Wi-Fi and Ethernet chips of the machines you own.
 • USB tethering drivers (cdc_ether, cdc_ncm, rndis_host): no firmware needed, the day-one way online when Wi-Fi isn't working yet.
-• NVIDIA RTX 5060 Ti (Blackwell): an unproven target. Blackwell is supported only by NVIDIA's open kernel modules (MIT/GPLv2 source, including nvidia-drm and nvidia-modeset), which Alpine does not package for its kernel; nvidia-src in Alpine testing is old. Budget for building the modules from source against linux-lts on every kernel update, plus GSP firmware whose version matches the modules exactly. Only kernel-side KMS (dumb buffers, which is all screen needs) is in reach: NVIDIA's GL, Vulkan and CUDA userspace is closed and built for glibc. Until a working console is shown, use simpledrm from the firmware framebuffer, or the integrated GPU if the machine has one.
+• NVIDIA RTX 5060 Ti (Blackwell): runs on simpledrm, the kernel's generic driver that reuses the framebuffer UEFI already set up. That is all screen needs: a picture it can draw into with the CPU. We do not build NVIDIA's open kernel modules (Alpine doesn't package them for its kernel, so it would break the base rule), and NVIDIA's GL, Vulkan and CUDA userspace is closed and glibc-only anyway. Limits of simpledrm: the resolution is whatever the firmware picked, there is no mode switching or refresh-rate control, only the output the firmware lit up works, and there is no GPU acceleration. Nouveau, which ships in Alpine's kernel, may gain Blackwell display support with linux-firmware-nvidia (unverified); if it does, it is allowed under the base rule and can be tried. If nouveau loads and breaks the picture, keep it from loading with a modprobe blacklist entry.
 • Wi-Fi passwords live in /etc/wpa_supplicant/wpa_supplicant.conf, mode 600, outside the git-tracked config.
 Self-evolution, updates and rollback
 Decision: one git repository holds the whole system definition (balaur and screen source, /etc, Alpine's package list /etc/apk/world), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked /etc and package list, with the previous kernel kept bootable; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it.
@@ -785,11 +785,11 @@ Open decisions
 [ ] Text: fontdue or FreeType + HarfBuzz — decide after the first render test in the VM.
 [ ] Input: raw evdev or libinput for the pointer — decide when moving onto a laptop with a touchpad. (Keyboard is settled: evdev + xkbcommon.)
 [ ] Rollback on real hardware: start with A/B binaries + git; add btrfs snapshots (written-down manual layout) or Alpine diskless mode only if that misses a real failure.
-[ ] NVIDIA desktop: build the open kernel modules against Alpine's kernel with version-matched GSP firmware, and confirm nvidia-drm (or simpledrm) gives a KMS console on the RTX 5060 Ti. If it doesn't, this machine runs Debian minbase or stays on simpledrm.
+[ ] NVIDIA desktop: confirm simpledrm gives a usable picture on the RTX 5060 Ti at the firmware's resolution (and that Alpine's linux-lts has simpledrm enabled, unverified). Optionally test whether Alpine's nouveau drives the display.
 [ ] Default model for balaur,.
 [ ] Keep tmux installed long-term, or remove it once balaur is stable.
 Adversarial review, Dec 7, 2026
-A multi-source review checked whether each choice is the most minimal option that still works. Nothing was run on Alpine; conclusions come from docs and source reading. Changes made from it: keyboard input moved to evdev + xkbcommon (VT input only as a bootstrap); the RTX 5060 Ti marked unproven, with the module build and firmware matching budgeted; the "cargo alone" claim removed and build-base added; btrfs deferred behind A/B binaries + git; gcompat dropped from v0 and Claude Code installed from its apk repository; balaur starts with bash as its only tool.
+A multi-source review checked whether each choice is the most minimal option that still works. Nothing was run on Alpine; conclusions come from docs and source reading. Changes made from it: keyboard input moved to evdev + xkbcommon (VT input only as a bootstrap); the RTX 5060 Ti moved to simpledrm (no NVIDIA module build, per the Alpine-as-shipped rule); the "cargo alone" claim removed and build-base added; btrfs deferred behind A/B binaries + git; gcompat dropped from v0 and Claude Code installed from its apk repository; balaur starts with bash as its only tool.
 Confirmed: alacritty_terminal over libghostty-vt for v0; a custom screen over kmscon on an mdev base.
 Not yet checked (neither confirmed nor refuted): Alpine against the other bases, OpenRC supervise-daemon, mdev + libudev-zero; all of networking and time (wpa_supplicant vs iwd, BusyBox ntpd with a badly wrong clock); fontdue, drm-rs, rustix, alacritty_terminal's API stability and kitty keyboard support; the RAM, disk and time cost of on-device cargo build --release; Alpine diskless mode, etckeeper, seatd.
 Sources
