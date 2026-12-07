@@ -390,7 +390,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 ### The change loop the agent follows
 
 1. Commit the current state, so there is a known-good point.
-2. Edit source or config, then build on the device with `cargo build --release`.
+2. Edit source or config, then build on the device with `cargo build --release`. The binary lands in `target/x86_64-alpine-linux-musl/release/` (see `.cargo/config.toml`).
 3. Install the new binary beside the old one (`screen.next` next to `screen`), never over it.
 4. The supervisor starts the new binary; if it exits or fails its health check within 10 seconds, the old one starts again.
 5. Keep the change with a commit on success; `git revert` and report on failure.
@@ -404,7 +404,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 ## Language and agent runtimes
 
-**Decision:** Rust for both programs. Every library chosen above has a Rust binding or is written in Rust, and memory safety matters in a root process that an agent edits. We build with the rustc Alpine ships, whose target is `x86_64-alpine-linux-musl`, and link every binary statically (`+crt-static`, set once in the repository's `.cargo/config.toml`). Alpine's rustc links dynamically by default. Static linking means a new `screen.next` depends on the kernel alone, so an `apk upgrade` between builds can't break the A/B swap. "Rust" does not mean "cargo alone": ring (under rustls) and libxkbcommon contain C, so the device always carries a C compiler (`build-base`) next to rustc. screen's static build links `libxkbcommon-static`, which Alpine packages; that the xkbcommon crate links it statically without extra work is *(unverified)*.
+**Decision:** Rust for both programs. Every library chosen above has a Rust binding or is written in Rust, and memory safety matters in a root process that an agent edits. We build with the rustc Alpine ships, whose target is `x86_64-alpine-linux-musl`, and link every binary statically (`+crt-static`, set once in the repository's `.cargo/config.toml`, which also names the target so proc-macros such as serde's derive still build). Alpine's rustc links dynamically by default. Static linking means a new `screen.next` depends on the kernel alone, so an `apk upgrade` between builds can't break the A/B swap. "Rust" does not mean "cargo alone": ring (under rustls) and libxkbcommon contain C, so the device always carries a C compiler (`build-base`) next to rustc. screen's static build links `libxkbcommon-static`, which Alpine packages; that the xkbcommon crate links it statically without extra work is *(unverified)*.
 
 **Learn: building software for this OS**
 
