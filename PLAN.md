@@ -75,7 +75,7 @@ Package names are Alpine's, approximately; check with `apk search` before relyin
 | `ifupdown-ng`, `wpa_supplicant`, `wireless-regdb` | Network configuration and Wi-Fi | The agent needs the internet |
 | `ca-certificates` | Trusted HTTPS roots (the clock comes from BusyBox ntpd) | HTTPS fails without both |
 | `bash`, `git` | Shell for the agent; history of every change | Claude Code needs bash; rollback needs git |
-| `rust`, `cargo`, `build-base` | Compiler, build tool, and a C compiler with musl headers | Self-evolution rebuilds balaur and screen on the device; ring (the TLS crypto under rustls) and xkbcommon need a C toolchain to build |
+| `rust`, `cargo`, `build-base` | Compiler, build tool, and a C compiler with musl headers | Self-evolution rebuilds balaur and screen on the device; ring (the TLS crypto under rustls) and xkbcommon need a C toolchain to build; screen's static build also needs `libxkbcommon-static` |
 | balaur, screen, the agent | Our two programs; balaur is the agent | The point of the OS |
 
 ## Base system, init and device manager
@@ -404,12 +404,13 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 ## Language and agent runtimes
 
-**Decision:** Rust for both programs. Every library chosen above has a Rust binding or is written in Rust, Rust builds static musl binaries, and memory safety matters in a root process that an agent edits. "Rust" does not mean "cargo alone": ring (under rustls) and libxkbcommon contain C, so the device always carries a C compiler (`build-base`) next to rustc.
+**Decision:** Rust for both programs. Every library chosen above has a Rust binding or is written in Rust, and memory safety matters in a root process that an agent edits. We build with the rustc Alpine ships, whose target is `x86_64-alpine-linux-musl`, and link every binary statically (`+crt-static`, set once in the repository's `.cargo/config.toml`). Alpine's rustc links dynamically by default. Static linking means a new `screen.next` depends on the kernel alone, so an `apk upgrade` between builds can't break the A/B swap. "Rust" does not mean "cargo alone": ring (under rustls) and libxkbcommon contain C, so the device always carries a C compiler (`build-base`) next to rustc. screen's static build links `libxkbcommon-static`, which Alpine packages; that the xkbcommon crate links it statically without extra work is *(unverified)*.
 
 **Learn: building software for this OS**
 
 - **Toolchain** — the compiler, linker and build tool together. For Rust: rustc, a linker and cargo.
-- **Target triple** — the name for "which CPU, which OS, which libc" a binary is built for. Ours is `x86_64-unknown-linux-musl`.
+- **Target triple** — the name for "which CPU, which OS, which libc" a binary is built for. Ours is `x86_64-alpine-linux-musl`, Alpine's own name for x86-64 Linux with musl and the only one its rustc carries. Upstream's `x86_64-unknown-linux-musl` would need rustup, which the as-shipped rule rules out.
+- **crt-static** — the Rust flag that links the C library (musl) into the binary instead of loading it at start. On, the result is a "static-pie": a self-contained binary that can still be loaded at a random address.
 - **Crate** — a Rust package. cargo downloads crates, builds them and links them into your binary.
 - **FFI and bindings** — FFI (foreign function interface) is how Rust calls code written in C or Zig. A binding crate wraps such a library so it feels like Rust, but the C code still has to be built and linked.
 - **"Pure Rust"** — a crate with no C underneath: it builds with cargo alone and links statically without surprises.
@@ -421,7 +422,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 | Option | For | Against | Verdict |
 | --- | --- | --- | --- |
-| Rust | drm-rs, xkbcommon, libghostty-vt and harfrust crates all exist; static musl builds; herdr-core is a Rust reference; agents write it well | Slow builds on small machines; steeper for you than Go | **Choose** |
+| Rust | drm-rs, xkbcommon, libghostty-vt and harfrust crates all exist; static musl builds with one flag; herdr-core is a Rust reference; agents write it well | Slow builds on small machines; steeper for you than Go | **Choose** |
 | Go | You are learning it; quickest to write; static binaries; mature PTY package (creack/pty); libghostty Go bindings exist | libghostty and xkbcommon need cgo, losing Go's easy static builds; thinner DRM and input libraries *(unverified)* | Viable for balaur alone, not for screen |
 | C# with NativeAOT | Your strongest language | Large toolchain; little DRM or input ecosystem *(unverified)* | No |
 | Zig | libghostty's native language; small binaries | Young language, still changing; agents less fluent | No |
@@ -509,3 +510,4 @@ A multi-source review checked whether each choice is the most minimal option tha
 - yaft-drm, opalterm
 - Claude Code setup, openai/codex
 - Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
+- Alpine 3.25 rust 1.100.1 on the development VM: host target `x86_64-alpine-linux-musl`, dynamic by default, `static-pie linked` with `+crt-static` (test builds); `apk search` lists `libxkbcommon-static`

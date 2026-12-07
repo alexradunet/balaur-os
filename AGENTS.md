@@ -25,7 +25,7 @@ These come from PLAN.md. Apply them when suggesting libraries, packages or desig
 3. **Build what defines the OS, borrow the rest.** Custom code is for balaur and screen only. Fonts, keyboard layouts, Wi-Fi, DHCP and time sync are borrowed.
 4. **Older, heavily tested wins ties.**
 5. **Terminal-only.** No display server, compositor or web engine in the base.
-6. **Rust-first, not Rust-only.** Everything we write is Rust, targeting `x86_64-unknown-linux-musl`. C dependencies (ring, libxkbcommon) are accepted where no mature pure-Rust option exists; the device carries `build-base`.
+6. **Rust-first, not Rust-only.** Everything we write is Rust, built with Alpine's own rustc (target `x86_64-alpine-linux-musl`; no rustup) and linked statically (`+crt-static`, in `.cargo/config.toml`; don't remove it). C dependencies (ring, libxkbcommon) are accepted where no mature pure-Rust option exists; the device carries `build-base`.
 7. **No D-Bus, no systemd, no udev** in the base unless a decision in PLAN.md changes that.
 
 The six decision criteria (minimal, simple, capable, self-evolvable, agent-legible, terminal-only) are defined in PLAN.md's first section.

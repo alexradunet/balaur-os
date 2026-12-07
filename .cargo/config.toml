@@ -1,0 +1,7 @@
+# Every binary we build for Balaur OS links musl statically, so a new balaur or screen
+# installed beside the old one depends on the kernel alone, never on the system's libraries
+# (PLAN.md, "Language and agent runtimes"). Alpine's rustc builds for x86_64-alpine-linux-musl
+# and links dynamically by default. The flag applies to that target only: builds on other
+# hosts are unchanged.
+[target.x86_64-alpine-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static"]
