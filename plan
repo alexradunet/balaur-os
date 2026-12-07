@@ -25,6 +25,7 @@ Terminal-only
 No display server, compositor or web engine in the base
 Does it run without Wayland, X11 or a browser?
 Rule of thumb: build what defines the OS (balaur, screen); borrow what is solved and boring (fonts, keyboard layouts, Wi-Fi, DHCP, time sync).
+Base rule: Alpine as shipped. We take Alpine's packages, kernel, initramfs, init scripts and defaults and build on top; we never rebuild or replace anything Alpine already packages. Our own work starts above the login prompt.
 Pareto rule: if something already in the image covers about 80% of a need, use it and stop. Add a bigger or newer component only when a real need appears in use, not in advance. Fewer parts means less for the agent and the core to juggle, and a smaller system the agent can fully understand.
 Architecture
 balaur is the agent: it talks to the model, works through terminals it owns, and keeps both its conversation and those terminals alive across restarts. screen is only its window, so the agent can rebuild the UI freely.
@@ -79,7 +80,7 @@ balaur, screen, the agent
 Our two programs; balaur is the agent
 The point of the OS
 Base system, init and device manager
-Decision: Alpine Linux with its own defaults (BusyBox init + OpenRC, mdev, ifupdown-ng). Alpine is the only small base that keeps a package manager on the device, which the agent needs to evolve the system without a build host.
+Decision: Alpine Linux as shipped, with its own defaults (linux-lts kernel, mkinitfs, BusyBox init + OpenRC, mdev, ifupdown-ng). Alpine is the only small base that keeps a package manager on the device, which the agent needs to evolve the system without a build host. We build on top of it, not underneath it.
 • Learn: distributions, libc, init and devices
     ◦ Kernel vs distribution — "Linux" is only the kernel. A distribution adds the userspace programs, a package manager and default settings around it.
     ◦ Userspace — everything that runs outside the kernel: the shell, tools, daemons, your apps.
@@ -106,7 +107,7 @@ Buildroot
 Industrial; Home Assistant OS is built on it
 Smallest, reproducible single image, total control
 No package manager on device: every agent change means a full rebuild on a host
-Later, for a frozen release image
+No: we build on Alpine as shipped
 Void Linux (musl or glibc, runit)
 Mature, smaller community
 runit supervision; glibc variant if needed
@@ -122,11 +123,6 @@ Mature
 Atomic generations give the best rollback; declarative config the agent can edit
 Large, opaque closure; the opposite of minimal
 Alternative if rollback outranks minimalism
-Linux From Scratch 13
-Educational
-You learn every piece
-systemd-only since 13.0; no update path
-Read it, don't run it
 Init and supervision
 Option
 Maturity
@@ -620,7 +616,7 @@ RAUC A/B images
 Industrial
 Signed, atomic whole-image updates
 Needs an image build host; fights on-device evolution
-Later, for frozen releases
+No: we evolve on the device, on Alpine as shipped
 NixOS generations
 Mature
 Best rollback of all
