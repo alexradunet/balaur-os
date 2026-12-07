@@ -1,0 +1,43 @@
+{
+  "place": "none",
+  "title": "Balaur OS cockpit",
+  "palette": [
+    {
+      "title": "Balaur OS: toggle the cockpit",
+      "command": "layout.toggle",
+      "args": { "id": "dash" },
+      "words": "cockpit dashboard hide show",
+      "group": "Balaur OS"
+    },
+    {
+      "title": "Balaur OS: boot the VM, or show its console",
+      "command": "balaur-cockpit.vm",
+      "words": "qemu alpine start serial console power",
+      "group": "Balaur OS"
+    },
+    {
+      "title": "Balaur OS: shut the VM down (power button)",
+      "command": "balaur-cockpit.stop",
+      "words": "qemu poweroff acpi halt",
+      "group": "Balaur OS"
+    },
+    {
+      "title": "Balaur OS: snapshot the running VM",
+      "command": "balaur-cockpit.snap",
+      "words": "qemu savevm rollback qcow2",
+      "group": "Balaur OS"
+    },
+    {
+      "title": "Balaur OS: show the VM's display",
+      "command": "balaur-cockpit.shot",
+      "words": "qemu screen screendump framebuffer screenshot",
+      "group": "Balaur OS"
+    },
+    {
+      "title": "Balaur OS: read PLAN.md",
+      "command": "balaur-cockpit.plan",
+      "words": "plan decisions learn glossary",
+      "group": "Balaur OS"
+    }
+  ]
+}

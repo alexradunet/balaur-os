@@ -11,6 +11,11 @@ Balaur OS is a minimal, terminal-only operating system for a coding agent: Alpin
 
 **Status:** planning. There is no code yet. [PLAN.md](PLAN.md) is the source of truth for every technology decision; read it before proposing or changing anything.
 
+## Development environment (host side, not part of the OS)
+
+- `vm/vm.sh` runs the development VM: Alpine under QEMU with UEFI. Its serial console is on the terminal that runs it. It also covers snapshots, screenshots (`shot`), `ssh` and raw `qmp`. Run it with no arguments for usage. Disks and the ISO are git-ignored.
+- `herdr/` is a Herdr cockpit for this project, installed with `scripts/herdr.sh install`. See [herdr/README.md](herdr/README.md). To drive the VM from an agent, use the console terminal through `hc read` / `hc send` / `hc wait`, and use `vm/vm.sh` for everything else.
+
 ## Rules that decide every choice
 
 These come from PLAN.md. Apply them when suggesting libraries, packages or designs.

@@ -1,0 +1,5 @@
+# The development VM's disks, installer and screenshots: large, and rebuilt by vm/vm.sh.
+vm/*.qcow2
+vm/*.iso
+vm/known_hosts
+vm/shots/

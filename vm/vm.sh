@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# The development VM: Alpine under QEMU with UEFI, its serial console on this terminal.
+#   vm/vm.sh run              boot it (creates the disk and UEFI variables on first run)
+#   vm/vm.sh stop             press the power button (ACPI); the guest shuts down cleanly
+#   vm/vm.sh kill             pull the plug (QMP quit)
+#   vm/vm.sh snap [name]      save a snapshot of the running VM (disk, RAM, devices)
+#   vm/vm.sh snaps            list snapshots
+#   vm/vm.sh restore <name>   go back to a snapshot (the VM must be running)
+#   vm/vm.sh shot [file.png]  save the VM's display as a PNG (default vm/shots/<time>.png)
+#   vm/vm.sh ssh [cmd...]     ssh into the guest through the forwarded port
+#   vm/vm.sh qmp <cmd> [json] send one QMP command and print its reply
+# Put the Alpine *standard* x86_64 ISO at vm/alpine.iso; it is attached while it is there.
+# Settings: VM_MEM (8G), VM_CPUS (4), VM_DISK_SIZE (32G), VM_SSH_PORT (2222), VM_USER ($USER).
+set -euo pipefail
+dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+disk="$dir/balaur.qcow2"
+vars="$dir/OVMF_VARS.qcow2"
+iso="$dir/alpine.iso"
+# Sockets live in the runtime folder: unix socket paths must stay under 108 bytes.
+sock="${VM_QMP_SOCK:-${XDG_RUNTIME_DIR:-/tmp}/balaur-os/qmp.sock}"
+mkdir -p "$(dirname "$sock")"
+code=/usr/share/OVMF/OVMF_CODE_4M.fd
+vars_template=/usr/share/OVMF/OVMF_VARS_4M.fd
+ssh_port="${VM_SSH_PORT:-2222}"
+# The VM's own SSH key lives outside the repository (secrets never go in it).
+key="${XDG_STATE_HOME:-$HOME/.local/state}/balaur-os/vm_ed25519"
+
+die() { echo "vm: $*" >&2; exit 1; }
+
+# One QMP exchange: read the greeting, enter command mode, send the command, print the
+# first reply that is not an event. QMP is JSON lines over the unix socket.
+qmp() { # <execute> [arguments json]
+  [[ -S "$sock" ]] || die "not running (no $sock)"
+  local args="${2:-}" payload line
+  [[ -n "$args" ]] || args='{}'
+  payload="$(jq -nc --arg e "$1" --argjson a "$args" '{execute: $e, arguments: $a}')"
+  coproc Q { socat - "UNIX-CONNECT:$sock" 2>/dev/null; }
+  # Bash forgets the coprocess's fds once it exits; keep our own copies.
+  exec {qin}<&"${Q[0]}" {qout}>&"${Q[1]}"
+  read -r -t 5 line <&"$qin" || die "QMP did not greet"
+  echo '{"execute":"qmp_capabilities"}' >&"$qout"
+  read -r -t 5 line <&"$qin" || die "QMP did not accept capabilities"
+  echo "$payload" >&"$qout"
+  while read -r -t 600 line <&"$qin"; do
+    [[ "$line" == *'"event"'* ]] && continue
+    break
+  done
+  exec {qout}>&- {qin}<&-
+  kill "$Q_PID" 2>/dev/null || true
+  printf '%s\n' "$line"
+  [[ "$line" != *'"error"'* ]]
+}
+
+# The human monitor through QMP: savevm/loadvm/info have no plain QMP twin that is as simple.
+# HMP reports failure as text in "return", so any text there is an error.
+hmp() {
+  local out text
+  out="$(qmp human-monitor-command "$(jq -nc --arg c "$1" '{"command-line": $c}')")" || die "$out"
+  text="$(jq -r '.return // empty' <<<"$out")"
+  [[ -z "$text" || "${2:-}" == print ]] || die "$text"
+  printf '%s' "$text"
+}
+
+case "${1:-}" in
+  run)
+    [[ -r /dev/kvm && -w /dev/kvm ]] || die "/dev/kvm is not usable by $USER"
+    [[ ! -S "$sock" ]] || ! socat -T1 - "UNIX-CONNECT:$sock" </dev/null >/dev/null 2>&1 \
+      || die "already running ($sock answers)"
+    [[ -f "$disk" ]] || qemu-img create -q -f qcow2 "$disk" "${VM_DISK_SIZE:-32G}"
+    # The UEFI variables as qcow2, not raw: savevm refuses to run while any writable drive
+    # cannot hold a snapshot, and the variables flash is a writable drive.
+    [[ -f "$vars" ]] || qemu-img convert -f raw -O qcow2 "$vars_template" "$vars"
+    cd_args=()
+    if [[ -f "$iso" ]]; then
+      cd_args=(-drive "if=none,id=cd,media=cdrom,readonly=on,file=$iso" -device ide-cd,drive=cd,bootindex=1)
+    fi
+    rm -f "$sock"
+    exec qemu-system-x86_64 \
+      -name balaur-os -machine q35,accel=kvm -cpu host \
+      -smp "${VM_CPUS:-4}" -m "${VM_MEM:-8G}" \
+      -drive "if=none,id=hd,format=qcow2,file=$disk" -device virtio-blk-pci,drive=hd,bootindex=0 \
+      -drive "if=pflash,format=raw,readonly=on,file=$code" \
+      -drive "if=pflash,format=qcow2,file=$vars" \
+      "${cd_args[@]}" \
+      -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22" \
+      -display none -serial mon:stdio \
+      -qmp "unix:$sock,server=on,wait=off" ;;
+  stop) qmp system_powerdown >/dev/null && echo "power button pressed" ;;
+  kill) qmp quit >/dev/null; echo "stopped" ;;
+  snap)
+    name="${2:-snap-$(date +%Y%m%d-%H%M%S)}"
+    hmp "savevm $name" >/dev/null && echo "saved $name" ;;
+  snaps)
+    if [[ -S "$sock" ]] && hmp "info snapshots" print 2>/dev/null; then echo
+    elif [[ -f "$disk" ]]; then qemu-img snapshot -U -l "$disk"
+    else die "no disk yet"; fi ;;
+  restore)
+    [[ -n "${2:-}" ]] || die "which snapshot? (vm/vm.sh snaps)"
+    hmp "loadvm $2" >/dev/null && echo "restored $2" ;;
+  shot)
+    file="${2:-$dir/shots/$(date +%Y%m%d-%H%M%S).png}"
+    mkdir -p "$(dirname "$file")"
+    file="$(cd "$(dirname "$file")" && pwd)/$(basename "$file")"
+    qmp screendump "$(jq -nc --arg f "$file" '{filename: $f, format: "png"}')" >/dev/null && echo "$file" ;;
+  ssh)
+    shift
+    key_args=(); [[ -f "$key" ]] && key_args=(-i "$key" -o IdentitiesOnly=yes)
+    exec ssh -p "$ssh_port" "${key_args[@]}" -o StrictHostKeyChecking=accept-new \
+      -o UserKnownHostsFile="$dir/known_hosts" "${VM_USER:-$USER}@127.0.0.1" "$@" ;;
+  qmp) shift; qmp "$@" ;;
+  *) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
