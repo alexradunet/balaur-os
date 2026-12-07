@@ -291,12 +291,6 @@ Rules that keep it safe
 • Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
 • The session log is append-only, so a crash or restart resumes mid-task.
 • v0 needs no screen: balaur's chat runs as a line-based prompt on the plain Linux console.
-Runs anywhere Alpine runs
-balaur must also run headless in a plain Alpine container (docker run -it alpine), with nothing added for it. This is a constraint on how balaur is written, not a second product: it keeps balaur a plain program, and it makes development faster, because balaur can be built and tried in a container on any machine before the VM boots, and its tests can run in CI without a VM. Three habits keep it true, and none adds code:
-• balaur assumes nothing about the machine below it: no OpenRC, DRM, evdev, mdev or particular tty. Those belong to screen and the system services.
-• Its chat reads stdin and writes stdout, so the same binary works on the Linux console and in a container terminal.
-• Its state (session log, extensions, skills) lives under one directory, given by BALAUR_HOME, so a container can mount it as a volume and keep it.
-Out of scope for v0: a network client API, authentication, and hosting on cloud platforms. The A/B supervisor and rollback are device features and don't run in the container.
 • Sub-agents are balaur processes by default. balaur may propose Claude Code or Codex when a task fits, and installs them only after you agree; Claude Code installs from Anthropic's signed apk repository (apk add claude-code), so it shows up in the git-tracked package list and updates only when apk upgrades it; those agents still need your API key or login.
 Terminal emulation core
 Decision: alacritty_terminal for v0, shared by balaur and screen. It is pure Rust, mature and built by cargo alone, so no Zig toolchain is needed on the device. libghostty-vt replaces it the day kitty graphics (images, a browser in a pane) become a real need.
