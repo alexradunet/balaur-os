@@ -1,6 +1,6 @@
 Balaur OS — technology decisions
 Dec 7, 2026 · @Alexandru-Cosmin Radu
-Recommended v0: Alpine Linux (musl, OpenRC, mdev) running two Rust programs we write ourselves, balaur (the agent, which also owns the terminals) and screen (bare-metal terminal), built on mature libraries for everything that is a solved problem: the kernel's console keymap for keyboards, alacritty_terminal for terminal emulation, drm-rs for display, wpa_supplicant and udhcpc for networking. Self-evolution runs through a git-tracked system, on-device builds and A/B binaries. Items marked (unverified) come from background knowledge, not a source checked for this doc.
+Recommended v0: Alpine Linux (musl, OpenRC, mdev) running two Rust programs we write ourselves, balaur (the agent, which also owns the terminals) and screen (bare-metal terminal), built on mature libraries for everything that is a solved problem: evdev with xkbcommon for keyboards, alacritty_terminal for terminal emulation, drm-rs for display, wpa_supplicant and udhcpc for networking. Self-evolution runs through a git-tracked system, on-device builds and A/B binaries. Items marked (unverified) come from background knowledge, not a source checked for this doc.
 Philosophy and decision criteria
 Every option below is judged against six criteria. When two options tie, the older, heavily tested library wins; custom code is reserved for the two programs that define the OS.
 Criterion
@@ -72,9 +72,9 @@ HTTPS fails without both
 bash, git
 Shell for the agent; history of every change
 Claude Code needs bash; rollback needs git
-rust, cargo
-Compiler and build tool
-Self-evolution rebuilds balaur and screen on the device
+rust, cargo, build-base
+Compiler, build tool, and a C compiler with musl headers
+Self-evolution rebuilds balaur and screen on the device; ring (the TLS crypto under rustls) and xkbcommon need a C toolchain to build
 balaur, screen, the agent
 Our two programs; balaur is the agent
 The point of the OS
@@ -100,7 +100,7 @@ Verdict
 Alpine Linux (musl, BusyBox, apk)
 Long-running; widely used as a container base
 Tiny; apk on the device; Rust/cargo packaged; diskless RAM mode
-glibc-only binaries need workarounds; proprietary NVIDIA is out
+glibc-only binaries need workarounds; NVIDIA is not officially supported (kernel-side display only, see Hardware extras)
 Choose for v0
 Buildroot
 Industrial; Home Assistant OS is built on it
@@ -182,7 +182,7 @@ Full libudev, best compatibility
 Largest and most complex
 Only if a library demands real udev
 balaur, the agent
-Decision: balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: four core tools, a system prompt under 1,000 tokens, and everything else added as extensions the agent writes itself. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
+Decision: balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: a few core tools, a system prompt under 1,000 tokens, and everything else added as extensions the agent writes itself. mini-swe-agent shows a working core can be about 100–200 lines with bash as its only tool, so v0 starts with bash alone and adds read, write and edit when transcripts show bash-based file edits failing. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
 • Learn: agents, tools and terminals
     ◦ Harness — the program around the model: the loop, the tools, the session, the interface. pi, Claude Code and balaur are all harnesses.
     ◦ Agent loop — send the conversation and the list of tools to the model; it answers with text or tool calls; the harness runs the tools, adds the results and asks again, until the model answers without calling a tool.
@@ -206,8 +206,8 @@ Agent loop
 Model → tool calls → results → repeat
 A few hundred lines; pi-style short system prompt
 Core tools
-read, write, edit, bash
-bash runs inside a balaur-owned PTY, so every command is visible and persists
+bash first; read, write, edit added when they prove their worth
+bash runs inside a balaur-owned PTY, so every command is visible and persists. read/write/edit are a reliability choice (exact edits, no shell quoting), not a necessity
 Terminal tools
 term.open, term.send, term.read, term.close
 Drive interactive programs, including sub-agents
@@ -263,7 +263,7 @@ Need
 Lean choice
 Heavily tested alternative
 HTTPS
-ureq + rustls
+ureq + rustls (crypto from ring, which compiles C and assembly)
 reqwest on tokio
 Streaming replies
 Parse SSE lines by hand
@@ -295,7 +295,7 @@ Rules that keep it safe
 • Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
 • The session log is append-only, so a crash or restart resumes mid-task.
 • v0 needs no screen: balaur's chat runs as a line-based prompt on the plain Linux console.
-• Sub-agents are balaur processes by default. balaur may propose Claude Code or Codex when a task fits, and installs them only after you agree; the install goes through apk, so it shows up in the git-tracked package list, and those agents still need your API key or login.
+• Sub-agents are balaur processes by default. balaur may propose Claude Code or Codex when a task fits, and installs them only after you agree; Claude Code installs from Anthropic's signed apk repository (apk add claude-code), so it shows up in the git-tracked package list and updates only when apk upgrades it; those agents still need your API key or login.
 Terminal emulation core
 Decision: alacritty_terminal for v0, shared by balaur and screen. It is pure Rust, mature and built by cargo alone, so no Zig toolchain is needed on the device. libghostty-vt replaces it the day kitty graphics (images, a browser in a pane) become a real need.
 • Learn: what a terminal emulator does
@@ -317,7 +317,7 @@ libghostty-vt
 Zig with a C API; Rust crate 0.2; extracted from Ghostty
 Yes, complete since Ghostty 1.4
 Fuzzed parser from a widely used terminal; no libc dependency; also used by herdr-core
-Young as a standalone library; building needs Zig
+Young as a standalone library: the Rust crate (0.2.2, published from a third-party repo) declares its API unstable with breaking changes expected; building needs Zig. Its kitty graphics support only stores images and placements; screen still draws the pixels
 When graphics become a real need
 libvterm
 C; Neovim's terminal library
@@ -356,7 +356,7 @@ Easy to read
 Misses many modern sequences
 Tests and tools
 screen: display and input
-Decision: drm (drm-rs) with CPU-drawn dumb buffers for output. In v0 the keyboard comes from the virtual terminal itself: the kernel's console keymap already turns keys into characters, so no input library is needed (untested design). evdev plus xkbcommon arrive when mouse support or full key combinations become a real need. Run as root in the VM and under seatd on real hardware.
+Decision: drm (drm-rs) with CPU-drawn dumb buffers for output. The keyboard design is evdev plus xkbcommon, with the virtual terminal's keyboard switched off (K_OFF), as kmscon does. Reading keymap-translated keys from the VT (K_XLATE or K_UNICODE) is allowed while screen holds the display, but it delivers no key releases and cannot tell apart many modifier combinations, so it cannot implement the kitty keyboard protocol that modern agent TUIs ask for. It is kept only as a throwaway bootstrap for the first QEMU days; if evdev has to wait, use K_MEDIUMRAW instead, which reports press and release for every key, and track modifiers in screen. Run as root in the VM and under seatd on real hardware.
 • Learn: how pixels and keys reach programs
     ◦ Framebuffer — a block of memory holding one colour value per pixel. The display hardware reads it many times a second and shows it.
     ◦ DRM — Direct Rendering Manager, the kernel subsystem for GPUs and displays. It appears as /dev/dri/card0.
@@ -402,8 +402,8 @@ Program
 What it is
 Use for us
 kmscon
-Mature C userspace console on DRM or fbdev, with xkb layouts
-Stage-0 console; reference for VT and input handling
+Mature C userspace console on DRM or fbdev, with xkb layouts; in Alpine edge/testing
+Reference for VT and input handling (it sets the VT to K_OFF and reads evdev through xkbcommon). Not a free stand-in on our base: it hard-requires libudev (>= 172), so running it means eudev or a libudev shim
 yaft-drm
 C framebuffer terminal ported to DRM, with Sixel
 Proof that a Chromium terminal browser runs on a bare console
@@ -416,13 +416,17 @@ Lean choice
 Heavily tested alternative
 Trade-off
 Devices
-Keyboard read from the virtual terminal; no mouse in v0
+Raw evdev (/dev/input/eventN, which mdev creates); keyboard only, no mouse in v0. VT keyboard set to K_OFF while screen is active
 libinput via the input crate
 libinput gives proper touchpads and pointer acceleration, but needs libudev (mdevd + libudev-zero, or eudev). Start raw; switch on laptops
 Keyboard layouts
-Kernel console keymap, loaded with BusyBox loadkmap
-xkbcommon crate
-Console keymaps cover common layouts, Romanian included (unverified); switch to xkbcommon once screen reads evdev directly
+xkbcommon crate (binds the C libxkbcommon), Romanian layout from xkeyboard-config
+kbvm (pure Rust), once it matures
+xkbcommon turns evdev keycodes into keysyms and characters with full modifier state, which the kitty keyboard protocol needs. The kernel console keymap (BusyBox loadkmap) stays only for the plain console and the bootstrap period
+Bootstrap only
+VT keyboard in K_MEDIUMRAW, modifiers tracked by screen
+VT in K_XLATE / K_UNICODE
+Translated modes give no key releases and ambiguous modifiers; use them for the first boot test at most
 Seat and permissions
 Run screen as root
 seatd + libseat
@@ -569,9 +573,10 @@ Hardware extras in the image
 • wireless-regdb, so Wi-Fi uses the channels legal in Romania.
 • Firmware for the Wi-Fi and Ethernet chips of the machines you own.
 • USB tethering drivers (cdc_ether, cdc_ncm, rndis_host): no firmware needed, the day-one way online when Wi-Fi isn't working yet.
+• NVIDIA RTX 5060 Ti (Blackwell): an unproven target. Blackwell is supported only by NVIDIA's open kernel modules (MIT/GPLv2 source, including nvidia-drm and nvidia-modeset), which Alpine does not package for its kernel; nvidia-src in Alpine testing is old. Budget for building the modules from source against linux-lts on every kernel update, plus GSP firmware whose version matches the modules exactly. Only kernel-side KMS (dumb buffers, which is all screen needs) is in reach: NVIDIA's GL, Vulkan and CUDA userspace is closed and built for glibc. Until a working console is shown, use simpledrm from the firmware framebuffer, or the integrated GPU if the machine has one.
 • Wi-Fi passwords live in /etc/wpa_supplicant/wpa_supplicant.conf, mode 600, outside the git-tracked config.
 Self-evolution, updates and rollback
-Decision: one git repository holds the whole system definition (balaur and screen source, /etc, Alpine's package list /etc/apk/world), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM and btrfs on real hardware.
+Decision: one git repository holds the whole system definition (balaur and screen source, /etc, Alpine's package list /etc/apk/world), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked /etc and package list, with the previous kernel kept bootable; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it.
 • Learn: making change safe
     ◦ Mutable vs immutable system — a mutable system is changed in place, package by package (Alpine, Debian). An immutable one swaps whole tested versions and never edits the running one (NixOS, Fedora CoreOS).
     ◦ A/B scheme — keep two copies, the current and the new. Switch to the new; if it fails, switch back. Phones and car firmware update this way.
@@ -602,10 +607,10 @@ Instant whole-machine undo while in the VM
 VM only
 Choose in the VM
 btrfs snapshots of the root
-Mature filesystem feature
+Mature filesystem feature; a supported Alpine install option (ROOTFS=btrfs setup-disk)
 Whole-system undo on real hardware
-Booting into an old snapshot needs extra bootloader work
-Add before real hardware
+Alpine's installer makes a flat btrfs with no subvolumes. The subvolume layout, rootflags=subvol=, a bootloader entry per snapshot, and (on manual installs) the btrfs feature in mkinitfs are all ours to write, or the system may not boot. The ready-made apk-snap + snapper hook exists only in edge/testing; don't depend on it
+Deferred: add only if A/B binaries + git miss a real failure
 Alpine lbu (diskless mode)
 Alpine-native
 System runs from RAM; changes persist only after lbu commit, a natural try-then-keep
@@ -633,7 +638,7 @@ Guardrails
 • A plain getty on tty2 and a serial console are never touched by the agent.
 • Secrets (Wi-Fi passwords, API keys) live outside the repository.
 Language and agent runtimes
-Decision: Rust for both programs. Every library chosen above has a Rust binding or is written in Rust, Rust builds static musl binaries, and memory safety matters in a root process that an agent edits.
+Decision: Rust for both programs. Every library chosen above has a Rust binding or is written in Rust, Rust builds static musl binaries, and memory safety matters in a root process that an agent edits. "Rust" does not mean "cargo alone": ring (under rustls) and libxkbcommon contain C, so the device always carries a C compiler (build-base) next to rustc.
 • Learn: building software for this OS
     ◦ Toolchain — the compiler, linker and build tool together. For Rust: rustc, a linker and cargo.
     ◦ Target triple — the name for "which CPU, which OS, which libc" a binary is built for. Ours is x86_64-unknown-linux-musl.
@@ -674,20 +679,20 @@ Runs on Alpine?
 Needs
 Source
 Claude Code
-Yes: native linux-x64-musl and linux-arm64-musl builds, Alpine 3.19+ supported
-bash or zsh; about 4 GB RAM; self-updates under ~/.local/share/claude unless DISABLE_UPDATES is set
+Yes: native linux-x64-musl and linux-arm64-musl builds, no Node at runtime, Alpine 3.19+ supported; signed apk repository (stable and latest channels)
+bash or zsh (BusyBox ash is not enough); 4 GB+ RAM documented minimum; no gcompat, libstdc++ or separate ripgrep listed. Install from the apk repository so apk, not a self-updater, owns it
 setup docs
 Codex
-Yes: static musl binaries
-—
+Yes: static-pie musl binaries for x86_64 and aarch64; the Linux release binaries are musl-only
+Large: about 111 MB compressed, roughly 290 MB unpacked
 openai/codex
 Others (pi, opencode)
 Not checked
 —
 —
-The agents run on musl, but the tools they call (compilers, npm native modules, downloaded CLIs) are often glibc-only. When that bites, use a small glibc chroot or gcompat for that one tool rather than changing the base.
+Neither agent needs gcompat or a glibc layer, so none is in v0. The tools agents call (npm native modules, downloaded CLIs) can still be glibc-only; if a specific one bites, add gcompat or a small glibc chroot for that tool then, rather than changing the base.
 Going Rust-only
-Recommendation: Rust-first, not Rust-only. Everything we write is Rust, and the libraries inside balaur and screen are all pure Rust in v0. The base system (kernel, musl, BusyBox, wpa_supplicant) stays as it is: the agent doesn't edit it, and it is decades-tested.
+Recommendation: Rust-first, not Rust-only. Everything we write is Rust, and most libraries inside balaur and screen are pure Rust in v0; the exceptions are ring (TLS crypto, C and assembly) and libxkbcommon (keyboard layouts, C). The base system (kernel, musl, BusyBox, wpa_supplicant) stays as it is: the agent doesn't edit it, and it is decades-tested.
 The real reasons to prefer Rust are one toolchain for the agent, trivial static builds and memory safety, not fashion. Ubuntu is replacing core tools for the same reasons: uutils coreutils and sudo-rs became defaults in 25.10, and ntpd-rs is planned to replace chrony (JetBrains, It's FOSS).
 Piece
 Today's choice
@@ -699,16 +704,21 @@ Already pure Rust
 —
 —
 Rust
+TLS crypto
+ring (C and assembly, under rustls)
+none mature; aws-lc-rs is also C
+—
+Keep ring; it is rustls's default and the likeliest to build
 Terminal emulation
 libghostty-vt (Zig, C API)
 alacritty_terminal
 Lose kitty graphics, or write that support ourselves
 alacritty_terminal in v0; libghostty-vt when graphics are needed
 Keyboard layouts
-libxkbcommon (C)
+libxkbcommon (C), via the xkbcommon crate
 kbvm, xkbcommon-rs
 Both young; xkbcommon-rs has a single unstable release
-Kernel keymap in v0; xkbcommon or kbvm later
+xkbcommon in v0; kbvm once it matures
 Time sync
 BusyBox ntpd
 ntpd-rs
@@ -750,10 +760,10 @@ alacritty_terminal
 libghostty-vt, when graphics are needed
 Display
 drm-rs dumb buffers, CPU drawn
-kmscon as a stand-in console
+kmscon as a stand-in console (pulls in libudev)
 Input
-Keyboard from the virtual terminal (kernel keymap)
-evdev + xkbcommon, then libinput
+evdev + xkbcommon, VT keyboard off (VT K_MEDIUMRAW only as a bootstrap)
+libinput (needs mdevd + libudev-zero or eudev)
 Text
 fontdue, shipped fonts, no shaping
 FreeType + HarfBuzz
@@ -767,22 +777,30 @@ Time
 BusyBox ntpd
 chrony
 Rollback
-git + A/B binaries + qcow2/btrfs snapshots
-Alpine lbu diskless mode
+git + A/B binaries + previous kernel; qcow2 snapshots in the VM
+btrfs subvolume snapshots (manual setup), or Alpine lbu diskless mode
 Language
 Rust
 Go for balaur only
 Sub-agents
-balaur's own sub-agents; Claude Code or Codex installed on demand
+balaur's own sub-agents; Claude Code (apk repository) or Codex installed on demand
 —
 Open decisions
 [ ] Text: fontdue or FreeType + HarfBuzz — decide after the first render test in the VM.
-[ ] Input: raw evdev or libinput — decide when moving onto a laptop with a touchpad.
-[ ] Rollback on real hardware: btrfs snapshots or Alpine diskless mode.
-[ ] NVIDIA desktop: confirm the open kernel driver gives display output on the RTX 5060 Ti.
+[ ] Input: raw evdev or libinput for the pointer — decide when moving onto a laptop with a touchpad. (Keyboard is settled: evdev + xkbcommon.)
+[ ] Rollback on real hardware: start with A/B binaries + git; add btrfs snapshots (written-down manual layout) or Alpine diskless mode only if that misses a real failure.
+[ ] NVIDIA desktop: build the open kernel modules against Alpine's kernel with version-matched GSP firmware, and confirm nvidia-drm (or simpledrm) gives a KMS console on the RTX 5060 Ti. If it doesn't, this machine runs Debian minbase or stays on simpledrm.
 [ ] Default model for balaur,.
 [ ] Keep tmux installed long-term, or remove it once balaur is stable.
+Adversarial review, Dec 7, 2026
+A multi-source review checked whether each choice is the most minimal option that still works. Nothing was run on Alpine; conclusions come from docs and source reading. Changes made from it: keyboard input moved to evdev + xkbcommon (VT input only as a bootstrap); the RTX 5060 Ti marked unproven, with the module build and firmware matching budgeted; the "cargo alone" claim removed and build-base added; btrfs deferred behind A/B binaries + git; gcompat dropped from v0 and Claude Code installed from its apk repository; balaur starts with bash as its only tool.
+Confirmed: alacritty_terminal over libghostty-vt for v0; a custom screen over kmscon on an mdev base.
+Not yet checked (neither confirmed nor refuted): Alpine against the other bases, OpenRC supervise-daemon, mdev + libudev-zero; all of networking and time (wpa_supplicant vs iwd, BusyBox ntpd with a badly wrong clock); fontdue, drm-rs, rustix, alacritty_terminal's API stability and kitty keyboard support; the RAM, disk and time cost of on-device cargo build --release; Alpine diskless mode, etckeeper, seatd.
 Sources
+• NVIDIA open kernel modules README (595.84); Alpine wiki: NVIDIA and Btrfs
+• mini-swe-agent repository; pi coding agent write-up (Mario Zechner)
+• ioctl_kd(2) man page; kmscon repository
+• libghostty-vt crate docs; ureq crate docs
 • herdr-core repository
 • Alpine wiki: Device Manager and Configure Networking
 • libghostty-vt kitty graphics API and Ghostty 1.4 release notes
