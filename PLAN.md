@@ -132,7 +132,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 ## balaur, the agent
 
-**Decision:** balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: a system prompt under 1,000 tokens, and every feature beyond a small core added as an extension the agent can write itself. The core is fixed: a model client behind a provider interface, the agent loop, the append-only session log, one tool (`sh`), and the extension host. `sh` runs each command as its own subprocess, as mini-swe-agent and DeepSeek's harness do. It is our own tool rather than Anthropic's built-in bash type, so balaur isn't tied to one provider. An extension is a folder with any of a tool (`tool.json` plus an executable `run`), hooks (`hooks.json`, in the contract Claude Code and Codex share) and prompt text (`prompt.md`); skills are markdown files. read, write and edit tools come when transcripts show `sh`-based file edits failing; the `term.*` tools and sub-agents come when a task needs them. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
+**Decision:** balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: a system prompt under 1,000 tokens, and every feature beyond a small core added as an extension the agent can write itself. The core is fixed: model clients for two wire protocols (Anthropic Messages and OpenAI-style Chat Completions), the agent loop, the append-only session log, one tool (`sh`), and the extension host. `sh` runs each command as its own subprocess, as mini-swe-agent and DeepSeek's harness do. It is our own tool rather than Anthropic's built-in bash type, so balaur isn't tied to one provider. An extension is a folder with any of a tool (`tool.json` plus an executable `run`), hooks (`hooks.json`, in the contract Claude Code and Codex share) and prompt text (`prompt.md`); skills are markdown files. read, write and edit tools come when transcripts show `sh`-based file edits failing; the `term.*` tools and sub-agents come when a task needs them. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
 
 **Learn: agents, tools and terminals**
 
@@ -145,7 +145,8 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 - **Extension** — a capability added without touching the core. In balaur, a folder holding a tool (an executable plus a JSON description of its inputs), hooks, or prompt text.
 - **Hook** — a program the harness runs at a fixed moment (before a tool call, after it, when a prompt arrives, when the model stops). It reads the event as JSON and can allow, deny or change what happens next. Exit code 2 means "block".
 - **Fail closed** — when a safety check breaks, the safe outcome wins: a permission hook that crashes blocks the call instead of letting it through.
-- **Provider** — the company and API a model comes from. balaur keeps its messages in the Anthropic shape and talks to a provider through one small interface, so another provider means one new module.
+- **Wire protocol** — the format of requests and replies on the network. Two cover nearly every model today: Anthropic's Messages API, and OpenAI-style Chat Completions, which Mistral and most self-hosted servers (vLLM, llama.cpp, Ollama) speak.
+- **Provider** — where a model comes from: a company's API, or a server you run yourself. In balaur a provider is only a profile (protocol, base URL, model, where the key lives), so adding one means writing a small JSON file, not code. balaur keeps its messages in the Anthropic shape and translates for the other protocol.
 - **Skill** — a markdown file of instructions the agent loads when a task calls for it.
 - **Sub-agent** — another agent the main one delegates to. Here, usually another balaur process with its own task and a fresh context; Claude Code or Codex only if balaur has installed them.
 - **PTY and holder** — a PTY is the kernel's fake terminal a program runs in; a holder is a tiny process that keeps it open, so terminals survive a balaur restart.
@@ -156,7 +157,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 | Part | What it does | Minimal choice |
 | --- | --- | --- |
-| Model client | Talks to the LLM and streams replies | Anthropic Messages API first (raw HTTP; there is no official Rust SDK), one OpenAI-compatible client next, behind a `Provider` trait. Default model `claude-opus-5-5` with adaptive thinking, summarized thinking shown dimmed, and the refusal fallback on |
+| Model client | Talks to the LLM and streams replies | Two protocols behind a `Provider` trait, raw HTTP (there is no official Rust SDK): Anthropic Messages and OpenAI-style Chat Completions. Built-in profiles: `anthropic` (default, `claude-opus-5-5`, with adaptive thinking, caching and the refusal fallback), `mistral`, `mistral-vibe`, `openai-compatible` and `anthropic-compatible` for self-hosted models; more as files in `~/.config/balaur/providers/`. Keys in `~/.config/balaur/keys/<name>` (mode 600) |
 | Agent loop | Model → tool calls → results → repeat | A few hundred lines; pi-style short system prompt |
 | Core tools | `sh` only; read, write, edit added as extensions when they prove their worth | `sh` runs each command as its own bash subprocess in its own process group: exact exit codes and end of output, no pagers or hangs to detect; a timeout kills the whole group. Commands using doas get the terminal, so the person's password is the approval. read/write/edit are a reliability choice (exact edits, no shell quoting), not a necessity |
 | Terminal tools (after v0) | `term.open`, `term.send`, `term.read`, `term.close` | Drive interactive programs in PTYs, including sub-agents |
@@ -497,6 +498,7 @@ v0 comes in two steps: first balaur on the plain console with no screen, then sc
 | Rollback | git + A/B binaries + pinned kernel, with the Alpine USB stick as rescue; qcow2 snapshots in the VM | btrfs subvolume snapshots (manual setup), or Alpine lbu diskless mode |
 | Language | Rust | Go for balaur only |
 | Sub-agents | balaur's own sub-agents; Claude Code (apk repository) or Codex installed on demand | — |
+| Model providers | Anthropic, Mistral (Studio or Vibe key), or any OpenAI- or Anthropic-compatible server, chosen by profile | — |
 
 ### Open decisions
 
@@ -504,7 +506,8 @@ v0 comes in two steps: first balaur on the plain console with no screen, then sc
 - [ ] **Input:** raw evdev or libinput for the pointer — decide when moving onto a laptop with a touchpad. (Keyboard is settled: evdev + xkbcommon.)
 - [ ] **Rollback on real hardware:** start with A/B binaries + git; add btrfs snapshots (written-down manual layout) or Alpine diskless mode only if that misses a real failure.
 - [ ] **NVIDIA desktop:** confirm simpledrm gives a usable picture on the RTX 5060 Ti at the firmware's resolution. Optionally test whether Alpine's nouveau drives the display. (Alpine's linux-lts does have simpledrm: the development VM runs on it.)
-- [ ] **Default model** for balaur: v0 uses `claude-opus-5-5` (`BALAUR_MODEL` changes it). Settle it once a second provider exists.
+- [ ] **Default provider and model:** v0 defaults to the `anthropic` profile with `claude-opus-5-5`; a one-word file `~/.config/balaur/provider` or `--provider` changes it.
+- [ ] **Mistral defaults:** confirm that a Vibe key works at `https://api.mistral.ai/v1` *(unverified: Mistral's docs don't name Vibe's endpoint)*, and pick Mistral's default model (`mistral-medium-latest` is the docs' example).
 - [ ] **tmux:** keep it installed long-term, or remove it once balaur is stable.
 - [ ] **openssh:** the installer adds it only when given a key (the VM gets one), with password logins off. Keep it on the device too (remote access, screen over SSH), or keep it VM-only.
 
@@ -548,6 +551,8 @@ A second review, by an agent that had not seen the reasoning behind the plan, re
 - Deep research on easy Alpine installs, Dec 8, 2026: alpine-conf `setup-alpine.in`, `setup-disk.in` (`ERASE_DISKS`, `lbu package`, world on the target), `setup-user.in`; mkinitfs `initramfs-init.in` (apkovl, tiny-cloud); Alpine wiki "Using an answerfile with setup-alpine"; ncopa's tiny-cloud install example on alpine-devel
 - Development VM, Dec 8, 2026: a full install with the one line, then a boot from disk; on the live ISO, BusyBox `wget` fetched an HTTPS page through `ssl_client`
 - Deep research on minimal extensible agent harnesses, Dec 8, 2026: pi extensions docs (0.73.1 and 1.x), DeepSeek Harness (github.com/deepseek-ai/deepseek-harness), mini-swe-agent, Claude Code hooks and plugins reference, Codex hooks, MCP 2026-07-28 stdio transport. Refuted there: that mini-swe-agent's core is about 100 lines with bash as its only tool
+- Mistral docs, Dec 8, 2026: Vibe CLI API keys and profiles, its configuration reference (`MISTRAL_API_KEY`), Admin API keys (key types Studio, Vibe, Mistral Code), and the chat completions endpoint (tools, `finish_reason` values, thinking chunks, `data: [DONE]`)
+- balaur against a fake Mistral-style Chat Completions server and the fake Messages API in compatible mode, in the VM
 - balaur v0 against a fake Messages API in the VM: request shape, thinking blocks returned byte for byte, tool results, and a `tool_addition` for an extension added mid-session
 - Development VM: linux-lts has `CONFIG_FB=y`, `CONFIG_FB_EFI=y`, `CONFIG_DRM_FBDEV_EMULATION=y`
 - Adversarial review of the repository, Dec 8, 2026 (alpine-conf, mdev-conf and the kernel config read from the Alpine 3.25 ISO)

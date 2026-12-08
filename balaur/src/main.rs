@@ -4,6 +4,7 @@
 mod agent;
 mod anthropic;
 mod ext;
+mod openai;
 mod provider;
 mod session;
 mod tools;
@@ -13,14 +14,19 @@ use std::path::PathBuf;
 
 const SYSTEM: &str = include_str!("system.md");
 
-const USAGE: &str = "usage: balaur [--new]
+const USAGE: &str = "usage: balaur [--new] [--provider NAME] | --providers
 
 Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl and
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
 Ctrl+D quits.
 
-Environment: ANTHROPIC_API_KEY (or ~/.config/balaur/anthropic-key), BALAUR_MODEL
-(claude-opus-5-5), BALAUR_EFFORT (high), BALAUR_FALLBACKS (on|off), BALAUR_REPO
+The model comes from a provider: anthropic, mistral, mistral-vibe, openai-compatible,
+anthropic-compatible, or one you describe in ~/.config/balaur/providers/<name>.json.
+--providers lists them and says which are ready. The default is the name written in
+~/.config/balaur/provider, else anthropic. API keys go in ~/.config/balaur/keys/<name>.
+
+Environment: BALAUR_PROVIDER, BALAUR_MODEL, BALAUR_BASE_URL (override the provider's),
+BALAUR_EFFORT (high) and BALAUR_FALLBACKS (on|off) for Anthropic's API, BALAUR_REPO
 (~/balaur-os), BALAUR_HOME (~/.balaur).";
 
 fn main() {
@@ -38,6 +44,11 @@ fn real_main() -> Result<(), String> {
     }
     let fresh = args.iter().any(|a| a == "--new");
     let home = std::env::var("HOME").map_err(|_| "HOME is not set")?;
+    let config = format!("{home}/.config/balaur");
+    if args.iter().any(|a| a == "--providers") {
+        print!("{}", provider::describe(&config));
+        return Ok(());
+    }
     let var = |k: &str, d: String| std::env::var(k).unwrap_or(d);
     let repo = PathBuf::from(var("BALAUR_REPO", format!("{home}/balaur-os")));
     let state = PathBuf::from(var("BALAUR_HOME", format!("{home}/.balaur")));
@@ -45,9 +56,21 @@ fn real_main() -> Result<(), String> {
     let ext_dirs = vec![repo.join("extensions"), state.join("extensions")];
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
 
-    let provider: Box<dyn provider::Provider> = match std::env::var("BALAUR_PROVIDER").as_deref() {
-        Ok("anthropic") | Err(_) => Box::new(anthropic::Anthropic::from_env(&home)?),
-        Ok(other) => return Err(format!("unknown provider {other}: only anthropic exists so far")),
+    // --provider NAME, else BALAUR_PROVIDER, else the name in ~/.config/balaur/provider.
+    let chosen = args
+        .iter()
+        .position(|a| a == "--provider")
+        .and_then(|i| args.get(i + 1).cloned())
+        .or_else(|| std::env::var("BALAUR_PROVIDER").ok())
+        .or_else(|| std::fs::read_to_string(format!("{config}/provider")).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "anthropic".to_string());
+    let profile = provider::profile(&chosen, &config)?;
+    let model_line = format!("{} via {}", profile.model, profile.name);
+    let provider: Box<dyn provider::Provider> = match profile.protocol.as_str() {
+        "anthropic" => Box::new(anthropic::Anthropic::new(profile)),
+        _ => Box::new(openai::OpenAi::new(profile)),
     };
     let exts = ext::scan(&ext_dirs);
     let mut tools = vec![tools::sh_definition()];
@@ -57,7 +80,7 @@ fn real_main() -> Result<(), String> {
     let resumed = !session.messages.is_empty();
     let names: Vec<&str> = exts.iter().map(|e| e.name.as_str()).collect();
     println!(
-        "balaur · {} session · extensions: {}",
+        "balaur · {model_line} · {} session · extensions: {}",
         if resumed { "resumed" } else { "new" },
         if names.is_empty() { "none".to_string() } else { names.join(", ") }
     );

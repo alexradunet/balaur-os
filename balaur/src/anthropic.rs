@@ -1,50 +1,53 @@
-//! Anthropic Messages API over raw HTTP (there is no official Rust SDK), streamed as
+//! The Anthropic Messages protocol, over raw HTTP (there is no official Rust SDK), streamed as
 //! Server-Sent Events. Request shapes follow platform.claude.com (API version 2026-10-21).
+//!
+//! Against Anthropic's own API every feature is on: adaptive thinking, effort, prompt caching,
+//! the refusal fallback, eager tool-input streaming and mid-session tool changes. Against any
+//! other server speaking this protocol (self-hosted, proxies), only the plain Messages fields
+//! are sent, and mid-session changes are folded back into the system prompt and tool list.
 
-use crate::provider::{Event, Provider, Reply, Request};
+use crate::provider::{flatten, http_agent, post, Event, Profile, Provider, Reply, Request};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
-use std::thread::sleep;
-use std::time::Duration;
 
 const API_VERSION: &str = "2026-10-21";
 
 pub struct Anthropic {
-    key: String,
-    url: String,
-    model: String,
+    profile: Profile,
+    /// Talking to api.anthropic.com itself.
+    official: bool,
     effort: String,
     fallbacks: bool,
     http: ureq::Agent,
 }
 
 impl Anthropic {
-    /// BALAUR_MODEL (claude-opus-5-5), BALAUR_EFFORT (high), BALAUR_FALLBACKS (on; "off" drops
-    /// the refusal fallback), BALAUR_API_URL (for tests), and the key from ANTHROPIC_API_KEY
-    /// or ~/.config/balaur/anthropic-key.
-    pub fn from_env(home: &str) -> Result<Anthropic, String> {
-        let key = match std::env::var("ANTHROPIC_API_KEY") {
-            Ok(k) if !k.trim().is_empty() => k,
-            _ => {
-                let path = format!("{home}/.config/balaur/anthropic-key");
-                std::fs::read_to_string(&path).map_err(|_| {
-                    format!("no API key: set ANTHROPIC_API_KEY or put the key in {path} (mode 600)")
-                })?
-            }
-        };
+    /// BALAUR_EFFORT (high) and BALAUR_FALLBACKS (on; "off" drops the refusal fallback)
+    /// apply to Anthropic's own API only.
+    pub fn new(profile: Profile) -> Anthropic {
+        let official = profile.base_url.starts_with("https://api.anthropic.com");
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
-        let config = ureq::Agent::config_builder().http_status_as_error(false).build();
-        Ok(Anthropic {
-            key: key.trim().to_string(),
-            url: env("BALAUR_API_URL", "https://api.anthropic.com/v1/messages"),
-            model: env("BALAUR_MODEL", "claude-opus-5-5"),
+        // The server-side fallback exists for the current Opus, Sonnet 5.5, Fable and Mythos
+        // models; sent for others (Haiku, older models) it would be rejected.
+        let m = &profile.model;
+        let can_fall_back = ["claude-opus-5", "claude-sonnet-5-5", "claude-fable-5", "claude-mythos-5"].iter().any(|p| m.starts_with(p));
+        Anthropic {
+            official,
             effort: env("BALAUR_EFFORT", "high"),
-            fallbacks: env("BALAUR_FALLBACKS", "on") != "off",
-            http: config.into(),
-        })
+            fallbacks: official && can_fall_back && env("BALAUR_FALLBACKS", "on") != "off",
+            http: http_agent(),
+            profile,
+        }
     }
 
     fn body(&self, req: &Request) -> Value {
+        if !self.official {
+            let (system, tools, messages) = flatten(req);
+            return json!({
+                "model": self.profile.model, "max_tokens": 32000, "stream": true,
+                "system": system, "tools": tools, "messages": messages,
+            });
+        }
         // Client tools stream their input as it is written (eager_input_streaming); the
         // client then owns validating it, which parse_sse does.
         let tools: Vec<Value> = req
@@ -57,7 +60,7 @@ impl Anthropic {
             })
             .collect();
         let mut body = json!({
-            "model": self.model,
+            "model": self.profile.model,
             "max_tokens": 64000,
             "stream": true,
             // One explicit cache breakpoint on the frozen system prompt; the top-level
@@ -87,7 +90,7 @@ impl Anthropic {
                     c.iter().any(|b| b["type"] == "tool_addition" || b["type"] == "tool_removal")
                 })
         });
-        if adds_tools {
+        if self.official && adds_tools {
             betas.push("inline-tools-2026-09-15");
         }
         betas.join(",")
@@ -97,50 +100,20 @@ impl Anthropic {
 impl Provider for Anthropic {
     fn send(&self, req: &Request, on: &mut dyn FnMut(Event)) -> Result<Reply, String> {
         let body = serde_json::to_string(&self.body(req)).map_err(|e| e.to_string())?;
-        let betas = self.betas(req);
-        let mut wait = 2;
-        for attempt in 1..=5 {
-            let mut call = self
-                .http
-                .post(&self.url)
-                .header("x-api-key", &self.key)
-                .header("anthropic-version", API_VERSION)
-                .header("content-type", "application/json");
-            if !betas.is_empty() {
-                call = call.header("anthropic-beta", &betas);
+        let mut headers = vec![("anthropic-version", API_VERSION.to_string())];
+        if let Some(key) = &self.profile.key {
+            headers.push(("x-api-key", key.clone()));
+            if !self.official {
+                // Some compatible servers and proxies read a bearer token instead.
+                headers.push(("authorization", format!("Bearer {key}")));
             }
-            let res = match call.send(&body) {
-                Ok(res) => res,
-                Err(e) if attempt < 5 => {
-                    eprintln!("\n[network error: {e}; retrying in {wait}s]");
-                    sleep(Duration::from_secs(wait));
-                    wait *= 2;
-                    continue;
-                }
-                Err(e) => return Err(format!("network error: {e}")),
-            };
-            let status = res.status().as_u16();
-            if status == 200 {
-                let reader = BufReader::new(res.into_body().into_reader());
-                return parse_sse(reader, on);
-            }
-            let retry_after = res
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok());
-            let text = res.into_body().read_to_string().unwrap_or_default();
-            // 429 rate limit, 5xx and 529 overloaded are worth retrying; 4xx is our mistake.
-            if (status == 429 || status >= 500) && attempt < 5 {
-                let secs = retry_after.unwrap_or(wait);
-                eprintln!("\n[API {status}; retrying in {secs}s]");
-                sleep(Duration::from_secs(secs));
-                wait *= 2;
-                continue;
-            }
-            return Err(format!("API error {status}: {text}"));
         }
-        unreachable!()
+        let betas = self.betas(req);
+        if !betas.is_empty() {
+            headers.push(("anthropic-beta", betas));
+        }
+        let res = post(&self.http, &format!("{}/messages", self.profile.base_url), &headers, &body)?;
+        parse_sse(BufReader::new(res.into_body().into_reader()), on)
     }
 }
 
