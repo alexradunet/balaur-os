@@ -221,7 +221,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 ## screen: display and input
 
-**Decision:** drm (drm-rs) with CPU-drawn dumb buffers for output. The keyboard design is evdev plus xkbcommon, with the virtual terminal's keyboard switched off (`K_OFF`), as kmscon does. Reading keymap-translated keys from the VT (`K_XLATE` or `K_UNICODE`) is allowed while screen holds the display, but it delivers no key releases and cannot tell apart many modifier combinations, so it cannot implement the kitty keyboard protocol that modern agent TUIs ask for. It is kept only as a throwaway bootstrap for the first QEMU days; if evdev has to wait, use `K_MEDIUMRAW` instead, which reports press and release for every key, and track modifiers in screen. Run as root in the VM and under seatd on real hardware. While screen runs as root, every change to it needs a human yes, like a change to balaur; once it runs as the normal user under seatd, the agent may change it alone.
+**Decision:** drm (drm-rs) with CPU-drawn dumb buffers for output. The keyboard design is evdev plus xkbcommon, with the virtual terminal's keyboard switched off (`K_OFF`), as kmscon does. Reading keymap-translated keys from the VT (`K_XLATE` or `K_UNICODE`) is allowed while screen holds the display, but it delivers no key releases and cannot tell apart many modifier combinations, so it cannot implement the kitty keyboard protocol that modern agent TUIs ask for. It is kept only as a throwaway bootstrap for the first QEMU days; if evdev has to wait, use `K_MEDIUMRAW` instead, which reports press and release for every key, and track modifiers in screen. With the VT keyboard off (or raw), the kernel no longer switches consoles on Ctrl+Alt+Fn *(unverified detail)*, so screen catches those keys itself and calls `VT_ACTIVATE`. If screen hangs, the keyboard is dead to everything else, so two escapes are kept: the supervisor puts the VT back into text mode with a working keyboard (`KD_TEXT`, `K_UNICODE`) whenever screen exits, and SysRq stays enabled as the last way out. Run as root in the VM and under seatd on real hardware. While screen runs as root, every change to it needs a human yes, like a change to balaur; once it runs as the normal user under seatd, the agent may change it alone.
 
 **Learn: how pixels and keys reach programs**
 
@@ -238,6 +238,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 - **libinput** — the smarts above evdev: touchpad taps, palm rejection, pointer acceleration.
 - **Seat and seatd** — a seat is one physical set of screen, keyboard and mouse. seatd hands a normal user access to it, so screen needn't run as root.
 - **VT (virtual terminal)** — the kernel's text consoles behind Ctrl+Alt+F1…F6. The rescue getty lives on one of them.
+- **SysRq** — key combinations the kernel itself answers, whatever programs are doing: Alt+SysRq+R takes the keyboard out of raw mode, Alt+SysRq+K kills every program on the current console. Alpine's kernel enables them.
 
 ### Display output
 
@@ -264,7 +265,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 | Keyboard layouts | xkbcommon crate (binds the C libxkbcommon), Romanian layout from xkeyboard-config | kbvm (pure Rust), once it matures | xkbcommon turns evdev keycodes into keysyms and characters with full modifier state, which the kitty keyboard protocol needs. The kernel console keymap (BusyBox loadkmap) stays only for the plain console and the bootstrap period |
 | Bootstrap only | VT keyboard in `K_MEDIUMRAW`, modifiers tracked by screen | VT in `K_XLATE` / `K_UNICODE` | Translated modes give no key releases and ambiguous modifiers; use them for the first boot test at most |
 | Seat and permissions | Run screen as root | seatd + libseat | Root is fine in the VM; seatd before real hardware |
-| Console switching | Kernel VT API (`VT_SETMODE`) | — | screen must release the display on Ctrl+Alt+F2, so the rescue getty on tty2 stays reachable |
+| Console switching | Kernel VT API (`VT_SETMODE`, `VT_ACTIVATE`); screen handles Ctrl+Alt+Fn itself while the VT keyboard is off | — | screen must release the display on Ctrl+Alt+F2, so the rescue getty on tty2 stays reachable. If screen hangs, the supervisor restores the VT when it exits, and Alt+SysRq+R or +K is the last way out. Under seatd, switching goes through libseat |
 
 ## screen: text, rendering and images
 
@@ -514,6 +515,7 @@ A multi-source review checked whether each choice is the most minimal option tha
 - yaft-drm, opalterm
 - Claude Code setup, openai/codex
 - Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
+- Development VM: `/proc/sys/kernel/sysrq` is 1 and linux-lts has `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x1`
 - Development VM: `/boot` holds unversioned `vmlinuz-lts` and `initramfs-lts`; `apk add --simulate linux-lts=7.3.7-r1` accepts the pin; Alpine 3.25 packages only the `linux-lts` and `linux-virt` kernels
 - Development VM on Alpine 3.25 linux-lts 7.3.7: with bochs blacklisted, `/sys/class/drm/card0` is `simple-framebuffer`; `/etc/mdev.conf` loads modules with `modprobe -q -b`
 - Alpine 3.25 rust 1.100.1 on the development VM: host target `x86_64-alpine-linux-musl`, dynamic by default, `static-pie linked` with `+crt-static` (test builds); `apk search` lists `libxkbcommon-static`
