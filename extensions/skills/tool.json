@@ -1,0 +1,14 @@
+{
+  "name": "skill",
+  "description": "List the skills (task instructions written as markdown files), or load one by name. Call it with no name to see which skills exist and what each covers; load a skill before starting a task it covers, such as writing an extension.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "The skill to load. Leave it out to list every skill."
+      }
+    }
+  },
+  "timeout": 10
+}

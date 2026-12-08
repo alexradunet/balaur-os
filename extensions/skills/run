@@ -1,0 +1,30 @@
+#!/bin/sh
+# skills: lists or loads skills, the markdown files in ~/balaur-os/skills (shipped) and
+# ~/.balaur/skills (written later). A skill's description is its `description:` line.
+set -eu
+name=$(jq -r '.name // empty')
+repo=${BALAUR_REPO:-$HOME/balaur-os}
+dirs="$repo/skills $HOME/.balaur/skills"
+
+if [ -z "$name" ]; then
+	for d in $dirs; do
+		for f in "$d"/*.md; do
+			[ -e "$f" ] || continue
+			desc=$(sed -n 's/^description: *//p' "$f" | head -n 1)
+			echo "$(basename "$f" .md): ${desc:-$(head -n 1 "$f")}"
+		done
+	done
+	exit 0
+fi
+
+case $name in
+*/* | .*) echo "not a skill name: $name" >&2 && exit 1 ;;
+esac
+for d in $dirs; do
+	if [ -f "$d/$name.md" ]; then
+		cat "$d/$name.md"
+		exit 0
+	fi
+done
+echo "no skill named $name; call skill with no name to list them" >&2
+exit 1

@@ -9,7 +9,7 @@
 # (answer files are shell scripts). This script does the whole install and exits, so
 # setup-alpine's own questions never come. Once the network is up, `sh install.sh` works too.
 #
-# Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror, bash git rust cargo build-base,
+# Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror, bash git rust cargo build-base jq,
 # one admin user balaur (wheel + doas) with the password "balaur", root locked. The only
 # question is the disk to erase; Enter accepts the one it found.
 #
@@ -110,7 +110,7 @@ b_main() {
 	b_say "Package mirror and the build tools"
 	setup-apkrepos -1
 	apk update --quiet
-	apk add bash git rust cargo build-base
+	apk add bash git rust cargo build-base jq
 
 	b_say "User balaur"
 	# Not in the input group: it would let the user read every keystroke on the machine.

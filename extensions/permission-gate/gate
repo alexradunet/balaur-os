@@ -1,0 +1,61 @@
+#!/bin/sh
+# permission-gate: PLAN.md's guardrails as a PreToolUse hook.
+# It reads the hook event (JSON) on stdin and answers allow or ask, in the hook contract
+# balaur shares with Claude Code and Codex. Without any answer, balaur's core asks the
+# person, so this gate only ever makes things quieter where that is safe.
+#
+# The patterns catch mistakes, not an adversary: doas, and the password the person types
+# for it, remain the real boundary for system changes.
+set -eu
+event=$(cat)
+field() { printf '%s' "$event" | jq -r "$1"; }
+answer() {
+	jq -n --arg d "$1" --arg r "$2" \
+		'{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'
+	exit 0
+}
+
+repo=${BALAUR_REPO:-$HOME/balaur-os}
+tool=$(field '.tool_name')
+
+# Tools from extensions: the ones shipped in the repository were reviewed; one balaur wrote
+# itself (in ~/.balaur/extensions) is asked about every time.
+if [ "$tool" != sh ]; then
+	case $(field '.extension.dir // ""') in
+	"$repo"/extensions/*) answer allow "a tool from a shipped extension" ;;
+	*) answer ask "$tool comes from an extension balaur wrote itself." ;;
+	esac
+fi
+
+cmd=$(field '.tool_input.command // ""')
+matches() { printf '%s' "$cmd" | grep -Eq "$1"; }
+# A command word starts the line or follows a separator.
+at='(^|[;&|({`[:space:]])'
+
+matches "${at}(apk|cargo|pip3?|npm|gem)[[:space:]]+(add|del|install|uninstall|-g)" &&
+	answer ask "It installs or removes software."
+matches "${at}(doas|sudo|su)([[:space:]]|$)" &&
+	answer ask "It runs a command as root."
+matches "${at}(reboot|poweroff|halt|shutdown|mkfs[.a-z0-9]*|fdisk|sfdisk|wipefs|modprobe|rmmod|insmod)([[:space:]]|$)|${at}dd[[:space:]].*of=" &&
+	answer ask "It changes the disks, the kernel or the power state."
+matches '/boot([/[:space:]]|$)|grub-(install|mkconfig)|update-grub|mkinitfs' &&
+	answer ask "It touches the kernel, the initramfs or the boot loader."
+matches '/etc/inittab' &&
+	answer ask "It touches /etc/inittab, where the rescue logins live."
+
+# Writing to balaur's own core or to a shipped extension (this gate included).
+case $cmd in
+*balaur/src* | *permission-gate* | *"$repo"/extensions*)
+	matches '>|(^|[[:space:]])(sed[[:space:]]+-i|rm|mv|cp|tee|install|patch|truncate|chmod|ln)[[:space:]]|git[[:space:]]+(checkout|reset|restore|apply|am|rebase|pull)' &&
+		answer ask "It changes balaur's core or a shipped extension."
+	;;
+esac
+
+# Deleting outside the home folder (and /tmp).
+if matches "${at}rm[[:space:]]"; then
+	rest=$(printf '%s' "$cmd" | sed -e "s#$HOME/##g" -e 's#/tmp/##g')
+	printf '%s' "$rest" | grep -Eq "${at}rm[[:space:]][^;&|]*[[:space:]]/" &&
+		answer ask "It deletes files outside your home."
+fi
+
+answer allow "no guardrail applies"
