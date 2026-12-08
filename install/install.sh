@@ -10,15 +10,18 @@
 # setup-alpine's own questions never come. Once the network is up, `sh install.sh` works too.
 #
 # Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror, bash git rust cargo build-base jq,
-# one admin user balaur (wheel + doas) with the password "balaur", root locked. The only
+# one admin user balaur (wheel + doas) with the password "balaur", root locked, balaur's source
+# in ~balaur/balaur-os, and a `balaur` command that builds it the first time it runs. The only
 # question is the disk to erase; Enter accepts the one it found.
 #
 # Settings, from the environment: BALAUR_DISK (/dev/...), BALAUR_TZ (Europe/Bucharest),
 # BALAUR_KEYMAP ("us us"; default: the kernel's), BALAUR_SSH_KEY (installs openssh with that key,
-# password logins off), BALAUR_YES=1 (erase the disk found without asking), BALAUR_REBOOT=1.
+# password logins off), BALAUR_YES=1 (erase the disk found without asking), BALAUR_REBOOT=1,
+# BALAUR_SOURCE (the git repository to clone; default the public one).
 
 # vm/vm.sh install fills in the VM's public key here when it serves this file.
 BALAUR_SSH_KEY="${BALAUR_SSH_KEY:-}"
+BALAUR_SOURCE="${BALAUR_SOURCE:-https://github.com/alexradunet/balaur-os}"
 
 b_say() { printf '\n==> %s\n' "$*"; }
 b_die() { printf 'balaur-install: %s\n' "$*" >&2; exit 1; }
@@ -136,6 +139,40 @@ b_main() {
 		fi
 	EOF
 
+	b_say "balaur: its source now, built on the disk the first time it runs"
+	# Only the source is fetched here (half a megabyte). Building it now would compile in the
+	# live system's RAM and copy the whole build onto the disk; the `balaur` command below
+	# builds it on the installed disk instead, the first time it is typed. A failed download
+	# is not fatal: that first run clones it too.
+	if git clone --quiet "$BALAUR_SOURCE" /home/balaur/balaur-os; then
+		chown -R balaur:"$(id -gn balaur)" /home/balaur/balaur-os
+	else
+		echo "Could not fetch balaur's source now; the first run of balaur will."
+	fi
+	mkdir -p /usr/local/bin
+	cat > /usr/local/bin/balaur <<-EOF
+		#!/bin/sh
+		# Balaur OS: start balaur, building it from ~/balaur-os the first time.
+		repo=\${BALAUR_REPO:-\$HOME/balaur-os}
+		bin=\$repo/balaur/target/x86_64-alpine-linux-musl/release/balaur
+		if [ ! -x "\$bin" ]; then
+		  [ -d "\$repo" ] || git clone $BALAUR_SOURCE "\$repo" || exit 1
+		  echo "Building balaur from \$repo: only this once, it takes a few minutes."
+		  (cd "\$repo/balaur" && cargo build --release) || exit 1
+		fi
+		exec "\$bin" "\$@"
+	EOF
+	chmod 755 /usr/local/bin/balaur
+	# Like the home folder, a file outside /etc reaches the disk only through `lbu add`.
+	lbu add /usr/local/bin/balaur
+	cat > /etc/motd <<-'EOF'
+		Welcome to Balaur OS.
+
+		Type balaur to talk to the agent. The first time, it builds itself from
+		~/balaur-os (a few minutes), then explains how to connect it to a model.
+
+	EOF
+
 	b_say "SSH"
 	if [ -n "$BALAUR_SSH_KEY" ]; then
 		setup-sshd openssh
@@ -163,6 +200,7 @@ b_main() {
 	b_say "Done"
 	echo "Balaur OS is on $disk. Remove the USB stick (or the ISO) and reboot."
 	echo "Log in as balaur with the password balaur; you will be asked to change it."
+	echo "Then type balaur."
 	if [ "${BALAUR_REBOOT:-}" = 1 ]; then reboot; fi
 }
 
