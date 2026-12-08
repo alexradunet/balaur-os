@@ -158,7 +158,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 | Skills | Task-specific instructions | Markdown files loaded on demand |
 | Session log | History that survives restarts | Append-only JSONL; compaction when context fills |
 | PTY holders | Keep terminals alive | Separate processes, unchanged from the earlier design |
-| Client API | Lets screen (or SSH) show the chat and terminals | JSON lines over a unix socket, with a framed mode for raw terminal bytes |
+| Client API | Lets screen (or SSH) show the chat and terminals | JSON lines over a unix socket, with a framed mode for raw terminal bytes. It opens with a hello carrying a protocol version, and balaur also accepts the previous version, so balaur and screen can change in separate steps. On every (re)connect balaur sends each terminal's current screen, since a restarted screen starts empty |
 
 ### Build or reuse
 
@@ -381,7 +381,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 | Option | Maturity | For | Against | Verdict |
 | --- | --- | --- | --- | --- |
 | git repo of the system | Decades | Every change is reviewable, diffable and revertible; agents are fluent in git | Covers files, not running state | **Choose** |
-| A/B binaries + health-check supervisor | Our own, about a page of shell | Bad build of screen rolls back in seconds; sessions survive in balaur | We write and test it | **Choose** |
+| A/B binaries + health-check supervisor (OpenRC runs the supervisor; the supervisor runs screen) | Our own, about a page of shell | Bad build of screen rolls back in seconds; sessions survive in balaur | We write and test it | **Choose** |
 | qcow2 snapshots | Mature (QEMU) | Instant whole-machine undo while in the VM | VM only | **Choose in the VM** |
 | btrfs snapshots of the root | Mature filesystem feature; a supported Alpine install option (`ROOTFS=btrfs setup-disk`) | Whole-system undo on real hardware | Alpine's installer makes a flat btrfs with no subvolumes. The subvolume layout, `rootflags=subvol=`, a bootloader entry per snapshot, and (on manual installs) the btrfs feature in mkinitfs are all ours to write, or the system may not boot. The ready-made apk-snap + snapper hook exists only in edge/testing; don't depend on it | Deferred: add only if A/B binaries + git miss a real failure |
 | Alpine lbu (diskless mode) | Alpine-native | System runs from RAM; changes persist only after `lbu commit`, a natural try-then-keep | Unusual workflow for development | Worth an experiment |
@@ -399,7 +399,8 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 2. Edit source or config, then build on the device with `cargo build --release`. The binary lands in `target/x86_64-alpine-linux-musl/release/` (see `.cargo/config.toml`).
 3. Install the new binary beside the old one (`screen.next` next to `screen`), never over it.
 4. The supervisor starts the new binary; if it exits or fails its health check within 10 seconds, the old one starts again.
-5. Keep the change with a commit on success; `git revert` and report on failure.
+5. On success the supervisor promotes it with two renames: `screen` becomes `screen.prev`, then `screen.next` becomes `screen`. If the promoted binary crashes later, the supervisor starts `screen.prev` and reports it.
+6. Keep the change with a commit on success; `git revert` and report on failure.
 
 ### Guardrails
 
