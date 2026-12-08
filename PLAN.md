@@ -75,6 +75,7 @@ Package names are Alpine's, approximately; check with `apk search` before relyin
 | `ifupdown-ng`, `wpa_supplicant`, `wireless-regdb` | Network configuration and Wi-Fi | The agent needs the internet |
 | `ca-certificates` | Trusted HTTPS roots (the clock comes from BusyBox ntpd) | HTTPS fails without both |
 | `bash`, `git` | Shell for the agent; history of every change | Claude Code needs bash; rollback needs git |
+| `jq` | Reads and writes JSON from shell scripts | balaur's extensions are small shell scripts that read their input as JSON |
 | `doas` | Runs a command as root under a rule list | balaur's system changes go through it |
 | `xkeyboard-config` (with `libxkbcommon`) | Keyboard layouts | screen's keyboard, Romanian layout included |
 | Fonts (names to check) | One monospace, one symbols and one monochrome emoji font | screen draws text with them |
@@ -131,7 +132,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 ## balaur, the agent
 
-**Decision:** balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: a few core tools, a system prompt under 1,000 tokens, and everything else added as extensions the agent writes itself. mini-swe-agent shows a working core can be about 100–200 lines with bash as its only tool, run as one subprocess per command, so v0 starts with that bash tool alone. read, write and edit come when transcripts show bash-based file edits failing; the `term.*` tools, sub-agents and extensions come when a task needs them. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
+**Decision:** balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: a system prompt under 1,000 tokens, and every feature beyond a small core added as an extension the agent can write itself. The core is fixed: a model client behind a provider interface, the agent loop, the append-only session log, one tool (`sh`), and the extension host. `sh` runs each command as its own subprocess, as mini-swe-agent and DeepSeek's harness do. It is our own tool rather than Anthropic's built-in bash type, so balaur isn't tied to one provider. An extension is a folder with any of a tool (`tool.json` plus an executable `run`), hooks (`hooks.json`, in the contract Claude Code and Codex share) and prompt text (`prompt.md`); skills are markdown files. read, write and edit tools come when transcripts show `sh`-based file edits failing; the `term.*` tools and sub-agents come when a task needs them. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
 
 **Learn: agents, tools and terminals**
 
@@ -141,7 +142,10 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 - **System prompt** — the standing instructions sent with every request. Short prompts leave more room for the actual work.
 - **Context window and compaction** — the model can read only so many tokens at once. Compaction replaces older turns with a summary so long tasks can continue.
 - **Streaming (SSE)** — the model's reply arrives piece by piece over one HTTP response, so you see it as it's written.
-- **Extension** — a tool added without touching the core. In balaur, an executable plus a JSON description of its inputs.
+- **Extension** — a capability added without touching the core. In balaur, a folder holding a tool (an executable plus a JSON description of its inputs), hooks, or prompt text.
+- **Hook** — a program the harness runs at a fixed moment (before a tool call, after it, when a prompt arrives, when the model stops). It reads the event as JSON and can allow, deny or change what happens next. Exit code 2 means "block".
+- **Fail closed** — when a safety check breaks, the safe outcome wins: a permission hook that crashes blocks the call instead of letting it through.
+- **Provider** — the company and API a model comes from. balaur keeps its messages in the Anthropic shape and talks to a provider through one small interface, so another provider means one new module.
 - **Skill** — a markdown file of instructions the agent loads when a task calls for it.
 - **Sub-agent** — another agent the main one delegates to. Here, usually another balaur process with its own task and a fresh context; Claude Code or Codex only if balaur has installed them.
 - **PTY and holder** — a PTY is the kernel's fake terminal a program runs in; a holder is a tiny process that keeps it open, so terminals survive a balaur restart.
@@ -152,14 +156,14 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 | Part | What it does | Minimal choice |
 | --- | --- | --- |
-| Model client | Talks to the LLM and streams replies | Anthropic Messages API first, one OpenAI-compatible client next, behind a small trait |
+| Model client | Talks to the LLM and streams replies | Anthropic Messages API first (raw HTTP; there is no official Rust SDK), one OpenAI-compatible client next, behind a `Provider` trait. Default model `claude-opus-5-5` with adaptive thinking, summarized thinking shown dimmed, and the refusal fallback on |
 | Agent loop | Model → tool calls → results → repeat | A few hundred lines; pi-style short system prompt |
-| Core tools | bash first; read, write, edit added when they prove their worth | bash runs each command as its own subprocess: exact exit codes and end of output, no pagers or hangs to detect. Its output is logged, so you can follow along. read/write/edit are a reliability choice (exact edits, no shell quoting), not a necessity |
+| Core tools | `sh` only; read, write, edit added as extensions when they prove their worth | `sh` runs each command as its own bash subprocess in its own process group: exact exit codes and end of output, no pagers or hangs to detect; a timeout kills the whole group. Commands using doas get the terminal, so the person's password is the approval. read/write/edit are a reliability choice (exact edits, no shell quoting), not a necessity |
 | Terminal tools (after v0) | `term.open`, `term.send`, `term.read`, `term.close` | Drive interactive programs in PTYs, including sub-agents |
 | Sub-agents | Delegate a subtask with a fresh context | Another balaur process (same binary, own session log) in a terminal the parent owns; the parent watches it and reads its result |
-| Extensions | New tools without recompiling | An executable speaking JSON on stdin/stdout, described by a schema file |
+| Extensions | New tools, hooks and prompt text without recompiling | Folders in `~/balaur-os/extensions` (shipped) and `~/.balaur/extensions` (written later; can't take a shipped name). A tool runs as one process per call: input JSON on stdin, result on stdout. Hooks run as one process per event. Rescanned before every request; a new tool reaches the model as a `tool_addition` system message, so `tools[]` and the prompt cache never change mid-session |
 | Skills | Task-specific instructions | Markdown files loaded on demand |
-| Session log | History that survives restarts | Append-only JSONL; compaction when context fills |
+| Session log | History that survives restarts | Append-only JSONL. Its first line freezes the system prompt and tool set; a tool call left open by a crash is answered as interrupted on resume. Compaction when context fills (not needed yet: 1M-token context) |
 | PTY holders | Keep terminals alive | Separate processes, unchanged from the earlier design |
 | Client API | Lets screen (or SSH) show the chat and terminals | JSON lines over a unix socket, with a framed mode for raw terminal bytes. It opens with a hello carrying a protocol version, and balaur also accepts the previous version, so balaur and screen can change in separate steps. On every (re)connect balaur sends each terminal's current screen, since a restarted screen starts empty |
 
@@ -193,6 +197,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 - balaur runs as your user; system changes go through `doas` with a narrow rule list.
 - It asks you before installing any package or program, changing its own core, changing screen while screen runs as root, the kernel or firmware, or deleting outside your home.
 - Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
+- The core asks you before any tool call that no hook allowed, and a `PreToolUse` hook that crashes or times out blocks the call. The policy itself is an extension, `permission-gate`: it allows ordinary commands and asks before installs, root commands, disk, kernel and power changes, edits to balaur's core or a shipped extension, deletes outside your home, and tools from extensions balaur wrote itself. Its patterns catch mistakes, not an adversary; doas and your password stay the real boundary.
 - The session log is append-only, so a crash or restart resumes mid-task.
 - v0 needs no screen: balaur's chat runs as a line-based prompt on the plain Linux console.
 - The installer leaves `/etc/balaur/default-password` while the preset password is in use. On its first start balaur checks for it and asks the person to change the password; BusyBox has no `chage` to force that at login.
@@ -499,7 +504,7 @@ v0 comes in two steps: first balaur on the plain console with no screen, then sc
 - [ ] **Input:** raw evdev or libinput for the pointer — decide when moving onto a laptop with a touchpad. (Keyboard is settled: evdev + xkbcommon.)
 - [ ] **Rollback on real hardware:** start with A/B binaries + git; add btrfs snapshots (written-down manual layout) or Alpine diskless mode only if that misses a real failure.
 - [ ] **NVIDIA desktop:** confirm simpledrm gives a usable picture on the RTX 5060 Ti at the firmware's resolution. Optionally test whether Alpine's nouveau drives the display. (Alpine's linux-lts does have simpledrm: the development VM runs on it.)
-- [ ] **Default model** for balaur.
+- [ ] **Default model** for balaur: v0 uses `claude-opus-5-5` (`BALAUR_MODEL` changes it). Settle it once a second provider exists.
 - [ ] **tmux:** keep it installed long-term, or remove it once balaur is stable.
 - [ ] **openssh:** the installer adds it only when given a key (the VM gets one), with password logins off. Keep it on the device too (remote access, screen over SSH), or keep it VM-only.
 
@@ -542,6 +547,8 @@ A second review, by an agent that had not seen the reasoning behind the plan, re
 - Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
 - Deep research on easy Alpine installs, Dec 8, 2026: alpine-conf `setup-alpine.in`, `setup-disk.in` (`ERASE_DISKS`, `lbu package`, world on the target), `setup-user.in`; mkinitfs `initramfs-init.in` (apkovl, tiny-cloud); Alpine wiki "Using an answerfile with setup-alpine"; ncopa's tiny-cloud install example on alpine-devel
 - Development VM, Dec 8, 2026: a full install with the one line, then a boot from disk; on the live ISO, BusyBox `wget` fetched an HTTPS page through `ssl_client`
+- Deep research on minimal extensible agent harnesses, Dec 8, 2026: pi extensions docs (0.73.1 and 1.x), DeepSeek Harness (github.com/deepseek-ai/deepseek-harness), mini-swe-agent, Claude Code hooks and plugins reference, Codex hooks, MCP 2026-07-28 stdio transport. Refuted there: that mini-swe-agent's core is about 100 lines with bash as its only tool
+- balaur v0 against a fake Messages API in the VM: request shape, thinking blocks returned byte for byte, tool results, and a `tool_addition` for an extension added mid-session
 - Development VM: linux-lts has `CONFIG_FB=y`, `CONFIG_FB_EFI=y`, `CONFIG_DRM_FBDEV_EMULATION=y`
 - Adversarial review of the repository, Dec 8, 2026 (alpine-conf, mdev-conf and the kernel config read from the Alpine 3.25 ISO)
 - Development VM: `/proc/sys/kernel/sysrq` is 1 and linux-lts has `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x1`

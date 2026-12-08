@@ -9,7 +9,7 @@ Balaur OS is a minimal, terminal-only operating system for a coding agent: Alpin
 - **balaur** — the agent. Talks to the model, owns the terminals (PTYs held by separate holder processes), and keeps its session log and terminals alive across restarts.
 - **screen** — the bare-metal terminal. Draws to DRM dumb buffers with the CPU and reads the keyboard through evdev + xkbcommon. It is only balaur's window.
 
-**Status:** planning. There is no code yet. [PLAN.md](PLAN.md) is the source of truth for every technology decision; read it before proposing or changing anything.
+**Status:** balaur v0 exists: the core in `balaur/` (Rust), extensions in `extensions/`, skills in `skills/`. screen does not exist yet. balaur is built and run inside the VM; `cargo` is not on the host. [PLAN.md](PLAN.md) is the source of truth for every technology decision; read it before proposing or changing anything.
 
 ## Development environment (host side, not part of the OS)
 
