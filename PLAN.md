@@ -229,7 +229,8 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 - **DRM** — Direct Rendering Manager, the kernel subsystem for GPUs and displays. It appears as `/dev/dri/card0`.
 - **KMS** — Kernel Mode Setting, the part of DRM that picks resolution and refresh rate and decides which buffer appears on which monitor. Its pieces: a connector (the port), a CRTC (the engine that scans a buffer out), planes and framebuffers.
 - **Dumb buffer** — the simplest framebuffer kind, written by the CPU, supported by every DRM driver. That's why screen can work without any GPU driver.
-- **Double buffering and page flips** — draw into a hidden buffer, then swap it in at the next screen refresh, so you never see a half-drawn frame (tearing).
+- **Double buffering and page flips** — draw into a hidden buffer, then swap it in at the next screen refresh, so you never see a half-drawn frame (tearing). simpledrm has no real flip: it copies what changed into the firmware's framebuffer, so flipping between two buffers would copy the whole screen every frame *(unverified detail)*.
+- **Damage (dirty rectangles)** — telling the kernel which rectangles of a buffer changed (`DRM_IOCTL_MODE_DIRTYFB`), so a driver like simpledrm copies only those.
 - **simpledrm** — a generic kernel driver that reuses the framebuffer the firmware already set up. It gives you a picture on almost any UEFI machine with no GPU driver at all.
 - **DRM master** — only one process at a time may control the display; screen must hand it back when you switch consoles.
 - **GPU stack (Mesa, GBM, EGL, Vulkan)** — the hardware-acceleration path for 3D and fast video. We skip it in v0 and draw with the CPU.
@@ -302,7 +303,7 @@ Character cell widths come from the terminal emulator, not the font code, so bal
 
 | Option | For | Against | Verdict |
 | --- | --- | --- | --- |
-| CPU into a dumb buffer, redrawing only changed cells | No GPU stack at all; works on simpledrm and every driver | Full-screen images or video at 4K will be slow | **Choose** |
+| CPU into one dumb buffer, redrawing only changed cells and reporting them to the kernel as damage | No GPU stack at all; works on simpledrm and every driver; on simpledrm, damage means only the changed cells are copied to the screen | Full-screen images or video at 4K will be slow | **Choose** |
 | tiny-skia for shapes | Mature 2D library in pure Rust | Not needed for a cell grid | Only for borders and rounded chrome |
 | GPU via Mesa (EGL or Vulkan) | Fast for video and large images | Mesa and GPU drivers enter the base | Later, optional |
 
