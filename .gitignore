@@ -3,3 +3,6 @@ vm/*.qcow2
 vm/*.iso
 vm/known_hosts*
 vm/shots/
+
+# Build output of balaur, rebuilt on the device.
+balaur/target/
