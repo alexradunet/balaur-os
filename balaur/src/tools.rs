@@ -24,7 +24,7 @@ pub fn sh_definition() -> Value {
             stderr, then the exit code; long output keeps only its last 30000 characters. \
             Commands are killed after `timeout` seconds (default 120, at most 1800). Commands \
             using doas let the person type their password on the console.",
-        "input_schema": {
+        "parameters": {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": "The command line, run with bash -c."},
@@ -123,7 +123,7 @@ pub fn run(mut cmd: Command, input: Option<&str>, timeout: Duration) -> Outcome 
     Outcome { stdout, stderr, code, timed_out }
 }
 
-/// The `sh` tool: returns the text for the tool_result and whether it is an error.
+/// The `sh` tool: returns the text for the tool message and whether it is an error.
 pub fn sh(input: &Value, cwd: &Path) -> (String, bool) {
     let Some(command) = input["command"].as_str() else {
         return ("missing \"command\"".into(), true);

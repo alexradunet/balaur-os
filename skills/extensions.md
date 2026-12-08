@@ -16,7 +16,7 @@ An extension folder may hold any of these:
 {
   "name": "word_count",
   "description": "Count the words in a file. Call it when the person asks how long a text is.",
-  "input_schema": {
+  "parameters": {
     "type": "object",
     "properties": { "path": { "type": "string", "description": "The file to count." } },
     "required": ["path"]
@@ -26,10 +26,12 @@ An extension folder may hold any of these:
 ```
 
 - Say in `description` *when* to call the tool, not only what it does.
+- `parameters` is a JSON Schema for the input, the same field Chat Completions uses.
 - `run` gets the tool input as one JSON object on stdin, runs in the session's
   working folder, and prints its result on stdout. Exit 0 is success; any other
-  exit marks the result as an error (stderr is included). `timeout` is in seconds
-  (default 120). `BALAUR_EXT_DIR` points at the extension's folder.
+  exit marks the result as an error: the model gets stderr and `[exit N]` too.
+  `timeout` is in seconds (default 120). `BALAUR_EXT_DIR` points at the extension's
+  folder.
 - Read the input with `jq` (installed): `path=$(jq -r .path)`.
 - Make it executable: `chmod +x run`.
 

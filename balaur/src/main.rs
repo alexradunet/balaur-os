@@ -2,9 +2,8 @@
 //! `sh` tool, an extension host); everything else is an extension.
 
 mod agent;
-mod anthropic;
+mod chat;
 mod ext;
-mod openai;
 mod provider;
 mod session;
 mod tools;
@@ -20,14 +19,18 @@ Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl a
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
 Ctrl+D quits.
 
-The model comes from a provider: anthropic, mistral, mistral-vibe, openai-compatible,
-anthropic-compatible, or one you describe in ~/.config/balaur/providers/<name>.json.
---providers lists them and says which are ready. The default is the name written in
-~/.config/balaur/provider, else anthropic. API keys go in ~/.config/balaur/keys/<name>.
+balaur talks to any model server that speaks OpenAI-style Chat Completions, hosted or
+your own (llama.cpp, vLLM, Ollama). Describe each in ~/.config/balaur/providers/<name>.json:
 
-Environment: BALAUR_PROVIDER, BALAUR_MODEL, BALAUR_BASE_URL (override the provider's),
-BALAUR_EFFORT (high) and BALAUR_FALLBACKS (on|off) for Anthropic's API, BALAUR_REPO
-(~/balaur-os), BALAUR_HOME (~/.balaur).";
+  {\"base_url\": \"http://192.168.1.20:8080/v1\", \"model\": \"the-model-name\"}
+
+Optional fields: \"key_env\" (a variable holding the API key), \"extra\" (fields added to
+every request, such as {\"max_tokens\": 8192}), \"about\". If the server needs a key, put
+it in ~/.config/balaur/keys/<name> (mode 600). --providers lists them; with several,
+choose with --provider NAME or write the name in ~/.config/balaur/provider.
+
+Environment: BALAUR_PROVIDER; BALAUR_MODEL and BALAUR_BASE_URL (override the provider's);
+BALAUR_REPO (~/balaur-os); BALAUR_HOME (~/.balaur).";
 
 fn main() {
     if let Err(e) = real_main() {
@@ -56,36 +59,21 @@ fn real_main() -> Result<(), String> {
     let ext_dirs = vec![repo.join("extensions"), state.join("extensions")];
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
 
-    // --provider NAME, else BALAUR_PROVIDER, else the name in ~/.config/balaur/provider.
-    let chosen = args
-        .iter()
-        .position(|a| a == "--provider")
-        .and_then(|i| args.get(i + 1).cloned())
-        .or_else(|| std::env::var("BALAUR_PROVIDER").ok())
-        .or_else(|| std::fs::read_to_string(format!("{config}/provider")).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "anthropic".to_string());
-    let profile = provider::profile(&chosen, &config)?;
-    let model_line = format!("{} via {}", profile.model, profile.name);
-    let provider: Box<dyn provider::Provider> = match profile.protocol.as_str() {
-        "anthropic" => Box::new(anthropic::Anthropic::new(profile)),
-        _ => Box::new(openai::OpenAi::new(profile)),
-    };
-    let exts = ext::scan(&ext_dirs);
-    let mut tools = vec![tools::sh_definition()];
-    tools.extend(exts.iter().filter_map(|e| e.tool.clone()));
-    let system = agent::system_prompt(SYSTEM, &exts);
-    let session = session::Session::open(&state.join("session.jsonl"), &system, &tools, fresh)?;
+    let arg = args.iter().position(|a| a == "--provider").and_then(|i| args.get(i + 1).cloned());
+    let name = provider::choose(arg, &config)?;
+    let client = chat::Client::new(provider::profile(&name, &config)?);
+    let session = session::Session::open(&state.join("session.jsonl"), fresh)?;
     let resumed = !session.messages.is_empty();
-    let names: Vec<&str> = exts.iter().map(|e| e.name.as_str()).collect();
+    let mut agent = agent::Agent::new(client, session, SYSTEM, ext_dirs, cwd);
+    let names: Vec<&str> = agent.exts.iter().map(|e| e.name.as_str()).collect();
     println!(
-        "balaur · {model_line} · {} session · extensions: {}",
+        "balaur · {} via {} · {} session · extensions: {}",
+        agent.client.profile.model,
+        agent.client.profile.name,
         if resumed { "resumed" } else { "new" },
         if names.is_empty() { "none".to_string() } else { names.join(", ") }
     );
 
-    let mut agent = agent::Agent::new(provider, session, ext_dirs, cwd);
     if agent.start() {
         println!("[continuing the turn that was interrupted]");
         report(agent.run_turn());

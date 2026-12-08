@@ -1,9 +1,9 @@
 //! The agent loop: send the conversation, show the reply as it streams, run the tools it asks
 //! for (through the hooks), send the results back, and repeat until the model is done.
 
+use crate::chat::{Client, Event};
 use crate::ext::{self, Ext};
-use crate::provider::{Event, Provider, Request};
-use crate::session::Session;
+use crate::session::{tool_calls, tool_message, Session};
 use crate::tools;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
@@ -13,56 +13,33 @@ const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
 
-struct Change {
-    message: Value,
-    live: Vec<Value>,
-    prompted: Vec<String>,
-}
-
 pub struct Agent {
-    pub provider: Box<dyn Provider>,
+    pub client: Client,
     pub session: Session,
-    pub ext_dirs: Vec<PathBuf>,
-    pub cwd: PathBuf,
-    exts: Vec<Ext>,
-    /// The tools the model has right now: the session's first set, then every change logged.
-    live: Vec<Value>,
-    /// Extensions whose prompt.md the model has already been given.
-    prompted: Vec<String>,
+    /// balaur's own instructions (system.md); extensions' prompt.md files are added to them.
+    base: &'static str,
+    ext_dirs: Vec<PathBuf>,
+    cwd: PathBuf,
+    pub exts: Vec<Ext>,
     /// Context from SessionStart hooks, attached to the next user message.
     pending: Vec<String>,
 }
 
 impl Agent {
-    pub fn new(provider: Box<dyn Provider>, session: Session, ext_dirs: Vec<PathBuf>, cwd: PathBuf) -> Agent {
-        let mut live = session.tools.clone();
-        let mut prompted = prompt_names(&session.system);
-        for m in session.messages.iter().filter(|m| m["role"] == "system") {
-            for b in m["content"].as_array().into_iter().flatten() {
-                match b["type"].as_str() {
-                    Some("tool_addition") => {
-                        let def = b["tool"]["definition"].clone();
-                        live.retain(|t| t["name"] != def["name"]);
-                        live.push(def);
-                    }
-                    Some("tool_removal") => live.retain(|t| t["name"] != b["tool"]["name"]),
-                    Some("text") => prompted.extend(prompt_names(b["text"].as_str().unwrap_or(""))),
-                    _ => {}
-                }
-            }
-        }
+    pub fn new(client: Client, session: Session, base: &'static str, ext_dirs: Vec<PathBuf>, cwd: PathBuf) -> Agent {
         let exts = ext::scan(&ext_dirs);
-        Agent { provider, session, ext_dirs, cwd, exts, live, prompted, pending: Vec::new() }
+        Agent { client, session, base, ext_dirs, cwd, exts, pending: Vec::new() }
     }
 
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-task (its
-    /// last message is the user's side, such as tool results), so the caller continues it.
+    /// last message is a prompt or a tool result the model hasn't answered), so the caller
+    /// continues it.
     pub fn start(&mut self) -> bool {
         let source = if self.session.messages.is_empty() { "startup" } else { "resume" };
         let payload = self.payload("SessionStart", json!({"source": source}));
         let o = ext::run_hooks(&self.exts, "SessionStart", None, &payload);
         self.pending.extend(o.context);
-        self.session.messages.last().is_some_and(|m| m["role"] == "user")
+        self.session.messages.last().is_some_and(|m| m["role"] == "user" || m["role"] == "tool")
     }
 
     pub fn user(&mut self, text: &str) -> Result<(), String> {
@@ -73,9 +50,9 @@ impl Agent {
             println!("{DIM}[not sent: {why}]{RESET}");
             return Ok(());
         }
-        let mut content = vec![json!({"type": "text", "text": text})];
+        let mut content = text.to_string();
         for c in self.pending.drain(..).chain(o.context) {
-            content.push(json!({"type": "text", "text": format!("<extension-context>\n{c}\n</extension-context>")}));
+            content.push_str(&format!("\n\n<extension-context>\n{c}\n</extension-context>"));
         }
         self.session.push(json!({"role": "user", "content": content}))?;
         self.run_turn()
@@ -84,55 +61,42 @@ impl Agent {
     pub fn run_turn(&mut self) -> Result<(), String> {
         let (mut nudges, mut cutoffs) = (0, 0);
         loop {
+            // The prompt and tools are rebuilt from the extensions before every request, so a
+            // new or changed extension is live on the next one. They come out byte for byte the
+            // same while nothing changes, which keeps a server's prompt cache useful.
             self.exts = ext::scan(&self.ext_dirs);
-            let change = self.tool_changes();
-            let reply = {
-                // The change message is only logged once a reply has arrived: logged before a
-                // failed request, it would sit in front of the next user message, an order the
-                // API rejects and an append-only log could never repair.
-                let mut messages = self.session.messages.clone();
-                messages.extend(change.as_ref().map(|c| c.message.clone()));
-                let req = Request { system: &self.session.system, tools: &self.session.tools, messages: &messages };
-                let mut thinking = false;
-                self.provider.send(&req, &mut |e| show(e, &mut thinking))?
-            };
+            let system = system_prompt(self.base, &self.exts);
+            let mut tools = vec![tools::sh_definition()];
+            tools.extend(self.exts.iter().filter_map(|e| e.tool.clone()));
+            let mut thinking = false;
+            let reply = self.client.send(&system, &tools, &self.session.messages, &mut |e| show(e, &mut thinking))?;
             println!("{RESET}");
-            if let Some(c) = change {
-                self.session.push(c.message)?;
-                self.live = c.live;
-                self.prompted = c.prompted;
-            }
-            let calls: Vec<Value> = reply.content.iter().filter(|b| b["type"] == "tool_use").cloned().collect();
-            self.session.push(json!({"role": "assistant", "content": reply.content}))?;
+            let calls: Vec<Value> = tool_calls(&reply.message).cloned().collect();
+            self.session.push(reply.message)?;
 
-            match reply.stop_reason.as_str() {
-                "tool_use" => {
-                    let results = self.run_tools(&calls, &reply.invalid_input);
-                    self.session.push(json!({"role": "user", "content": results}))?;
-                }
-                // A reply cut off mid-call (max_tokens) or declined (refusal) never runs its
+            match reply.finish.as_str() {
+                "tool_calls" => self.run_tools(&calls)?,
+                // A reply cut off mid-call (length) or stopped by a filter never runs its
                 // tools; each call is still answered, so the history stays valid.
-                "max_tokens" | "refusal" | "model_context_window_exceeded" => {
-                    let why = format!("not run: the reply stopped early ({}) before this call was complete", reply.stop_reason);
-                    if !calls.is_empty() {
-                        let results: Vec<Value> = calls.iter().map(|c| result(&c["id"], &why, true)).collect();
-                        self.session.push(json!({"role": "user", "content": results}))?;
-                        if reply.stop_reason == "max_tokens" && cutoffs < 2 {
-                            cutoffs += 1;
-                            continue;
-                        }
+                "length" | "content_filter" => {
+                    let why = format!("not run: the reply stopped early ({}) before this call was complete", reply.finish);
+                    for c in &calls {
+                        self.session.push(tool_message(&c["id"], &why))?;
                     }
-                    println!("{DIM}[stopped: {}]{RESET}", reply.stop_reason);
+                    if reply.finish == "length" && !calls.is_empty() && cutoffs < 2 {
+                        cutoffs += 1;
+                        continue;
+                    }
+                    println!("{DIM}[stopped: {}]{RESET}", reply.finish);
                     return Ok(());
                 }
-                "pause_turn" => continue,
                 _ => {
-                    // end_turn: a Stop hook may send the model back to work, with its reason.
+                    // The model is done: a Stop hook may send it back to work, with its reason.
                     let payload = self.payload("Stop", json!({"stop_hook_active": nudges > 0}));
                     let o = ext::run_hooks(&self.exts, "Stop", None, &payload);
                     if let (Some(why), true) = (o.block, nudges < 3) {
                         nudges += 1;
-                        self.session.push(json!({"role": "user", "content": [{"type": "text", "text": why}]}))?;
+                        self.session.push(json!({"role": "user", "content": why}))?;
                         continue;
                     }
                     return Ok(());
@@ -141,26 +105,33 @@ impl Agent {
         }
     }
 
-    fn run_tools(&self, calls: &[Value], invalid: &[(String, String)]) -> Vec<Value> {
-        let mut results = Vec::new();
+    /// Runs each call through the hooks and logs its result as soon as it exists, so a crash
+    /// mid-way loses only the calls that hadn't finished.
+    fn run_tools(&mut self, calls: &[Value]) -> Result<(), String> {
         for call in calls {
-            let (id, name) = (&call["id"], call["name"].as_str().unwrap_or(""));
-            if let Some((_, raw)) = invalid.iter().find(|(i, _)| i == id) {
-                results.push(result(id, &json!({"INVALID_JSON": raw}).to_string(), true));
-                continue;
-            }
+            let id = &call["id"];
+            let name = call["function"]["name"].as_str().unwrap_or("");
+            let raw = call["function"]["arguments"].as_str().unwrap_or("");
+            let input = match serde_json::from_str::<Value>(raw) {
+                Ok(v) if v.is_object() => v,
+                _ => {
+                    let why = format!("not run: the arguments are not a JSON object: {raw}");
+                    self.session.push(tool_message(id, &why))?;
+                    continue;
+                }
+            };
             let owner = self.exts.iter().find(|e| e.tool.as_ref().is_some_and(|t| t["name"] == name));
             if name != "sh" && owner.is_none() {
-                results.push(result(id, &format!("no tool named {name}"), true));
+                self.session.push(tool_message(id, &format!("not run: there is no tool named {name}")))?;
                 continue;
             }
             let ext_info = owner.map(|e| json!({"name": e.name, "dir": e.dir})).unwrap_or(Value::Null);
             let mut payload = self.payload(
                 "PreToolUse",
-                json!({"tool_name": name, "tool_input": call["input"], "tool_use_id": id, "extension": ext_info}),
+                json!({"tool_name": name, "tool_input": input, "tool_use_id": id, "extension": ext_info}),
             );
             let pre = ext::run_hooks(&self.exts, "PreToolUse", Some(name), &payload);
-            let input = pre.updated_input.clone().unwrap_or_else(|| call["input"].clone());
+            let input = pre.updated_input.clone().unwrap_or(input);
             println!("{CYAN}▸ {name}{RESET} {}", summary(name, &input));
 
             let allowed = match pre.decision.as_deref() {
@@ -172,7 +143,9 @@ impl Agent {
                 // "ask", or no hook decided at all: the core's default is to ask the person.
                 _ => ask(if pre.reason.is_empty() { "No permission hook decided." } else { &pre.reason }),
             };
-            let (mut text, mut is_error) = if !allowed {
+            // The model reads a failure from the text itself ("[exit 1]", "not run: ...");
+            // is_error is for the PostToolUse hooks.
+            let (mut text, is_error) = if !allowed {
                 let why = if pre.decision.as_deref() == Some("deny") { pre.reason.clone() } else { "the person said no".into() };
                 (format!("not run: {why}"), true)
             } else if name == "sh" {
@@ -187,45 +160,14 @@ impl Agent {
             let post = ext::run_hooks(&self.exts, "PostToolUse", Some(name), &payload);
             if let Some(why) = post.block {
                 text = why;
-                is_error = true;
             }
             for c in post.context {
                 text.push_str(&format!("\n<extension-context>\n{c}\n</extension-context>"));
             }
             preview(&text);
-            results.push(result(id, &text, is_error));
+            self.session.push(tool_message(id, &text))?;
         }
-        results
-    }
-
-    /// Before each request: tools added, changed or removed since the session began reach the
-    /// model as a mid-conversation system message, which keeps the prompt cache (the tools[]
-    /// list itself never changes during a session). New prompt.md files travel the same way.
-    fn tool_changes(&self) -> Option<Change> {
-        let mut wanted = vec![tools::sh_definition()];
-        wanted.extend(self.exts.iter().filter_map(|e| e.tool.clone()));
-        let mut prompted = self.prompted.clone();
-        let mut blocks = Vec::new();
-        for e in &self.exts {
-            if let (Some(p), false) = (&e.prompt, prompted.contains(&e.name)) {
-                blocks.push(json!({"type": "text", "text": prompt_section(&e.name, p)}));
-                prompted.push(e.name.clone());
-            }
-        }
-        for t in &wanted {
-            if !self.live.contains(t) {
-                blocks.push(json!({"type": "tool_addition", "tool": {"type": "tool_definition", "definition": t}}));
-            }
-        }
-        for t in &self.live {
-            if !wanted.iter().any(|w| w["name"] == t["name"]) {
-                blocks.push(json!({"type": "tool_removal", "tool": {"type": "tool_reference", "name": t["name"]}}));
-            }
-        }
-        if blocks.is_empty() {
-            return None;
-        }
-        Some(Change { message: json!({"role": "system", "content": blocks}), live: wanted, prompted })
+        Ok(())
     }
 
     fn payload(&self, event: &str, extra: Value) -> Value {
@@ -242,32 +184,16 @@ impl Agent {
     }
 }
 
-/// The system prompt balaur starts a session with: its own instructions, then each extension's
-/// prompt.md under a heading that names it.
+/// The system prompt: balaur's own instructions, then each extension's prompt.md under a
+/// heading that names it.
 pub fn system_prompt(base: &str, exts: &[Ext]) -> String {
     let mut s = base.trim_end().to_string();
     for e in exts {
         if let Some(p) = &e.prompt {
-            s.push_str("\n\n");
-            s.push_str(&prompt_section(&e.name, p));
+            s.push_str(&format!("\n\n## From the {} extension\n\n{}", e.name, p.trim()));
         }
     }
     s
-}
-
-fn prompt_section(name: &str, text: &str) -> String {
-    format!("## From the {name} extension\n\n{}", text.trim())
-}
-
-fn prompt_names(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|l| l.strip_prefix("## From the ")?.strip_suffix(" extension"))
-        .map(str::to_string)
-        .collect()
-}
-
-fn result(id: &Value, text: &str, is_error: bool) -> Value {
-    json!({"type": "tool_result", "tool_use_id": id, "content": text, "is_error": is_error})
 }
 
 fn show(e: Event, thinking: &mut bool) {

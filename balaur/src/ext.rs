@@ -1,5 +1,6 @@
 //! Extensions: everything balaur can do beyond `sh`. An extension is a folder holding any of
-//!   tool.json + run   a tool: tool.json is {name, description, input_schema, timeout?};
+//!   tool.json + run   a tool: tool.json is {name, description, parameters, timeout?}, where
+//!                     `parameters` is the JSON Schema of its input (the Chat Completions field);
 //!                     `run` gets the input JSON on stdin, prints the result; exit != 0 is an error
 //!   hooks.json        hooks, in Claude Code's shape: {"hooks": {"PreToolUse": [{"matcher": "sh",
 //!                     "hooks": [{"type": "command", "command": "./gate", "timeout": 10}]}]}}
@@ -51,9 +52,9 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<Ext> {
                 }
             };
             let mut tool = read_json("tool.json").filter(|t| {
-                let ok = t["name"].is_string() && t["input_schema"].is_object() && path.join("run").exists();
+                let ok = t["name"].is_string() && t["parameters"].is_object() && path.join("run").exists();
                 if !ok {
-                    eprintln!("[extension {name}: tool.json needs name and input_schema, and an executable `run`]");
+                    eprintln!("[extension {name}: tool.json needs name and parameters, and an executable `run`]");
                 }
                 ok
             });
@@ -61,7 +62,7 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<Ext> {
             if let Some(t) = tool.as_mut() {
                 tool_timeout = t["timeout"].as_u64().unwrap_or(120).clamp(1, 1800);
                 if let Some(obj) = t.as_object_mut() {
-                    obj.retain(|k, _| matches!(k.as_str(), "name" | "description" | "input_schema"));
+                    obj.retain(|k, _| matches!(k.as_str(), "name" | "description" | "parameters"));
                 }
             }
             found.push(Ext {
@@ -85,8 +86,11 @@ pub fn run_tool(ext: &Ext, input: &Value, cwd: &Path, session: &Path) -> (String
     if o.code != Some(0) && !o.stderr.is_empty() {
         text.push_str(&o.stderr);
     }
-    if o.timed_out {
-        text.push_str(&format!("\n[killed after {}s]", ext.tool_timeout));
+    match o.code {
+        Some(0) => {}
+        Some(c) => text.push_str(&format!("\n[exit {c}]")),
+        None if o.timed_out => text.push_str(&format!("\n[killed after {}s]", ext.tool_timeout)),
+        None => text.push_str("\n[stopped without an exit code]"),
     }
     (tail(&text, MAX_OUTPUT), o.code != Some(0))
 }
@@ -195,7 +199,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         let (sys, user) = (base.join("sys"), base.join("user"));
         ext_with(&sys, "echo", &[
-            ("tool.json", r#"{"name":"echo","description":"d","input_schema":{"type":"object"},"timeout":5}"#),
+            ("tool.json", r#"{"name":"echo","description":"d","parameters":{"type":"object"},"timeout":5}"#),
             ("run", "#!/bin/sh\ncat\n"),
         ]);
         ext_with(&sys, "gate", &[
