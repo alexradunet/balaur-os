@@ -19,7 +19,10 @@ disk="$dir/balaur.qcow2"
 vars="$dir/OVMF_VARS.qcow2"
 iso="$dir/alpine.iso"
 # Sockets live in the runtime folder: unix socket paths must stay under 108 bytes.
+# A QMP socket serves one client at a time, so the cockpit's probe gets its own: otherwise a
+# long savevm here makes the lamps read "QEMU is gone".
 sock="${VM_QMP_SOCK:-${XDG_RUNTIME_DIR:-/tmp}/balaur-os/qmp.sock}"
+probe_sock="$(dirname "$sock")/qmp-probe.sock"
 mkdir -p "$(dirname "$sock")"
 code=/usr/share/OVMF/OVMF_CODE_4M.fd
 vars_template=/usr/share/OVMF/OVMF_VARS_4M.fd
@@ -39,31 +42,36 @@ ensure_key() {
 # first reply that is not an event. QMP is JSON lines over the unix socket.
 qmp() { # <execute> [arguments json]
   [[ -S "$sock" ]] || die "not running (no $sock)"
-  local args="${2:-}" payload line
+  local args="${2:-}" payload line reply=""
   [[ -n "$args" ]] || args='{}'
   payload="$(jq -nc --arg e "$1" --argjson a "$args" '{execute: $e, arguments: $a}')"
   coproc Q { socat - "UNIX-CONNECT:$sock" 2>/dev/null; }
-  # Bash forgets the coprocess's fds once it exits; keep our own copies.
+  # Bash forgets the coprocess (its fds and Q_PID) once it exits; keep our own copies.
+  local qpid="$Q_PID"
   exec {qin}<&"${Q[0]}" {qout}>&"${Q[1]}"
-  read -r -t 5 line <&"$qin" || die "QMP did not greet"
+  read -r -t 5 line <&"$qin" || die "QMP did not greet (stale socket?)"
   echo '{"execute":"qmp_capabilities"}' >&"$qout"
   read -r -t 5 line <&"$qin" || die "QMP did not accept capabilities"
   echo "$payload" >&"$qout"
   while read -r -t 600 line <&"$qin"; do
     [[ "$line" == *'"event"'* ]] && continue
+    reply="$line"
     break
   done
   exec {qout}>&- {qin}<&-
-  kill "$Q_PID" 2>/dev/null || true
-  printf '%s\n' "$line"
-  [[ "$line" != *'"error"'* ]]
+  kill "$qpid" 2>/dev/null || true
+  # No reply (timeout, or QEMU closed the socket) is a failure, never a silent success.
+  [[ -n "$reply" ]] || die "no reply from QMP to $1"
+  printf '%s\n' "$reply"
+  [[ "$reply" != *'"error"'* ]]
 }
 
 # The human monitor through QMP: savevm/loadvm/info have no plain QMP twin that is as simple.
 # HMP reports failure as text in "return", so any text there is an error.
 hmp() {
   local out text
-  out="$(qmp human-monitor-command "$(jq -nc --arg c "$1" '{"command-line": $c}')")" || die "$out"
+  # qmp has already said why when it fails without a reply; an error reply is printed here.
+  out="$(qmp human-monitor-command "$(jq -nc --arg c "$1" '{"command-line": $c}')")" || { [[ -z "$out" ]] || die "$out"; exit 1; }
   text="$(jq -r '.return // empty' <<<"$out")"
   [[ -z "$text" || "${2:-}" == print ]] || die "$text"
   printf '%s' "$text"
@@ -82,7 +90,7 @@ case "${1:-}" in
     if [[ -f "$iso" ]]; then
       cd_args=(-drive "if=none,id=cd,media=cdrom,readonly=on,file=$iso" -device ide-cd,drive=cd,bootindex=1)
     fi
-    rm -f "$sock"
+    rm -f "$sock" "$probe_sock"
     exec qemu-system-x86_64 \
       -name balaur-os -machine q35,accel=kvm -cpu host \
       -smp "${VM_CPUS:-4}" -m "${VM_MEM:-8G}" \
@@ -92,14 +100,16 @@ case "${1:-}" in
       "${cd_args[@]}" \
       -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22" \
       -display none -serial mon:stdio \
-      -qmp "unix:$sock,server=on,wait=off" ;;
+      -qmp "unix:$sock,server=on,wait=off" \
+      -qmp "unix:$probe_sock,server=on,wait=off" ;;
   stop) qmp system_powerdown >/dev/null && echo "power button pressed" ;;
   kill) qmp quit >/dev/null; echo "stopped" ;;
   snap)
     name="${2:-snap-$(date +%Y%m%d-%H%M%S)}"
     hmp "savevm $name" >/dev/null && echo "saved $name" ;;
   snaps)
-    if [[ -S "$sock" ]] && hmp "info snapshots" print 2>/dev/null; then echo
+    # In a subshell: hmp's die must fall through to the offline listing, not end the script.
+    if [[ -S "$sock" ]] && text="$(hmp "info snapshots" print 2>/dev/null)"; then printf '%s\n' "$text"
     elif [[ -f "$disk" ]]; then qemu-img snapshot -U -l "$disk"
     else die "no disk yet"; fi ;;
   restore)

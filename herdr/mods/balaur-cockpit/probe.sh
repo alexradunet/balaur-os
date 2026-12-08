@@ -4,7 +4,10 @@
 # Fast (every few seconds): does QEMU answer on its QMP socket, does the guest's sshd
 # answer. With "slow": the files, the snapshots, PLAN.md's open decisions, git.
 root="$1"
-sock="${VM_QMP_SOCK:-${XDG_RUNTIME_DIR:-/tmp}/balaur-os/qmp.sock}"
+# QEMU gives the probe its own QMP socket (vm/vm.sh), so a long savevm cannot blank the lamps.
+main_sock="${VM_QMP_SOCK:-${XDG_RUNTIME_DIR:-/tmp}/balaur-os/qmp.sock}"
+sock="$(dirname "$main_sock")/qmp-probe.sock"
+[[ -S "$sock" ]] || sock="$main_sock" # a VM started before the probe socket existed
 port="${VM_SSH_PORT:-2222}"
 
 # QEMU greets every QMP client with a JSON line; a stale socket file does not.
