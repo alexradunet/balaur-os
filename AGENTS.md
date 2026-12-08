@@ -47,7 +47,7 @@ When writing code or scripts for balaur, screen or the device, keep the guardrai
 - Ask before installing packages, changing balaur's core, changing screen while it runs as root, the kernel or firmware, or deleting outside the home directory.
 - Never change balaur and screen in the same step.
 - New binaries are installed beside the old one (`screen.next`), never over it; the supervisor falls back if the health check fails within 10 seconds.
-- Keep the previous kernel bootable. Never touch the tty2 getty or the serial console.
+- Keep the kernel pinned in `/etc/apk/world`; kernel upgrades are deliberate and tried in the VM first, with the Alpine USB stick as the rescue boot. Never touch the tty2 getty or the serial console.
 - Secrets (Wi-Fi passwords, API keys) never go in the repository.
 
 ## Commits

@@ -358,7 +358,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 ## Self-evolution, updates and rollback
 
-**Decision:** one git repository holds the whole system definition (balaur and screen source, `/etc`, Alpine's package list `/etc/apk/world`), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked `/etc` and package list, with the previous kernel kept bootable; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it. A fresh install is reproducible from Alpine's stock ISO plus a git-tracked setup-alpine answer file (`vm/answers`); we don't build our own ISO.
+**Decision:** one git repository holds the whole system definition (balaur and screen source, `/etc`, Alpine's package list `/etc/apk/world`), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked `/etc` and package list. The kernel is pinned in `/etc/apk/world`, so it changes only on purpose, and the stock Alpine USB stick is the rescue boot; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it. A fresh install is reproducible from Alpine's stock ISO plus a git-tracked setup-alpine answer file (`vm/answers`); we don't build our own ISO.
 
 **Learn: making change safe**
 
@@ -368,7 +368,8 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 - **Atomic change** — one that either fully happens or not at all, never half-applied. Renaming a file over another is atomic on Linux, which is how binaries get swapped safely.
 - **Snapshot (copy-on-write)** — btrfs and qcow2 can freeze the whole disk's state in an instant, because the snapshot shares unchanged data and only new writes take space.
 - **Declarative vs imperative configuration** — imperative is a list of commands that got you here; declarative is a description of the end state the system rebuilds itself to match. Git-tracking `/etc` and `/etc/apk/world` moves Alpine a step toward declarative.
-- **Boot fallback** — keeping an older kernel and its files bootable, so a bad kernel can be undone from the boot menu.
+- **Boot fallback** — a way to start the machine when the installed kernel or system won't boot. Many distributions keep the previous kernel in the boot menu. Alpine names its kernel files without a version (`vmlinuz-lts`, `initramfs-lts`), so an upgrade replaces the old kernel and its modules; our fallback is the stock Alpine USB stick, a complete live system that can mount and repair the disk.
+- **Version pin** — `linux-lts=7.3.7-r1` in `/etc/apk/world` holds the package at that version; `apk upgrade` leaves it alone until someone changes the pin.
 - **Answer file** — a list of answers for an installer's questions, so the same install can be repeated without typing. Alpine's `setup-alpine -f` reads one from a file or URL; `setup-alpine -c` writes a template. It is a shell script of plain assignments, run as root.
 - **apkovl (overlay)** — a `.apkovl.tar.gz` archive of configuration files that Alpine's initramfs lays over the live system at boot. It is the mechanism behind lbu, and a way to configure a stock ISO without rebuilding it.
 
@@ -385,6 +386,8 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 | NixOS generations | Mature | Best rollback of all | Different base distribution | Not with Alpine |
 | Stock ISO + setup-alpine answer file | Alpine-native | One small git-tracked file repeats the install; the ISO stays as shipped; `ERASE_DISKS` skips the erase prompt; only the passwords stay interactive | Covers the install only, not packages added later (those live in `/etc/apk/world`); the VM's file also installs openssh for development access | **Choose** |
 | Stock ISO + apkovl on boot media | Alpine-native | Configures the live system with no network to a host, for real hardware | We write the overlay and its first-boot script; the `apkovl=` boot option is *(unverified detail)* | Later: first install on real hardware |
+| Pinned kernel + the Alpine USB stick as rescue | Alpine-native | `apk upgrade` never replaces the kernel by surprise; kernel upgrades are tried in the VM first; the stock ISO on a stick boots any time | No fallback in the boot menu: a bad kernel means booting the stick | **Choose** |
+| A copy of the previous kernel with its own boot entry | Our own script | Fallback straight from the boot menu | apk removes the old modules on upgrade, so the copy must include `/lib/modules/<version>`; custom code wrapped around Alpine's upgrade | No: the USB stick covers it |
 | Custom ISO (Alpine's mkimage.sh with our profile) | Alpine's own tool *(unverified detail)* | Fully offline install with our packages and firmware | An image build step; repackages Alpine's ISO, against the as-shipped rule | No, unless offline installs become a real need |
 
 ### The change loop the agent follows
@@ -398,7 +401,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 ### Guardrails
 
 - Never change balaur and screen in the same step. balaur changes, every new package, and screen changes while screen runs as root need a human yes.
-- Kernel and firmware changes always keep the previous kernel bootable.
+- The kernel stays pinned in `/etc/apk/world`. A kernel or firmware upgrade is deliberate, needs a human yes and is tried in the VM first; the Alpine USB stick stays at hand as the rescue boot.
 - A plain getty on tty2 and a serial console are never touched by the agent.
 - Secrets (Wi-Fi passwords, API keys) live outside the repository.
 
@@ -471,7 +474,7 @@ The real reasons to prefer Rust are one toolchain for the agent, trivial static 
 | Images | None in v0; kitty graphics via libghostty-vt later | — |
 | Network | ifupdown-ng, udhcpc, wpa_supplicant | dhcpcd |
 | Time | BusyBox ntpd | chrony |
-| Rollback | git + A/B binaries + previous kernel; qcow2 snapshots in the VM | btrfs subvolume snapshots (manual setup), or Alpine lbu diskless mode |
+| Rollback | git + A/B binaries + pinned kernel, with the Alpine USB stick as rescue; qcow2 snapshots in the VM | btrfs subvolume snapshots (manual setup), or Alpine lbu diskless mode |
 | Language | Rust | Go for balaur only |
 | Sub-agents | balaur's own sub-agents; Claude Code (apk repository) or Codex installed on demand | — |
 
@@ -510,5 +513,6 @@ A multi-source review checked whether each choice is the most minimal option tha
 - yaft-drm, opalterm
 - Claude Code setup, openai/codex
 - Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
+- Development VM: `/boot` holds unversioned `vmlinuz-lts` and `initramfs-lts`; `apk add --simulate linux-lts=7.3.7-r1` accepts the pin; Alpine 3.25 packages only the `linux-lts` and `linux-virt` kernels
 - Development VM on Alpine 3.25 linux-lts 7.3.7: with bochs blacklisted, `/sys/class/drm/card0` is `simple-framebuffer`; `/etc/mdev.conf` loads modules with `modprobe -q -b`
 - Alpine 3.25 rust 1.100.1 on the development VM: host target `x86_64-alpine-linux-musl`, dynamic by default, `static-pie linked` with `+crt-static` (test builds); `apk search` lists `libxkbcommon-static`
