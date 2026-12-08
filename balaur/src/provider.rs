@@ -1,7 +1,7 @@
 //! Where the model comes from. balaur speaks one wire protocol, OpenAI-style Chat Completions
 //! (chat.rs), which hosted services and self-hosted servers (llama.cpp, vLLM, Ollama) share.
-//! A provider is only a profile the person writes: a base URL, a model, and where its key is.
-//! Nothing about any one company is built in.
+//! A provider is only a profile: a base URL, a model, and where its key is. Nothing about any
+//! one company is built in. The first-run setup (setup.rs) writes the first profile.
 //!
 //!   ~/.config/balaur/providers/<name>.json   {"base_url": "...", "model": "...", and optional
 //!                                             fields: see FIELDS and skills/providers.md}
@@ -9,13 +9,14 @@
 //!   ~/.config/balaur/provider                 the default provider's name, when there are several
 
 use serde_json::{json, Map, Value};
+use std::io::Write;
 
 /// Every field a provider file may have. Anything else is reported, so that a typo is noticed.
 const FIELDS: [&str; 10] =
     ["base_url", "model", "key_env", "extra", "about", "headers", "context_window", "idle_timeout", "usage", "reasoning"];
 
 /// What happens to a model's reasoning when the history is sent back (chat::prepare).
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Reasoning {
     /// The default: each reply goes back to the server that wrote it as it came, reasoning
     /// included.
@@ -28,6 +29,7 @@ pub enum Reasoning {
 }
 
 /// A resolved provider. It deliberately has no Debug: printing one would print the key.
+#[derive(Clone)]
 pub struct Profile {
     pub name: String,
     pub base_url: String,
@@ -50,6 +52,23 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// A profile with every optional field at its default.
+    pub fn basic(name: &str, base_url: &str, model: &str, key: Option<String>, config: &str) -> Profile {
+        Profile {
+            name: name.into(),
+            base_url: base_url.trim_end_matches('/').into(),
+            model: model.into(),
+            key,
+            key_file: format!("{config}/keys/{name}"),
+            extra: Map::new(),
+            headers: Vec::new(),
+            context_window: None,
+            idle_timeout: 300,
+            usage: true,
+            reasoning: Reasoning::Keep,
+        }
+    }
+
     /// Who wrote a reply: logged before it, so that its server-specific fields go back only
     /// to the same provider and model.
     pub fn origin(&self) -> Value {
@@ -85,8 +104,9 @@ pub fn profiles(config: &str) -> Vec<(String, Value)> {
 /// What to do when no provider exists yet.
 pub fn setup_help(config: &str) -> String {
     format!(
-        "no model provider yet. balaur talks to any server that speaks OpenAI-style Chat Completions.
-Describe one in {config}/providers/<name>.json, for example:
+        "no model provider yet. Run `balaur --setup` on the console: it asks for a server's URL,
+API key and model, and tests them. Or describe one in {config}/providers/<name>.json
+yourself, for example:
 
   {{\"base_url\": \"http://127.0.0.1:9931/v1\", \"model\": \"the-model-name\"}}
 
@@ -94,6 +114,27 @@ If the server needs an API key, put it in {config}/keys/<name> yourself:
 
   mkdir -p {config}/keys && (umask 077; cat > {config}/keys/<name>)   # paste, Enter, Ctrl+D"
     )
+}
+
+/// Writes a provider file, and its key with only its owner allowed to read it.
+pub fn save(config: &str, name: &str, profile: &Value, key: Option<&str>) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let err = |e: std::io::Error| e.to_string();
+    std::fs::create_dir_all(format!("{config}/providers")).map_err(err)?;
+    let text = serde_json::to_string_pretty(profile).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(format!("{config}/providers/{name}.json"), text).map_err(err)?;
+    if let Some(key) = key {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(format!("{config}/keys")).map_err(err)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(format!("{config}/keys/{name}"))
+            .map_err(err)?;
+        f.write_all(format!("{key}\n").as_bytes()).map_err(err)?;
+    }
+    Ok(())
 }
 
 /// The provider to use: `arg` (from --provider), else BALAUR_PROVIDER, else the name written
@@ -194,19 +235,7 @@ pub fn profile(name: &str, config: &str) -> Result<Profile, String> {
 /// A profile for tests: a server on this machine, no key, every option at its default.
 #[cfg(test)]
 pub fn test_profile(name: &str, model: &str) -> Profile {
-    Profile {
-        name: name.into(),
-        base_url: "http://127.0.0.1:9931/v1".into(),
-        model: model.into(),
-        key: None,
-        key_file: String::new(),
-        extra: Map::new(),
-        headers: Vec::new(),
-        context_window: None,
-        idle_timeout: 300,
-        usage: true,
-        reasoning: Reasoning::Keep,
-    }
+    Profile::basic(name, "http://127.0.0.1:9931/v1", model, None, "")
 }
 
 /// For `balaur --providers`: every profile and whether it is ready.
@@ -270,6 +299,11 @@ mod tests {
         assert_eq!((tuned.headers[0].1.as_str(), tuned.idle_timeout, tuned.usage), ("7", 900, false));
         assert!(tuned.reasoning == Reasoning::Always("reasoning_content".into()) && tuned.context_window == Some(32768));
         assert_eq!((home.idle_timeout, home.usage, home.reasoning == Reasoning::Keep), (300, true, true), "the defaults");
+
+        save(&config, "saved", &json!({"base_url": "https://example.org/v1", "model": "m"}), Some("sk-x")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join("keys/saved")).unwrap().permissions().mode();
+        assert_eq!((mode & 0o777, profile("saved", &config).unwrap().key.as_deref()), (0o600, Some("sk-x")));
 
         std::fs::write(dir.join("providers/broken.json"), r#"{"model":"m"}"#).unwrap();
         assert!(profile("broken", &config).err().unwrap().contains("base_url"));

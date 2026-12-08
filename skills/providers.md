@@ -8,9 +8,34 @@ share. Self-hosted ones speak it (llama.cpp's `llama-server`, vLLM, Ollama, LM S
 LiteLLM), and so do many hosted services. A server that speaks something else can be put
 behind a translating proxy such as LiteLLM; balaur itself never learns another protocol.
 
-Nothing about any one company is built in. A *provider* is a small file you write.
+Nothing about any one company is built into the protocol. A *provider* is a small file.
 
-## Adding one
+## The first run
+
+With no provider yet, balaur asks on the console for three things, which the server's
+own documentation gives:
+
+1. the **base URL**, everything before `/chat/completions` (often ending in `/v1`);
+2. the **API key**, typed without being shown, or Enter for a server that needs none;
+3. the **model name**, spelled as the server spells it.
+
+It then sends a short test prompt, with its tools, the way every real request goes.
+Only when that works does it save the provider file (named after the server's address)
+and the key (in `keys/<name>`, readable only by you). When it fails, balaur says why in
+plain words and asks again, keeping the answers that were right:
+
+| balaur says | It means |
+| --- | --- |
+| could not reach | Wrong address or port, the server is down, or no network |
+| answered nothing | The server is still loading the model |
+| refused the request | The key is missing, wrong, or for another server |
+| does not accept the model name | It lists the names the server offers, from `<base URL>/models` |
+| nothing at .../chat/completions | The base URL is wrong; it usually ends in `/v1` |
+
+`balaur --setup` asks again later, to change the provider or add another; the newest one
+becomes the default.
+
+## Writing one by hand
 
 Write `~/.config/balaur/providers/<name>.json`:
 

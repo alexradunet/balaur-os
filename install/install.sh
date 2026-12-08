@@ -169,7 +169,8 @@ b_main() {
 		Welcome to Balaur OS.
 
 		Type balaur to talk to the agent. The first time, it builds itself from
-		~/balaur-os (a few minutes), then explains how to connect it to a model.
+		~/balaur-os (a few minutes), then asks for a model server's URL, API key
+		and model, and checks them with a test prompt.
 
 	EOF
 

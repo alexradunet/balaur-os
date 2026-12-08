@@ -6,21 +6,24 @@ mod chat;
 mod ext;
 mod provider;
 mod session;
+mod setup;
 mod tools;
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 const SYSTEM: &str = include_str!("system.md");
 
-const USAGE: &str = "usage: balaur [--new] [--provider NAME] | --providers
+const USAGE: &str = "usage: balaur [--new] [--provider NAME] [--setup] | --providers
 
 Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl and
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
 Ctrl+D quits.
 
 balaur talks to any model server that speaks OpenAI-style Chat Completions, hosted or
-your own (llama.cpp, vLLM, Ollama). Describe each in ~/.config/balaur/providers/<name>.json:
+your own (llama.cpp, vLLM, Ollama). The first run on the console asks for its URL, API key
+and model, sends a test prompt, and saves them; --setup asks again. The files are
+~/.config/balaur/providers/<name>.json:
 
   {\"base_url\": \"http://127.0.0.1:9931/v1\", \"model\": \"the-model-name\"}
 
@@ -61,7 +64,13 @@ fn real_main() -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
 
     let arg = args.iter().position(|a| a == "--provider").and_then(|i| args.get(i + 1).cloned());
-    let name = provider::choose(arg, &config)?;
+    // A first run on the console asks how to reach a model instead of stopping with a message.
+    let first_run = arg.is_none() && provider::profiles(&config).is_empty() && io::stdin().is_terminal();
+    let name = if first_run || args.iter().any(|a| a == "--setup") {
+        setup::run(&config)?
+    } else {
+        provider::choose(arg, &config)?
+    };
     let client = chat::Client::new(provider::profile(&name, &config)?);
     let session = session::Session::open(&state.join("session.jsonl"), fresh)?;
     let resumed = !session.messages.is_empty();

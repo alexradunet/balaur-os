@@ -43,6 +43,8 @@ pub struct Reply {
 pub struct Client {
     pub profile: Profile,
     http: ureq::Agent,
+    /// How many times a request is tried before giving up (5; the setup test uses 1).
+    pub attempts: u32,
 }
 
 impl Client {
@@ -56,7 +58,19 @@ impl Client {
             .timeout_per_read(Some(Duration::from_secs(profile.idle_timeout)))
             .build()
             .into();
-        Client { profile, http }
+        Client { profile, http, attempts: 5 }
+    }
+
+    /// The model names the server lists at `/models`, if it lists any.
+    pub fn models(&self) -> Option<Vec<String>> {
+        let mut req = self.http.get(format!("{}/models", self.profile.base_url));
+        if let Some(key) = &self.profile.key {
+            req = req.header("authorization", format!("Bearer {key}"));
+        }
+        let text = req.call().ok()?.into_body().read_to_string().ok()?;
+        let list: Value = serde_json::from_str(&text).ok()?;
+        let ids: Vec<String> = list["data"].as_array()?.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
+        (!ids.is_empty()).then_some(ids)
     }
 
     /// `tools` are `{name, description, parameters}`, as in an extension's tool.json; `history`
@@ -71,7 +85,7 @@ impl Client {
             }
         }
         let url = format!("{}/chat/completions", p.base_url);
-        let res = post(&self.http, &url, &headers, &body, p.idle_timeout).map_err(|(status, e)| match status {
+        let res = post(&self.http, &url, &headers, &body, p.idle_timeout, self.attempts).map_err(|(status, e)| match status {
             401 | 403 if p.key.is_none() => format!("{e}\n(no API key was sent: put one in {})", p.key_file),
             400..=499 if context_full(&e) => format!(
                 "{e}\n(the conversation no longer fits the model's context window: start fresh with `balaur --new`, \
@@ -209,9 +223,11 @@ fn post(
     headers: &[(&str, String)],
     body: &str,
     idle: u64,
+    attempts: u32,
 ) -> Result<ureq::http::Response<ureq::Body>, (u16, String)> {
     let (mut last_500, mut silences) = (None, 0);
-    for attempt in 1..=5 {
+    let attempts = attempts.max(1);
+    for attempt in 1..=attempts {
         let mut call = http.post(url).header("content-type", "application/json");
         for (k, v) in headers {
             call = call.header(*k, v);
@@ -241,7 +257,7 @@ fn post(
         if wait > 120.0 {
             return Err((status, format!("{text}\n(the server asks to wait {wait:.0} s before trying again)")));
         }
-        if attempt == 5 || !retryable || quota || repeated || silences > 1 {
+        if attempt == attempts || !retryable || quota || repeated || silences > 1 {
             return Err((status, text));
         }
         let head = if status > 0 { format!("{url} answered {status}") } else { text.clone() };
