@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The development VM: Alpine under QEMU with UEFI, its serial console on this terminal.
-#   vm/vm.sh run              boot it (creates the disk and UEFI variables on first run)
+#   vm/vm.sh run [iso]        boot it (creates the disk and UEFI variables on first run);
+#                             with "iso", boot the installer even when the disk has a system
 #   vm/vm.sh stop             press the power button (ACPI); the guest shuts down cleanly
 #   vm/vm.sh kill             pull the plug (QMP quit)
 #   vm/vm.sh snap [name]      save a snapshot of the running VM (disk, RAM, devices)
@@ -9,9 +10,9 @@
 #   vm/vm.sh shot [file.png]  save the VM's display as a PNG (default vm/shots/<time>.png)
 #   vm/vm.sh ssh [cmd...]     ssh into the guest through the forwarded port
 #   vm/vm.sh qmp <cmd> [json] send one QMP command and print its reply
-#   vm/vm.sh install          serve vm/answers to the live ISO and print the line to type there
+#   vm/vm.sh install          serve install/install.sh to the live ISO; prints the line to type
 # Put the Alpine *standard* x86_64 ISO at vm/alpine.iso; it is attached while it is there.
-# Settings: VM_MEM (8G), VM_CPUS (4), VM_DISK_SIZE (32G), VM_SSH_PORT (2222), VM_USER ($USER),
+# Settings: VM_MEM (8G), VM_CPUS (4), VM_DISK_SIZE (32G), VM_SSH_PORT (2222), VM_USER (balaur),
 # VM_ANSWERS_PORT (8099).
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -86,15 +87,22 @@ case "${1:-}" in
     # The UEFI variables as qcow2, not raw: savevm refuses to run while any writable drive
     # cannot hold a snapshot, and the variables flash is a writable drive.
     [[ -f "$vars" ]] || qemu-img convert -f raw -O qcow2 "$vars_template" "$vars"
+    # The disk boots first, so an installed system starts even with the ISO attached.
+    # "run iso" swaps the order to reinstall.
+    disk_boot=0 cd_boot=1
+    if [[ "${2:-}" == iso ]]; then
+      [[ -f "$iso" ]] || die "no installer at $iso"
+      disk_boot=1 cd_boot=0
+    fi
     cd_args=()
     if [[ -f "$iso" ]]; then
-      cd_args=(-drive "if=none,id=cd,media=cdrom,readonly=on,file=$iso" -device ide-cd,drive=cd,bootindex=1)
+      cd_args=(-drive "if=none,id=cd,media=cdrom,readonly=on,file=$iso" -device "ide-cd,drive=cd,bootindex=$cd_boot")
     fi
     rm -f "$sock" "$probe_sock"
     exec qemu-system-x86_64 \
       -name balaur-os -machine q35,accel=kvm -cpu host \
       -smp "${VM_CPUS:-4}" -m "${VM_MEM:-8G}" \
-      -drive "if=none,id=hd,format=qcow2,file=$disk" -device virtio-blk-pci,drive=hd,bootindex=0 \
+      -drive "if=none,id=hd,format=qcow2,file=$disk" -device "virtio-blk-pci,drive=hd,bootindex=$disk_boot" \
       -drive "if=pflash,format=raw,readonly=on,file=$code" \
       -drive "if=pflash,format=qcow2,file=$vars" \
       "${cd_args[@]}" \
@@ -124,7 +132,7 @@ case "${1:-}" in
     shift
     key_args=(); [[ -f "$key" ]] && key_args=(-i "$key" -o IdentitiesOnly=yes)
     exec ssh -p "$ssh_port" "${key_args[@]}" -o StrictHostKeyChecking=accept-new \
-      -o UserKnownHostsFile="$dir/known_hosts" "${VM_USER:-$USER}@127.0.0.1" "$@" ;;
+      -o UserKnownHostsFile="$dir/known_hosts" "${VM_USER:-balaur}@127.0.0.1" "$@" ;;
   qmp) shift; qmp "$@" ;;
   install)
     # QEMU's user-mode network shows the host's loopback to the guest as 10.0.2.2, so a
@@ -134,12 +142,15 @@ case "${1:-}" in
     serve="$(mktemp -d)"
     trap 'rm -rf "$serve"' EXIT
     pub="$(cat "$key.pub")"
-    sed "s|__VM_SSH_KEY__|$pub|" "$dir/answers" > "$serve/answers"
-    echo "Serving vm/answers (with this machine's VM key). At the live ISO, log in as root and type:"
+    sed "s|^BALAUR_SSH_KEY=.*|BALAUR_SSH_KEY=\"$pub\"|" "$dir/../install/install.sh" > "$serve/install.sh"
+    # A reinstall makes new host keys; forget the old one so vm.sh ssh does not refuse.
+    ssh-keygen -q -R "[127.0.0.1]:$ssh_port" -f "$dir/known_hosts" 2>/dev/null || true
+    echo "Serving install/install.sh (with this machine's VM key)."
+    echo "Boot the installer (vm/vm.sh run iso), log in as root, and type:"
     echo
-    echo "  ERASE_DISKS=/dev/vda setup-alpine -f http://10.0.2.2:$port/answers"
+    echo "  setup-alpine -f http://10.0.2.2:$port/install.sh"
     echo
-    echo "It asks only for the root and alex passwords, then installs. Ctrl+C here when it is done."
+    echo "Ctrl+C here once it has been downloaded."
     python3 -m http.server --bind 127.0.0.1 --directory "$serve" "$port" ;;
-  *) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

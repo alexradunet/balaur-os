@@ -195,6 +195,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 - Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
 - The session log is append-only, so a crash or restart resumes mid-task.
 - v0 needs no screen: balaur's chat runs as a line-based prompt on the plain Linux console.
+- The installer leaves `/etc/balaur/default-password` while the preset password is in use. On its first start balaur checks for it and asks the person to change the password; BusyBox has no `chage` to force that at login.
 - Sub-agents are balaur processes by default. balaur may propose Claude Code or Codex when a task fits, and installs them only after you agree; Claude Code installs from Anthropic's signed apk repository (`apk add claude-code`), so it shows up in the git-tracked package list and updates only when apk upgrades it; those agents still need your API key or login.
 
 ## Terminal emulation core
@@ -364,7 +365,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 ## Self-evolution, updates and rollback
 
-**Decision:** one git repository holds the whole system definition (balaur and screen source, an allowlist of `/etc` files, Alpine's package list `/etc/apk/world`), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked `/etc` and package list. The kernel is pinned in `/etc/apk/world`, so it changes only on purpose, and the stock Alpine USB stick is the rescue boot; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it. The repository lives in balaur's home and belongs to the balaur user; a small script copies the allowlisted `/etc` files into it. Secrets and root-only files (`/etc/shadow`, SSH host keys, `wpa_supplicant.conf`) are never on the list. A fresh install is reproducible from Alpine's stock ISO plus a git-tracked setup-alpine answer file (`vm/answers`); we don't build our own ISO.
+**Decision:** one git repository holds the whole system definition (balaur and screen source, an allowlist of `/etc` files, Alpine's package list `/etc/apk/world`), the agent builds on the device, and a small supervisor swaps binaries with an automatic fallback. Whole-system snapshots come from qcow2 in the VM. On the first real hardware, rollback is A/B binaries plus the git-tracked `/etc` and package list. The kernel is pinned in `/etc/apk/world`, so it changes only on purpose, and the stock Alpine USB stick is the rescue boot; btrfs snapshots are deferred until that proves insufficient, because Alpine's btrfs support stops at installing to it. The repository lives in balaur's home and belongs to the balaur user; a small script copies the allowlisted `/etc` files into it. Secrets and root-only files (`/etc/shadow`, SSH host keys, `wpa_supplicant.conf`) are never on the list. A fresh install takes one line at the stock ISO's prompt: `setup-alpine -f <URL>/install.sh` runs `install/install.sh`, which calls Alpine's own setup-* tools, takes the whole internal disk after one confirmation, preinstalls the build tools and creates one admin user, `balaur`, with a preset password the agent asks the person to change. The same line installs the VM and a PC booted from the stock ISO on a USB stick; we don't build our own ISO.
 
 **Learn: making change safe**
 
@@ -378,7 +379,9 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 - **Boot fallback** — a way to start the machine when the installed kernel or system won't boot. Many distributions keep the previous kernel in the boot menu. Alpine names its kernel files without a version (`vmlinuz-lts`, `initramfs-lts`), so an upgrade replaces the old kernel and its modules; our fallback is the stock Alpine USB stick, a complete live system that can mount and repair the disk.
 - **Version pin** — `linux-lts=7.3.7-r1` in `/etc/apk/world` holds the package at that version; `apk upgrade` leaves it alone until someone changes the pin.
 - **Answer file** — a list of answers for an installer's questions, so the same install can be repeated without typing. Alpine's `setup-alpine -f` reads one from a file or URL; `setup-alpine -c` writes a template. It is a shell script of plain assignments, run as root.
-- **apkovl (overlay)** — a `.apkovl.tar.gz` archive of configuration files that Alpine's initramfs lays over the live system at boot. It is the mechanism behind lbu, and a way to configure a stock ISO without rebuilding it.
+- **apkovl (overlay)** — a `.apkovl.tar.gz` archive of configuration files that Alpine's initramfs lays over the live system at boot. It is the mechanism behind lbu. It configures only the live system in RAM, never the disk you install to.
+- **lbu package** — the archive of the live system's changed `/etc`, plus any path added with `lbu add`, that `setup-disk` unpacks onto the installed disk. Anything outside `/etc`, such as a home folder, must be added first or it stays behind.
+- **tiny-cloud and cidata** — Alpine's small cloud-init. The stock ISO runs it when a volume labelled `cidata` is attached, so its user-data can start an install with no typing at all.
 
 ### Mechanisms
 
@@ -391,8 +394,10 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 | Alpine lbu (diskless mode) | Alpine-native | System runs from RAM; changes persist only after `lbu commit`, a natural try-then-keep | Unusual workflow for development | Worth an experiment |
 | RAUC A/B images | Industrial | Signed, atomic whole-image updates | Needs an image build host; fights on-device evolution | No: we evolve on the device, on Alpine as shipped |
 | NixOS generations | Mature | Best rollback of all | Different base distribution | Not with Alpine |
-| Stock ISO + setup-alpine answer file | Alpine-native | One small git-tracked file repeats the install; the ISO stays as shipped; `ERASE_DISKS` skips the erase prompt; only the passwords stay interactive | Covers the install only, not packages added later (those live in `/etc/apk/world`); the VM's file also installs openssh for development access | **Choose** |
-| Stock ISO + apkovl on boot media | Alpine-native | Configures the live system with no network to a host, for real hardware | We write the overlay and its first-boot script; the `apkovl=` boot option is *(unverified detail)* | Later: first install on real hardware |
+| Stock ISO + setup-alpine answer file | Alpine-native | One small git-tracked file; the ISO stays as shipped | Still asks for root's password, or leaves it empty with `-e`; `setup-user` never sets the user's password; NTP is skipped under kvm-clock; `ERASE_DISKS` inside the file is ignored (it must be an exported variable) | No: tried and replaced |
+| Stock ISO + install script calling Alpine's setup-* tools | Alpine's own tools, in setup-alpine's order | One line at the live prompt (`setup-alpine -f <URL>` fetches and runs it); the whole internal disk after one confirmation, never the mounted USB stick; a preset admin user with root locked; the build tools reach the disk through the live `/etc/apk/world` | We keep about 150 lines of shell in step with setup-alpine's sequence; running a script as an answer file relies on setup-alpine sourcing it, which is undocumented | **Choose** |
+| Stock ISO + tiny-cloud seed (`cidata`) | Alpine-native since 3.18 | No typing at all: user-data can run the same script | A second volume to make; called experimental | Later: hands-off VM installs |
+| Stock ISO + apkovl on boot media | Alpine-native | Configures the live system with no network | Configures only the live system in RAM, not the target disk; the stock ISO stick is read-only, so the overlay needs a second device | No: the install script does the same with less |
 | Pinned kernel + the Alpine USB stick as rescue | Alpine-native | `apk upgrade` never replaces the kernel by surprise; kernel upgrades are tried in the VM first; the stock ISO on a stick boots any time | No fallback in the boot menu: a bad kernel means booting the stick | **Choose** |
 | A copy of the previous kernel with its own boot entry | Our own script | Fallback straight from the boot menu | apk removes the old modules on upgrade, so the copy must include `/lib/modules/<version>`; custom code wrapped around Alpine's upgrade | No: the USB stick covers it |
 | Custom ISO (Alpine's mkimage.sh with our profile) | Alpine's own tool *(unverified detail)* | Fully offline install with our packages and firmware | An image build step; repackages Alpine's ISO, against the as-shipped rule | No, unless offline installs become a real need |
@@ -473,7 +478,7 @@ v0 comes in two steps: first balaur on the plain console with no screen, then sc
 | Layer | v0 choice | Proven fallback |
 | --- | --- | --- |
 | Base | Alpine Linux (musl) | Debian minbase (glibc) |
-| Install | Stock ISO + setup-alpine answer file | apkovl on boot media |
+| Install | Stock ISO + `install/install.sh` (one line at the live prompt) | A tiny-cloud `cidata` seed running the same script |
 | Init and supervision | BusyBox init + OpenRC | runit |
 | Device manager | mdev | mdevd, then eudev |
 | Agent and sessions | balaur, a pi-style agent with its own PTY runtime (Rust, ours) | tmux |
@@ -496,7 +501,7 @@ v0 comes in two steps: first balaur on the plain console with no screen, then sc
 - [ ] **NVIDIA desktop:** confirm simpledrm gives a usable picture on the RTX 5060 Ti at the firmware's resolution. Optionally test whether Alpine's nouveau drives the display. (Alpine's linux-lts does have simpledrm: the development VM runs on it.)
 - [ ] **Default model** for balaur.
 - [ ] **tmux:** keep it installed long-term, or remove it once balaur is stable.
-- [ ] **openssh:** the development VM installs it for access. Keep it on the device too (remote access, screen over SSH), or keep it VM-only.
+- [ ] **openssh:** the installer adds it only when given a key (the VM gets one), with password logins off. Keep it on the device too (remote access, screen over SSH), or keep it VM-only.
 
 ## Adversarial review, Dec 7, 2026
 
@@ -516,7 +521,9 @@ A second review, by an agent that had not seen the reasoning behind the plan, re
 
 **Confirmed:** Alpine's linux-lts has simpledrm, fbdev emulation and SysRq.
 
-**Still open from it:** the install findings (the answer file leaves its user without a password, `NTPOPTS` does nothing under kvm-clock, the `input` group lets the user read every keystroke, `known_hosts` is stale after a reinstall) go into the new installer; the cockpit's `vmState`; whether the Herdr cockpit is more than this stage needs.
+**Fixed by the new installer:** the answer file left its user without a password, `NTPOPTS` did nothing under kvm-clock, the `input` group let the user read every keystroke, and `known_hosts` went stale after a reinstall.
+
+**Still open from it:** the cockpit's `vmState`; whether the Herdr cockpit is more than this stage needs.
 
 ## Sources
 
@@ -533,6 +540,8 @@ A second review, by an agent that had not seen the reasoning behind the plan, re
 - yaft-drm, opalterm
 - Claude Code setup, openai/codex
 - Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
+- Deep research on easy Alpine installs, Dec 8, 2026: alpine-conf `setup-alpine.in`, `setup-disk.in` (`ERASE_DISKS`, `lbu package`, world on the target), `setup-user.in`; mkinitfs `initramfs-init.in` (apkovl, tiny-cloud); Alpine wiki "Using an answerfile with setup-alpine"; ncopa's tiny-cloud install example on alpine-devel
+- Development VM, Dec 8, 2026: a full install with the one line, then a boot from disk; on the live ISO, BusyBox `wget` fetched an HTTPS page through `ssl_client`
 - Development VM: linux-lts has `CONFIG_FB=y`, `CONFIG_FB_EFI=y`, `CONFIG_DRM_FBDEV_EMULATION=y`
 - Adversarial review of the repository, Dec 8, 2026 (alpine-conf, mdev-conf and the kernel config read from the Alpine 3.25 ISO)
 - Development VM: `/proc/sys/kernel/sysrq` is 1 and linux-lts has `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x1`
