@@ -128,7 +128,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 ## balaur, the agent
 
-**Decision:** balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: a few core tools, a system prompt under 1,000 tokens, and everything else added as extensions the agent writes itself. mini-swe-agent shows a working core can be about 100–200 lines with bash as its only tool, so v0 starts with bash alone and adds read, write and edit when transcripts show bash-based file edits failing. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
+**Decision:** balaur is a minimal coding agent written in Rust that is also the terminal runtime. You talk to balaur; it works through terminals it owns, and you can watch or take over any of them. The design copies pi: a few core tools, a system prompt under 1,000 tokens, and everything else added as extensions the agent writes itself. mini-swe-agent shows a working core can be about 100–200 lines with bash as its only tool, run as one subprocess per command, so v0 starts with that bash tool alone. read, write and edit come when transcripts show bash-based file edits failing; the `term.*` tools, sub-agents and extensions come when a task needs them. Terminal handling keeps herdr-core's proven split, where separate holder processes own each PTY.
 
 **Learn: agents, tools and terminals**
 
@@ -142,6 +142,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 - **Skill** — a markdown file of instructions the agent loads when a task calls for it.
 - **Sub-agent** — another agent the main one delegates to. Here, usually another balaur process with its own task and a fresh context; Claude Code or Codex only if balaur has installed them.
 - **PTY and holder** — a PTY is the kernel's fake terminal a program runs in; a holder is a tiny process that keeps it open, so terminals survive a balaur restart.
+- **Subprocess vs PTY** — a subprocess runs one command and ends, so its output and exit code are exact. A PTY keeps an interactive program running (a shell, an editor, another agent); knowing when a command inside it has finished takes guesswork, which is why balaur's bash tool uses subprocesses and keeps PTYs for the `term.*` tools.
 - **OSC 7501** — an escape sequence agents print to report idle, working or blocked; balaur reads it from sub-agents.
 
 ### Parts of balaur
@@ -150,8 +151,8 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 | --- | --- | --- |
 | Model client | Talks to the LLM and streams replies | Anthropic Messages API first, one OpenAI-compatible client next, behind a small trait |
 | Agent loop | Model → tool calls → results → repeat | A few hundred lines; pi-style short system prompt |
-| Core tools | bash first; read, write, edit added when they prove their worth | bash runs inside a balaur-owned PTY, so every command is visible and persists. read/write/edit are a reliability choice (exact edits, no shell quoting), not a necessity |
-| Terminal tools | `term.open`, `term.send`, `term.read`, `term.close` | Drive interactive programs, including sub-agents |
+| Core tools | bash first; read, write, edit added when they prove their worth | bash runs each command as its own subprocess: exact exit codes and end of output, no pagers or hangs to detect. Its output is logged, so you can follow along. read/write/edit are a reliability choice (exact edits, no shell quoting), not a necessity |
+| Terminal tools (after v0) | `term.open`, `term.send`, `term.read`, `term.close` | Drive interactive programs in PTYs, including sub-agents |
 | Sub-agents | Delegate a subtask with a fresh context | Another balaur process (same binary, own session log) in a terminal the parent owns; the parent watches it and reads its result |
 | Extensions | New tools without recompiling | An executable speaking JSON on stdin/stdout, described by a schema file |
 | Skills | Task-specific instructions | Markdown files loaded on demand |
