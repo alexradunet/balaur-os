@@ -62,7 +62,7 @@ A working agent OS needs ten things to happen in order; everything else is optio
 
 ### The smallest package set
 
-Package names are Alpine's, approximately; check with `apk search` before relying on them.
+Package names are Alpine's, approximately; check with `apk search` before relying on them. openssh and tmux are left out on purpose: both are open decisions.
 
 | Package | What it does | Needed because |
 | --- | --- | --- |
@@ -75,6 +75,9 @@ Package names are Alpine's, approximately; check with `apk search` before relyin
 | `ifupdown-ng`, `wpa_supplicant`, `wireless-regdb` | Network configuration and Wi-Fi | The agent needs the internet |
 | `ca-certificates` | Trusted HTTPS roots (the clock comes from BusyBox ntpd) | HTTPS fails without both |
 | `bash`, `git` | Shell for the agent; history of every change | Claude Code needs bash; rollback needs git |
+| `doas` | Runs a command as root under a rule list | balaur's system changes go through it |
+| `xkeyboard-config` (with `libxkbcommon`) | Keyboard layouts | screen's keyboard, Romanian layout included |
+| Fonts (names to check) | One monospace, one symbols and one monochrome emoji font | screen draws text with them |
 | `rust`, `cargo`, `build-base` | Compiler, build tool, and a C compiler with musl headers | Self-evolution rebuilds balaur and screen on the device; ring (the TLS crypto under rustls) and xkbcommon need a C toolchain to build; screen's static build also needs `libxkbcommon-static` |
 | balaur, screen, the agent | Our two programs; balaur is the agent | The point of the OS |
 
@@ -200,7 +203,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 **Learn: what a terminal emulator does**
 
-- **Two jobs, two parts** — the emulator decides what should be on screen; the renderer decides how to draw it. libghostty-vt is only the first part, which is why balaur and screen can both use it.
+- **Two jobs, two parts** — the emulator decides what should be on screen; the renderer decides how to draw it. alacritty_terminal, like libghostty-vt, is only the first part, which is why balaur and screen can both use the same one.
 - **Parser** — reads the byte stream from a program and separates plain text from escape sequences. The rules descend from the 1970s VT100 terminal and xterm.
 - **Grid of cells** — the screen model: rows of cells, each holding a character, colours and attributes (bold, underline).
 - **Primary and alternate screen** — full-screen apps like vim or agent TUIs switch to a separate alternate screen, and the shell's text returns when they quit.
@@ -212,9 +215,9 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 | Option | Language, maturity | Kitty graphics | For | Against | Verdict |
 | --- | --- | --- | --- | --- | --- |
 | libghostty-vt | Zig with a C API; Rust crate 0.2; extracted from Ghostty | Yes, complete since Ghostty 1.4 | Fuzzed parser from a widely used terminal; no libc dependency; also used by herdr-core | Young as a standalone library: the Rust crate (0.2.2, published from a third-party repo) declares its API unstable with breaking changes expected; building needs Zig. Its kitty graphics support only stores images and placements; screen still draws the pixels | When graphics become a real need |
-| libvterm | C; Neovim's terminal library | No *(unverified)* | Small, very stable, easy to build | No images, so no browser or GUI-in-terminal | Fallback if libghostty builds hurt |
+| libvterm | C; Neovim's terminal library | No *(unverified)* | Small, very stable, easy to build | No images, so no browser or GUI-in-terminal | Fallback if alacritty_terminal falls short |
 | libtsm | C; kmscon's state machine | No | Proven on bare consoles | Older feature set | No |
-| alacritty_terminal | Rust; mature, the core of Alacritty | No; maintainers declined image protocols | Pure Rust, easy for the agent | Text only, permanently | **Choose for v0** |
+| alacritty_terminal | Rust; mature, the core of Alacritty | No; maintainers declined image protocols | Pure Rust, easy for the agent | Text only, permanently. The kitty keyboard encoding lives in the Alacritty app, not the library, so screen writes it *(unverified)* | **Choose for v0** |
 | wezterm-term / termwiz | Rust; from WezTerm | Not in the published crate | Rich feature set | Not cleanly packaged as a library *(unverified)* | No |
 | vte crate | Rust; Alacritty's parser only | — | Tiny, well tested | You write the whole screen model yourself | Learning only |
 | vt100 crate | Rust; simple screen model | No | Easy to read | Misses many modern sequences | Tests and tools |
@@ -247,7 +250,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 | --- | --- | --- | --- | --- |
 | drm-rs (`drm` crate) | Mature; the DRM layer under Smithay, COSMIC and niri | Safe API; atomic and legacy modesetting; dumb buffers that always work | Dumb buffers are slow for full-screen video | **Choose** |
 | linux-drm | Small, young | Pure Rust, no C libraries | Needs nightly Rust | No |
-| fbdev (`/dev/fb0`) | Oldest, simplest | A plain memory map | Being removed from modern kernels, which is why yaft-drm exists | No |
+| fbdev (`/dev/fb0`) | Oldest, simplest | A plain memory map | Deprecated for new drivers; kernels keep it as emulation on top of DRM (Alpine's linux-lts still builds it), with no modesetting or damage reporting | No |
 | GBM + EGL/Vulkan (Mesa) | Very mature | GPU speed for video and large images | Pulls in Mesa and GPU drivers | Later, behind a feature flag |
 
 ### Whole programs to learn from (or run instead)
@@ -349,7 +352,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 | BusyBox ntpd | Already in the image; nothing to install | Basic; slower to correct a badly wrong clock *(unverified)* | **Choose** |
 | chrony | Accurate; copes with sleeping machines and VMs | One more daemon | Only if ntpd falls short in use |
 | ntpd-rs | Rust; Ubuntu is adopting it | One more daemon | No |
-| ca-certificates | Required for any HTTPS, agent API included | — | Always installed |
+| ca-certificates | Required for the system's HTTPS (apk, git); balaur's ureq can bundle its own roots instead *(unverified detail)* | — | Always installed |
 
 ### Hardware extras in the image
 
@@ -430,7 +433,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 | Option | For | Against | Verdict |
 | --- | --- | --- | --- |
-| Rust | drm-rs, xkbcommon, libghostty-vt and harfrust crates all exist; static musl builds with one flag; herdr-core is a Rust reference; agents write it well | Slow builds on small machines; steeper for you than Go | **Choose** |
+| Rust | drm-rs, xkbcommon and alacritty_terminal crates all exist; static musl builds with one flag; herdr-core is a Rust reference; agents write it well | Slow builds on small machines; steeper for you than Go | **Choose** |
 | Go | You are learning it; quickest to write; static binaries; mature PTY package (creack/pty); libghostty Go bindings exist | libghostty and xkbcommon need cgo, losing Go's easy static builds; thinner DRM and input libraries *(unverified)* | Viable for balaur alone, not for screen |
 | C# with NativeAOT | Your strongest language | Large toolchain; little DRM or input ecosystem *(unverified)* | No |
 | Zig | libghostty's native language; small binaries | Young language, still changing; agents less fluent | No |
@@ -456,7 +459,7 @@ The real reasons to prefer Rust are one toolchain for the agent, trivial static 
 | --- | --- | --- | --- | --- |
 | PTYs, protocol, files, DRM, evdev, PNG, text | Already pure Rust | — | — | Rust |
 | TLS crypto | ring (C and assembly, under rustls) | None mature; aws-lc-rs is also C | — | Keep ring; it is rustls's default and the likeliest to build |
-| Terminal emulation | libghostty-vt (Zig, C API) | alacritty_terminal | Lose kitty graphics, or write that support ourselves | alacritty_terminal in v0; libghostty-vt when graphics are needed |
+| Terminal emulation | alacritty_terminal (pure Rust) | — | Moving to libghostty-vt for kitty graphics would bring Zig into the build | Rust in v0; libghostty-vt only when graphics are needed |
 | Keyboard layouts | libxkbcommon (C), via the xkbcommon crate | kbvm, xkbcommon-rs | Both young; xkbcommon-rs has a single unstable release | xkbcommon in v0; kbvm once it matures |
 | Time sync | BusyBox ntpd | ntpd-rs | Small; check it is packaged for Alpine *(unverified)* | No: BusyBox ntpd is enough |
 | Core commands | BusyBox | uutils coreutils | Larger than BusyBox | Not for a minimal base |
@@ -464,6 +467,8 @@ The real reasons to prefer Rust are one toolchain for the agent, trivial static 
 | Kernel | Linux (C, with some Rust drivers) | Redox OS is all-Rust but is not Linux | A different OS | No |
 
 ## Recommended stack v0 and open decisions
+
+v0 comes in two steps: first balaur on the plain console with no screen, then screen. The display, input and text rows apply to the second step.
 
 | Layer | v0 choice | Proven fallback |
 | --- | --- | --- |
@@ -473,7 +478,7 @@ The real reasons to prefer Rust are one toolchain for the agent, trivial static 
 | Device manager | mdev | mdevd, then eudev |
 | Agent and sessions | balaur, a pi-style agent with its own PTY runtime (Rust, ours) | tmux |
 | Terminal emulation | alacritty_terminal | libghostty-vt, when graphics are needed |
-| Display | drm-rs dumb buffers, CPU drawn | kmscon as a stand-in console (pulls in libudev) |
+| Display | drm-rs dumb buffers, CPU drawn | The plain Linux console (fbcon on simpledrm), already in the kernel |
 | Input | evdev + xkbcommon, VT keyboard off (VT `K_MEDIUMRAW` only as a bootstrap) | libinput (needs mdevd + libudev-zero or eudev) |
 | Text | fontdue, shipped fonts, no shaping | FreeType + HarfBuzz |
 | Images | None in v0; kitty graphics via libghostty-vt later | — |
@@ -503,6 +508,16 @@ A multi-source review checked whether each choice is the most minimal option tha
 
 **Not yet checked (neither confirmed nor refuted):** Alpine against the other bases, OpenRC supervise-daemon, mdev + libudev-zero; all of networking and time (wpa_supplicant vs iwd, BusyBox ntpd with a badly wrong clock); fontdue, drm-rs, rustix, alacritty_terminal's API stability and kitty keyboard support; the RAM, disk and time cost of on-device `cargo build --release`; Alpine diskless mode, etckeeper, seatd.
 
+## Adversarial review, Dec 8, 2026
+
+A second review, by an agent that had not seen the reasoning behind the plan, read the repository and checked claims against the development VM and the Alpine 3.25 ISO (kernel config, alpine-conf scripts).
+
+**Changes made from it:** static builds name their target so proc-macros still build; the VM blacklists bochs and runs on simpledrm; screen changes need a human yes while screen runs as root; the kernel is pinned, with the Alpine USB stick as the rescue boot; balaur's bash tool runs one subprocess per command; screen keeps a way out when it holds the keyboard and hangs; screen draws into one buffer and reports damage; the A/B promotion and a versioned screen protocol are written down; `/etc` is tracked by allowlist; stale libghostty-vt and kmscon mentions, the fbdev claim and the package table are corrected.
+
+**Confirmed:** Alpine's linux-lts has simpledrm, fbdev emulation and SysRq.
+
+**Still open from it:** the install findings (the answer file leaves its user without a password, `NTPOPTS` does nothing under kvm-clock, the `input` group lets the user read every keystroke, `known_hosts` is stale after a reinstall) go into the new installer; the cockpit's `vmState`; whether the Herdr cockpit is more than this stage needs.
+
 ## Sources
 
 - NVIDIA open kernel modules README (595.84); Alpine wiki: NVIDIA and Btrfs
@@ -518,6 +533,8 @@ A multi-source review checked whether each choice is the most minimal option tha
 - yaft-drm, opalterm
 - Claude Code setup, openai/codex
 - Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
+- Development VM: linux-lts has `CONFIG_FB=y`, `CONFIG_FB_EFI=y`, `CONFIG_DRM_FBDEV_EMULATION=y`
+- Adversarial review of the repository, Dec 8, 2026 (alpine-conf, mdev-conf and the kernel config read from the Alpine 3.25 ISO)
 - Development VM: `/proc/sys/kernel/sysrq` is 1 and linux-lts has `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x1`
 - Development VM: `/boot` holds unversioned `vmlinuz-lts` and `initramfs-lts`; `apk add --simulate linux-lts=7.3.7-r1` accepts the pin; Alpine 3.25 packages only the `linux-lts` and `linux-virt` kernels
 - Development VM on Alpine 3.25 linux-lts 7.3.7: with bochs blacklisted, `/sys/class/drm/card0` is `simple-framebuffer`; `/etc/mdev.conf` loads modules with `modprobe -q -b`
