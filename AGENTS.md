@@ -44,7 +44,7 @@ The six decision criteria (minimal, simple, capable, self-evolvable, agent-legib
 When writing code or scripts for balaur, screen or the device, keep the guardrails from PLAN.md:
 
 - balaur runs as the normal user; system changes go through `doas` with a narrow rule list.
-- Ask before installing packages, changing balaur's core, the kernel or firmware, or deleting outside the home directory.
+- Ask before installing packages, changing balaur's core, changing screen while it runs as root, the kernel or firmware, or deleting outside the home directory.
 - Never change balaur and screen in the same step.
 - New binaries are installed beside the old one (`screen.next`), never over it; the supervisor falls back if the health check fails within 10 seconds.
 - Keep the previous kernel bootable. Never touch the tty2 getty or the serial console.

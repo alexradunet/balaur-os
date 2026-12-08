@@ -187,7 +187,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 ### Rules that keep it safe
 
 - balaur runs as your user; system changes go through `doas` with a narrow rule list.
-- It asks you before installing any package or program, changing its own core, the kernel or firmware, or deleting outside your home.
+- It asks you before installing any package or program, changing its own core, changing screen while screen runs as root, the kernel or firmware, or deleting outside your home.
 - Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
 - The session log is append-only, so a crash or restart resumes mid-task.
 - v0 needs no screen: balaur's chat runs as a line-based prompt on the plain Linux console.
@@ -220,7 +220,7 @@ Alpine supports three device managers and picks between them with `setup-devd` (
 
 ## screen: display and input
 
-**Decision:** drm (drm-rs) with CPU-drawn dumb buffers for output. The keyboard design is evdev plus xkbcommon, with the virtual terminal's keyboard switched off (`K_OFF`), as kmscon does. Reading keymap-translated keys from the VT (`K_XLATE` or `K_UNICODE`) is allowed while screen holds the display, but it delivers no key releases and cannot tell apart many modifier combinations, so it cannot implement the kitty keyboard protocol that modern agent TUIs ask for. It is kept only as a throwaway bootstrap for the first QEMU days; if evdev has to wait, use `K_MEDIUMRAW` instead, which reports press and release for every key, and track modifiers in screen. Run as root in the VM and under seatd on real hardware.
+**Decision:** drm (drm-rs) with CPU-drawn dumb buffers for output. The keyboard design is evdev plus xkbcommon, with the virtual terminal's keyboard switched off (`K_OFF`), as kmscon does. Reading keymap-translated keys from the VT (`K_XLATE` or `K_UNICODE`) is allowed while screen holds the display, but it delivers no key releases and cannot tell apart many modifier combinations, so it cannot implement the kitty keyboard protocol that modern agent TUIs ask for. It is kept only as a throwaway bootstrap for the first QEMU days; if evdev has to wait, use `K_MEDIUMRAW` instead, which reports press and release for every key, and track modifiers in screen. Run as root in the VM and under seatd on real hardware. While screen runs as root, every change to it needs a human yes, like a change to balaur; once it runs as the normal user under seatd, the agent may change it alone.
 
 **Learn: how pixels and keys reach programs**
 
@@ -397,7 +397,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 
 ### Guardrails
 
-- Never change balaur and screen in the same step; balaur changes and every new package need a human yes.
+- Never change balaur and screen in the same step. balaur changes, every new package, and screen changes while screen runs as root need a human yes.
 - Kernel and firmware changes always keep the previous kernel bootable.
 - A plain getty on tty2 and a serial console are never touched by the agent.
 - Secrets (Wi-Fi passwords, API keys) live outside the repository.
