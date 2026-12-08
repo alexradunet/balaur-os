@@ -14,7 +14,8 @@ Balaur OS is a minimal, terminal-only operating system for a coding agent: Alpin
 ## Development environment (host side, not part of the OS)
 
 - `vm/vm.sh` runs the development VM: Alpine under QEMU with UEFI. Its serial console is on the terminal that runs it. It also covers snapshots, screenshots (`shot`), `ssh`, raw `qmp`, and installs (`install` serves `install/install.sh`, the one-line installer for the VM and PCs). Run it with no arguments for usage. Disks and the ISO are git-ignored.
-- `herdr/` is a Herdr cockpit for this project, installed with `scripts/herdr.sh install`. See [herdr/README.md](herdr/README.md). To drive the VM from an agent, use the console terminal through `hc read` / `hc send` / `hc wait`, and use `vm/vm.sh` for everything else.
+- The host side stays this small on purpose. This repository prepares Balaur OS, balaur included, as well as we can; after that, development happens inside the VM and balaur takes it over. Don't add host-side tooling (dashboards, editor or terminal-app integrations) beyond what running the VM needs.
+- An agent drives the VM through the terminal that runs `vm/vm.sh run` (its serial console) and through `vm/vm.sh` for everything else.
 
 ## Rules that decide every choice
 

@@ -20,10 +20,7 @@ disk="$dir/balaur.qcow2"
 vars="$dir/OVMF_VARS.qcow2"
 iso="$dir/alpine.iso"
 # Sockets live in the runtime folder: unix socket paths must stay under 108 bytes.
-# A QMP socket serves one client at a time, so the cockpit's probe gets its own: otherwise a
-# long savevm here makes the lamps read "QEMU is gone".
 sock="${VM_QMP_SOCK:-${XDG_RUNTIME_DIR:-/tmp}/balaur-os/qmp.sock}"
-probe_sock="$(dirname "$sock")/qmp-probe.sock"
 mkdir -p "$(dirname "$sock")"
 code=/usr/share/OVMF/OVMF_CODE_4M.fd
 vars_template=/usr/share/OVMF/OVMF_VARS_4M.fd
@@ -98,12 +95,7 @@ case "${1:-}" in
     if [[ -f "$iso" ]]; then
       cd_args=(-drive "if=none,id=cd,media=cdrom,readonly=on,file=$iso" -device "ide-cd,drive=cd,bootindex=$cd_boot")
     fi
-    rm -f "$sock" "$probe_sock"
-    # In a herdr terminal, mark it as the VM's console, so the cockpit finds it however QEMU
-    # was started (the BOOT button, or typed into a shell there).
-    if [[ -n "${HC_TERMINAL_ID:-}" ]] && command -v hc >/dev/null; then
-      hc label "$HC_TERMINAL_ID" balaur.vm=console >/dev/null 2>&1 || true
-    fi
+    rm -f "$sock"
     exec qemu-system-x86_64 \
       -name balaur-os -machine q35,accel=kvm -cpu host \
       -smp "${VM_CPUS:-4}" -m "${VM_MEM:-8G}" \
@@ -113,8 +105,7 @@ case "${1:-}" in
       "${cd_args[@]}" \
       -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22" \
       -display none -serial mon:stdio \
-      -qmp "unix:$sock,server=on,wait=off" \
-      -qmp "unix:$probe_sock,server=on,wait=off" ;;
+      -qmp "unix:$sock,server=on,wait=off" ;;
   stop) qmp system_powerdown >/dev/null && echo "power button pressed" ;;
   kill) qmp quit >/dev/null; echo "stopped" ;;
   snap)

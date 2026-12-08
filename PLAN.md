@@ -523,7 +523,7 @@ A second review, by an agent that had not seen the reasoning behind the plan, re
 
 **Fixed by the new installer:** the answer file left its user without a password, `NTPOPTS` did nothing under kvm-clock, the `input` group let the user read every keystroke, and `known_hosts` went stale after a reinstall.
 
-**Still open from it:** the cockpit's `vmState`; whether the Herdr cockpit is more than this stage needs.
+**Removed after it:** the Herdr cockpit, a desktop dashboard for the VM. It was more than this stage needs, and development moves inside the VM, where balaur takes over.
 
 ## Sources
 
