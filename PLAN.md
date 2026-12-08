@@ -353,7 +353,7 @@ Alpine installs ifupdown-ng as part of alpine-base and fully supports both wpa_s
 - `wireless-regdb`, so Wi-Fi uses the channels legal in Romania.
 - Firmware for the Wi-Fi and Ethernet chips of the machines you own.
 - USB tethering drivers (`cdc_ether`, `cdc_ncm`, `rndis_host`): no firmware needed, the day-one way online when Wi-Fi isn't working yet.
-- **NVIDIA RTX 5060 Ti (Blackwell):** runs on simpledrm, the kernel's generic driver that reuses the framebuffer UEFI already set up. That is all screen needs: a picture it can draw into with the CPU. We do not build NVIDIA's open kernel modules (Alpine doesn't package them for its kernel, so it would break the base rule), and NVIDIA's GL, Vulkan and CUDA userspace is closed and glibc-only anyway. Limits of simpledrm: the resolution is whatever the firmware picked, there is no mode switching or refresh-rate control, only the output the firmware lit up works, and there is no GPU acceleration. Nouveau, which ships in Alpine's kernel, may gain Blackwell display support with `linux-firmware-nvidia` *(unverified)*; if it does, it is allowed under the base rule and can be tried. If nouveau loads and breaks the picture, keep it from loading with a modprobe blacklist entry.
+- **NVIDIA RTX 5060 Ti (Blackwell):** runs on simpledrm, the kernel's generic driver that reuses the framebuffer UEFI already set up. That is all screen needs: a picture it can draw into with the CPU. We do not build NVIDIA's open kernel modules (Alpine doesn't package them for its kernel, so it would break the base rule), and NVIDIA's GL, Vulkan and CUDA userspace is closed and glibc-only anyway. Limits of simpledrm: the resolution is whatever the firmware picked, there is no mode switching or refresh-rate control, only the output the firmware lit up works, and there is no GPU acceleration. Nouveau, which ships in Alpine's kernel, may gain Blackwell display support with `linux-firmware-nvidia` *(unverified)*; if it does, it is allowed under the base rule and can be tried. If nouveau loads and breaks the picture, keep it from loading with a modprobe blacklist entry. The development VM uses the same mechanism: `blacklist bochs` in `/etc/modprobe.d/` stops QEMU's own display driver from replacing simpledrm, so screen is developed on the driver the real PC uses. It works because mdev loads drivers with `modprobe -b`, which honours blacklists.
 - Wi-Fi passwords live in `/etc/wpa_supplicant/wpa_supplicant.conf`, mode 600, outside the git-tracked config.
 
 ## Self-evolution, updates and rollback
@@ -480,7 +480,7 @@ The real reasons to prefer Rust are one toolchain for the agent, trivial static 
 - [ ] **Text:** fontdue or FreeType + HarfBuzz — decide after the first render test in the VM.
 - [ ] **Input:** raw evdev or libinput for the pointer — decide when moving onto a laptop with a touchpad. (Keyboard is settled: evdev + xkbcommon.)
 - [ ] **Rollback on real hardware:** start with A/B binaries + git; add btrfs snapshots (written-down manual layout) or Alpine diskless mode only if that misses a real failure.
-- [ ] **NVIDIA desktop:** confirm simpledrm gives a usable picture on the RTX 5060 Ti at the firmware's resolution (and that Alpine's linux-lts has simpledrm enabled, *unverified*). Optionally test whether Alpine's nouveau drives the display.
+- [ ] **NVIDIA desktop:** confirm simpledrm gives a usable picture on the RTX 5060 Ti at the firmware's resolution. Optionally test whether Alpine's nouveau drives the display. (Alpine's linux-lts does have simpledrm: the development VM runs on it.)
 - [ ] **Default model** for balaur.
 - [ ] **tmux:** keep it installed long-term, or remove it once balaur is stable.
 - [ ] **openssh:** the development VM installs it for access. Keep it on the device too (remote access, screen over SSH), or keep it VM-only.
@@ -510,4 +510,5 @@ A multi-source review checked whether each choice is the most minimal option tha
 - yaft-drm, opalterm
 - Claude Code setup, openai/codex
 - Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
+- Development VM on Alpine 3.25 linux-lts 7.3.7: with bochs blacklisted, `/sys/class/drm/card0` is `simple-framebuffer`; `/etc/mdev.conf` loads modules with `modprobe -q -b`
 - Alpine 3.25 rust 1.100.1 on the development VM: host target `x86_64-alpine-linux-musl`, dynamic by default, `static-pie linked` with `+crt-static` (test builds); `apk search` lists `libxkbcommon-static`
