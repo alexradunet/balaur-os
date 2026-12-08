@@ -99,6 +99,11 @@ case "${1:-}" in
       cd_args=(-drive "if=none,id=cd,media=cdrom,readonly=on,file=$iso" -device "ide-cd,drive=cd,bootindex=$cd_boot")
     fi
     rm -f "$sock" "$probe_sock"
+    # In a herdr terminal, mark it as the VM's console, so the cockpit finds it however QEMU
+    # was started (the BOOT button, or typed into a shell there).
+    if [[ -n "${HC_TERMINAL_ID:-}" ]] && command -v hc >/dev/null; then
+      hc label "$HC_TERMINAL_ID" balaur.vm=console >/dev/null 2>&1 || true
+    fi
     exec qemu-system-x86_64 \
       -name balaur-os -machine q35,accel=kvm -cpu host \
       -smp "${VM_CPUS:-4}" -m "${VM_MEM:-8G}" \

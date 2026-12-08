@@ -8,12 +8,13 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import {
-  exec, terminals, panes, theme, settings, run, notify, home, appHome, checking, props,
+  exec, hc, terminals, panes, theme, settings, run, notify, home, appHome, checking, props,
   nextCommand, readTextFile, openOverlay, closeOverlay, window as appWindow,
 } from "herdr";
 
-// The VM's serial console is the terminal running `vm/vm.sh run`, opened as a split beside the
-// focused pane. The cockpit finds it by that command, so it can be moved anywhere.
+// The VM's serial console is the terminal `vm/vm.sh run` runs in, opened as a split beside the
+// focused pane. vm.sh labels that terminal balaur.vm=console, which is how the cockpit finds it,
+// wherever it is moved and however QEMU was started there.
 const NAME = "balaur-vm";
 // Below this the disk holds nothing: a fresh qcow2 is a few hundred KB.
 const INSTALLED = 64 * 1024 * 1024;
@@ -23,15 +24,22 @@ const alpha = (c, aa) => (/^#[0-9a-f]{6}$/i.test(c ?? "") ? c + aa : c);
 const size = (bytes) => bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)}G` : `${Math.round(bytes / (1 << 20))}M`;
 
 // What the VM is doing, from what the cockpit can see:
-//   console  the console terminal exists (QEMU runs in it, or its shell is left after QEMU quit)
-//   qmp      QEMU answers on its control socket
-//   ssh      the guest's sshd answers through the forwarded port
-//   seen     ssh has answered at least once since the console opened
+//   consoleOpen  the console terminal exists (QEMU runs in it, or its shell is left after QEMU quit)
+//   qmp          QEMU answers on its control socket
+//   ssh          the guest's sshd answers through the forwarded port
+//   seen         ssh has answered at least once since the console opened
 // Returns "off", "boot", "up", "outside" or "fault"; the lamps, the power button and the
 // status line all follow it.
-function vmState({ console, qmp, ssh, seen }) {
-  // TODO(human)
-  return console || qmp ? "boot" : "off";
+function vmState({ consoleOpen, qmp, ssh, seen }) {
+  // No QEMU means off, even when the console is still open: after QEMU exits, the console is
+  // the shell it leaves behind. "off" is what brings BOOT back, and boot() replaces that shell.
+  if (!qmp) return "off";
+  // QEMU answers, but no console of ours runs it: vm/vm.sh was started by hand elsewhere.
+  if (!consoleOpen) return "outside";
+  if (ssh) return "up";
+  // sshd answered before and has gone quiet while QEMU still runs: the guest is rebooting or
+  // hung. These facts can't tell the two apart, so blink red and let the person look.
+  return seen ? "fault" : "boot";
 }
 
 export default class Cockpit extends View {
@@ -66,7 +74,7 @@ export default class Cockpit extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if (command === "vm") this.power(cx);
+        if (command === "vm") this.power();
         if (command === "stop") this.stop(cx, false);
         if (command === "snap") this.snap(cx);
         if (command === "shot") this.display();
@@ -108,14 +116,13 @@ export default class Cockpit extends View {
     });
   }
 
-  // The console: the live terminal started with `vm/vm.sh run` (Herdr wraps the command in a
-  // shell, which stays after QEMU quits), or undefined.
+  // The console: the live terminal vm.sh labelled. After QEMU quits it stays, as a shell.
   terminal() {
-    return terminals().find((t) => t.state === "live" && Array.isArray(t.argv) && t.argv.includes(this.vm) && t.argv.includes("run"));
+    return terminals().find((t) => t.state === "live" && t.labels?.["balaur.vm"] === "console");
   }
 
   state() {
-    return vmState({ console: Boolean(this.terminal()), qmp: this.r.qmp, ssh: this.r.ssh, seen: this.seen });
+    return vmState({ consoleOpen: Boolean(this.terminal()), qmp: this.r.qmp, ssh: this.r.ssh, seen: this.seen });
   }
 
   // ---- actions
@@ -129,17 +136,19 @@ export default class Cockpit extends View {
     return true;
   }
 
-  power(cx) {
-    const state = this.state();
-    if (state === "off") return this.boot();
-    if (this.console()) return;
-    this.stop(cx, false);
+  // The palette's "boot the VM, or show its console": it never stops anything.
+  power() {
+    if (this.state() === "off") return this.boot();
+    if (!this.console()) {
+      notify({ title: "The VM runs outside Herdr", body: "It was started by hand in another terminal, so there is no console to show here.", level: "info" });
+    }
   }
 
   boot() {
     const t = this.terminal();
     if (t && this.r.qmp) return this.console();
-    if (t) run("terminal.kill", { terminal: t.address }); // the shell QEMU left behind
+    // A console whose QEMU has quit is just a shell now, maybe in use: unlabel it, keep it.
+    if (t) hc(["label", t.address, "balaur.vm="]);
     if (this.r.disk < INSTALLED && !this.r.iso) {
       notify({
         title: "Nothing to boot yet",

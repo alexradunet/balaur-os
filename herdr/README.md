@@ -30,8 +30,10 @@ herdr-router first. Without it, install builds a plain layout, and you pick it w
 
 - **VM**: the power button, then four lamps.
   - The power button says BOOT when the VM is off and opens `vm/vm.sh run` in a split beside
-    the focused pane. That split is the serial console. The cockpit finds it by its command, so
-    you can move it anywhere. When the VM is running, the button says
+    the focused pane. That split is the serial console. `vm/vm.sh run` labels the terminal it runs
+    in `balaur.vm=console`, which is how the cockpit finds it, wherever it is moved and however
+    QEMU was started there. After QEMU exits, BOOT unlabels that leftover shell (it may be in
+    use) and opens a fresh console. When the VM is running, the button says
     STOP: a click presses the ACPI power button (a clean shutdown), and a right-click pulls the
     plug.
   - QEMU: QEMU answers on its QMP socket. A click shows the console, giving it a pane again if
@@ -51,6 +53,6 @@ The command palette lists every action under "Balaur OS". No keys are bound.
 
 ## Driving the VM from an agent
 
-The console is an ordinary herdr-core terminal: `hc get <t> --json` shows `vm/vm.sh` in its
-`argv`. Then use `hc read`, `hc send`, `hc keys` and `hc wait --output "login:"`.
+The console is an ordinary herdr-core terminal with the label `balaur.vm=console`
+(`hc get <t> --json`). Then use `hc read`, `hc send`, `hc keys` and `hc wait --output "login:"`.
 Everything else goes through `vm/vm.sh` (`snap`, `restore`, `shot`, `ssh`, `qmp`).
