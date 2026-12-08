@@ -1,4 +1,4 @@
-description: How balaur reaches a model, how to add a model server (hosted or self-hosted), and where API keys live.
+description: How balaur reaches a model, how to add a model server (hosted or self-hosted), where API keys live, and what to do when a server misbehaves.
 
 # Model providers
 
@@ -15,10 +15,13 @@ Nothing about any one company is built in. A *provider* is a small file you writ
 Write `~/.config/balaur/providers/<name>.json`:
 
     {
-      "base_url": "http://192.168.1.20:8080/v1",
+      "base_url": "http://127.0.0.1:9931/v1",
       "model": "the-model-name-the-server-expects",
-      "about": "llama.cpp on the desktop"
+      "about": "llama-server on this machine"
     }
+
+(9931 is `llama-server`'s default port; another machine on your network works the same
+with its address.)
 
 | Field | Meaning |
 | --- | --- |
@@ -26,9 +29,15 @@ Write `~/.config/balaur/providers/<name>.json`:
 | `model` | The model name the server expects |
 | `key_env` | Optional: an environment variable that holds the API key |
 | `extra` | Optional: fields added to every request, such as `{"max_tokens": 8192}` or a server's own switches |
+| `headers` | Optional: HTTP headers added to every request, such as `{"x-org": "7"}` |
+| `idle_timeout` | Optional: seconds the server may stay silent before balaur gives up (default 300) |
+| `context_window` | Optional: how many tokens the model can read at once; shown next to the token counts |
+| `usage` | Optional: `false` stops balaur asking for token counts, for a server that rejects `stream_options` |
+| `reasoning` | Optional: `"drop"` or a field name; see Reasoning below |
 | `about` | Optional: a note shown by `balaur --providers` |
 
-`balaur --providers` lists every provider and what it resolves to.
+`balaur --providers` lists every provider and what it resolves to. A field balaur doesn't
+know is reported when it starts, so a typo doesn't go unnoticed.
 
 ## Keys
 
@@ -56,10 +65,45 @@ fields for one run.
   so a new extension is live at once, and they stay byte for byte the same while nothing
   changes, which lets a server reuse its prompt cache.
 - The session log, `~/.balaur/session.jsonl`, holds one Chat Completions message per line,
-  exactly as sent. Reading it shows what the model saw, apart from the system prompt.
-- Reasoning: if the server streams it as `reasoning_content` or `reasoning`, balaur shows
-  it dimmed, keeps it in that same field, and sends it back with the message. Some models
-  need their earlier reasoning to carry on a tool loop. Reasoning sent inside the content
-  as "thinking" chunks is shown, not kept.
-- Switching providers keeps the conversation going: the history has one shape everywhere.
-  If a server rejects another server's tool-call ids, start fresh with `balaur --new`.
+  exactly as the server that wrote it will get it back. Before each reply, a line like
+  `{"origin": {"provider": "home", "model": "qwen"}}` says who wrote it.
+- **The rule:** a reply goes back exactly as it came, every field included, to the same
+  provider and model. Any other server gets only the standard fields: the text, and tool
+  calls with an id, a name and arguments, their ids re-issued as 9 letters and digits.
+  Servers attach things they need back (reasoning, a signature on a tool call), and strict
+  servers reject fields that other servers invented, so this keeps both happy. Switching
+  providers mid-conversation therefore just works.
+- balaur asks for token counts (`stream_options`) and shows them after each reply:
+  `[read 1200 of 32768 tokens (1000 from cache), wrote 5]`. "From cache" is the prompt
+  cache at work.
+
+## Reasoning ("thinking")
+
+Some models think before they answer. balaur shows the thinking dimmed and keeps it
+in the field the server used, so it goes back with the rest of the reply: several
+models need their earlier reasoning to carry on a tool loop. Once a server has sent a
+reasoning field, every earlier turn sent to it carries that field, empty if need be.
+
+- `"reasoning": "drop"` sends every reply back with the standard fields only, for a
+  server that chokes on its own reasoning (usually a proxy that renames fields).
+- `"reasoning": "reasoning_content"` (or another field name) puts that field on every
+  turn from the start, for a server that rejects a history without it, such as one you
+  switch to mid-conversation.
+
+## When something goes wrong
+
+| What you see | Likely cause | Try |
+| --- | --- | --- |
+| `sent nothing for 300 s` | The server is still reading a long prompt (on a CPU this takes minutes) | Raise `idle_timeout`; a smaller model; a shorter history |
+| `no longer fits the model's context window` | The conversation is longer than the server's context | `balaur --new`; give the server a bigger context (llama-server `-c`) |
+| "read fewer tokens than last time" | The server drops old messages to fit a small context | Give it a bigger context window |
+| A tool call printed as text | The server's chat template or tool-call parser | A newer server build, or the model's own template |
+| `[stopped: length]` | The reply hit the output limit | Raise `max_tokens` in `extra`, if it is set there |
+| `[stopped: <something else>]` | The server ended the reply early for its own reason | Ask again; the reply so far is kept |
+| 422 "extra inputs are not permitted" | A strict server and a field in `extra`, or token counts | Remove that field from `extra`, or set `"usage": false` |
+| 401 or 403 | Missing or wrong key | Check `~/.config/balaur/keys/<name>` |
+| 429 | Rate limit, or quota used up | balaur waits and retries rate limits; quota needs your account |
+
+balaur retries a request that failed for a passing reason (no answer, 408, 409, 429,
+5xx), waiting as long as the server asks, up to two minutes. It stops at once for a
+quota error or the same server error twice, because waiting won't fix those.

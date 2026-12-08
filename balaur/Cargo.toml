@@ -8,7 +8,7 @@ publish = false
 # Kept short on purpose: every crate here is code balaur has to build on the device.
 [dependencies]
 ureq = "3"           # HTTPS (rustls; its root certificates are bundled)
-serde_json = "1"     # every message is a serde_json::Value, in the Anthropic Messages shape
+serde_json = "1"     # every message is a serde_json::Value, in the Chat Completions shape
 rustix = { version = "1", features = ["process"] }  # kill a timed-out command's whole process group
 
 [profile.release]

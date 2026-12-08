@@ -1,7 +1,7 @@
 //! The agent loop: send the conversation, show the reply as it streams, run the tools it asks
 //! for (through the hooks), send the results back, and repeat until the model is done.
 
-use crate::chat::{Client, Event};
+use crate::chat::{self, Client, Event};
 use crate::ext::{self, Ext};
 use crate::session::{tool_calls, tool_message, Session};
 use crate::tools;
@@ -13,6 +13,10 @@ const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
 
+/// Logged before a prompt that would otherwise follow a tool result or another prompt (what an
+/// interrupted turn leaves behind): some servers accept a prompt only after the model's turn.
+const INTERRUPTED: &str = "(no reply: the turn was interrupted)";
+
 pub struct Agent {
     pub client: Client,
     pub session: Session,
@@ -23,12 +27,16 @@ pub struct Agent {
     pub exts: Vec<Ext>,
     /// Context from SessionStart hooks, attached to the next user message.
     pending: Vec<String>,
+    /// The prompt tokens the server reported for the previous request, and whether balaur has
+    /// already warned that the count went down.
+    read: Option<u64>,
+    warned: bool,
 }
 
 impl Agent {
     pub fn new(client: Client, session: Session, base: &'static str, ext_dirs: Vec<PathBuf>, cwd: PathBuf) -> Agent {
         let exts = ext::scan(&ext_dirs);
-        Agent { client, session, base, ext_dirs, cwd, exts, pending: Vec::new() }
+        Agent { client, session, base, ext_dirs, cwd, exts, pending: Vec::new(), read: None, warned: false }
     }
 
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-task (its
@@ -54,6 +62,9 @@ impl Agent {
         for c in self.pending.drain(..).chain(o.context) {
             content.push_str(&format!("\n\n<extension-context>\n{c}\n</extension-context>"));
         }
+        if self.session.messages.last().is_some_and(|m| m["role"] != "assistant") {
+            self.session.push(json!({"role": "assistant", "content": INTERRUPTED}))?;
+        }
         self.session.push(json!({"role": "user", "content": content}))?;
         self.run_turn()
     }
@@ -68,29 +79,19 @@ impl Agent {
             let system = system_prompt(self.base, &self.exts);
             let mut tools = vec![tools::sh_definition()];
             tools.extend(self.exts.iter().filter_map(|e| e.tool.clone()));
+            let history = chat::prepare(&self.session.messages, &self.session.origins, &self.client.profile);
             let mut thinking = false;
-            let reply = self.client.send(&system, &tools, &self.session.messages, &mut |e| show(e, &mut thinking))?;
+            let reply = self.client.send(&system, &tools, &history, &mut |e| show(e, &mut thinking))?;
             println!("{RESET}");
+            if let Some(u) = &reply.usage {
+                self.usage(u);
+            }
             let calls: Vec<Value> = tool_calls(&reply.message).cloned().collect();
-            self.session.push(reply.message)?;
+            self.session.push_reply(reply.message, self.client.profile.origin())?;
 
             match reply.finish.as_str() {
                 "tool_calls" => self.run_tools(&calls)?,
-                // A reply cut off mid-call (length) or stopped by a filter never runs its
-                // tools; each call is still answered, so the history stays valid.
-                "length" | "content_filter" => {
-                    let why = format!("not run: the reply stopped early ({}) before this call was complete", reply.finish);
-                    for c in &calls {
-                        self.session.push(tool_message(&c["id"], &why))?;
-                    }
-                    if reply.finish == "length" && !calls.is_empty() && cutoffs < 2 {
-                        cutoffs += 1;
-                        continue;
-                    }
-                    println!("{DIM}[stopped: {}]{RESET}", reply.finish);
-                    return Ok(());
-                }
-                _ => {
+                "stop" => {
                     // The model is done: a Stop hook may send it back to work, with its reason.
                     let payload = self.payload("Stop", json!({"stop_hook_active": nudges > 0}));
                     let o = ext::run_hooks(&self.exts, "Stop", None, &payload);
@@ -99,6 +100,21 @@ impl Agent {
                         self.session.push(json!({"role": "user", "content": why}))?;
                         continue;
                     }
+                    return Ok(());
+                }
+                // The reply stopped early: cut off (length), filtered, or for a reason only the
+                // server knows. Its tools never run, but each call is answered, so the history
+                // stays valid. A reply cut off mid-call gets two more tries.
+                why => {
+                    let not_run = format!("not run: the reply stopped early ({why}) before this call was complete");
+                    for c in &calls {
+                        self.session.push(tool_message(&c["id"], &not_run))?;
+                    }
+                    if why == "length" && !calls.is_empty() && cutoffs < 2 {
+                        cutoffs += 1;
+                        continue;
+                    }
+                    println!("{DIM}[stopped: {why}]{RESET}");
                     return Ok(());
                 }
             }
@@ -168,6 +184,33 @@ impl Agent {
             self.session.push(tool_message(id, &text))?;
         }
         Ok(())
+    }
+
+    /// Shows what the server read and wrote. The history only grows, so if the server reads
+    /// fewer tokens than last time it is dropping messages to fit its context: warn once.
+    fn usage(&mut self, u: &Value) {
+        let Some(read) = u["prompt_tokens"].as_u64() else { return };
+        let mut line = format!("read {read}");
+        if let Some(w) = self.client.profile.context_window {
+            line += &format!(" of {w}");
+        }
+        line += " tokens";
+        if let Some(c) = u["prompt_tokens_details"]["cached_tokens"].as_u64().filter(|c| *c > 0) {
+            line += &format!(" ({c} from cache)");
+        }
+        if let Some(w) = u["completion_tokens"].as_u64() {
+            line += &format!(", wrote {w}");
+        }
+        println!("{DIM}[{line}]{RESET}");
+        if self.read.is_some_and(|before| read < before) && !self.warned {
+            self.warned = true;
+            println!(
+                "{DIM}[the server read fewer tokens than last time, though the conversation only grew: it is \
+                 probably dropping old messages to fit its context window. Give it a bigger one, or start \
+                 fresh with balaur --new]{RESET}"
+            );
+        }
+        self.read = Some(read);
     }
 
     fn payload(&self, event: &str, extra: Value) -> Value {

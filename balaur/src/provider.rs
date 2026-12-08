@@ -3,12 +3,29 @@
 //! A provider is only a profile the person writes: a base URL, a model, and where its key is.
 //! Nothing about any one company is built in.
 //!
-//!   ~/.config/balaur/providers/<name>.json   {"base_url": "...", "model": "...",
-//!                                             "key_env": "...", "extra": {...}, "about": "..."}
+//!   ~/.config/balaur/providers/<name>.json   {"base_url": "...", "model": "...", and optional
+//!                                             fields: see FIELDS and skills/providers.md}
 //!   ~/.config/balaur/keys/<name>              the API key, if the server needs one (mode 600)
 //!   ~/.config/balaur/provider                 the default provider's name, when there are several
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
+
+/// Every field a provider file may have. Anything else is reported, so that a typo is noticed.
+const FIELDS: [&str; 10] =
+    ["base_url", "model", "key_env", "extra", "about", "headers", "context_window", "idle_timeout", "usage", "reasoning"];
+
+/// What happens to a model's reasoning when the history is sent back (chat::prepare).
+#[derive(PartialEq)]
+pub enum Reasoning {
+    /// The default: each reply goes back to the server that wrote it as it came, reasoning
+    /// included.
+    Keep,
+    /// Every reply goes back with the standard fields only, as if another server had written it.
+    Drop,
+    /// This field is also put on every assistant message, empty if need be, for a server that
+    /// wants it on every earlier turn, even turns another server wrote.
+    Always(String),
+}
 
 /// A resolved provider. It deliberately has no Debug: printing one would print the key.
 pub struct Profile {
@@ -21,6 +38,23 @@ pub struct Profile {
     pub key_file: String,
     /// Fields added to every request body: `max_tokens`, `temperature`, a server's own switches.
     pub extra: Map<String, Value>,
+    /// HTTP headers added to every request.
+    pub headers: Vec<(String, String)>,
+    /// How many tokens the model can read at once, if the person wrote it down; shown with usage.
+    pub context_window: Option<u64>,
+    /// Seconds of silence from the server before balaur gives up on a request (default 300).
+    pub idle_timeout: u64,
+    /// Whether to ask the server for token counts (`stream_options`); a few servers reject it.
+    pub usage: bool,
+    pub reasoning: Reasoning,
+}
+
+impl Profile {
+    /// Who wrote a reply: logged before it, so that its server-specific fields go back only
+    /// to the same provider and model.
+    pub fn origin(&self) -> Value {
+        json!({"provider": self.name, "model": self.model})
+    }
 }
 
 /// Every profile in `<config>/providers/`, named after its file, in name order.
@@ -54,7 +88,7 @@ pub fn setup_help(config: &str) -> String {
         "no model provider yet. balaur talks to any server that speaks OpenAI-style Chat Completions.
 Describe one in {config}/providers/<name>.json, for example:
 
-  {{\"base_url\": \"http://192.168.1.20:8080/v1\", \"model\": \"the-model-name\"}}
+  {{\"base_url\": \"http://127.0.0.1:9931/v1\", \"model\": \"the-model-name\"}}
 
 If the server needs an API key, put it in {config}/keys/<name> yourself:
 
@@ -107,14 +141,72 @@ pub fn profile(name: &str, config: &str) -> Result<Profile, String> {
         .or_else(|| std::fs::read_to_string(&key_file).ok())
         .map(|k| k.trim().to_string())
         .filter(|k| !k.is_empty());
+
+    for k in p.as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| !FIELDS.contains(&k.as_str())) {
+        eprintln!("[provider {name}: unknown field \"{k}\" ignored; fields for the request body go in \"extra\"]");
+    }
+    let bad = |k: &str, what: &str| format!("provider {name}: \"{k}\" should be {what}, in {file}");
+    let number = |k: &str| match &p[k] {
+        Value::Null => Ok(None),
+        v => v.as_u64().filter(|n| *n > 0).map(Some).ok_or_else(|| bad(k, "a whole number above 0")),
+    };
+    let headers = match &p["headers"] {
+        Value::Null => Vec::new(),
+        Value::Object(h) => h
+            .iter()
+            .map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+            .collect::<Option<_>>()
+            .ok_or_else(|| bad("headers", "an object of strings"))?,
+        _ => return Err(bad("headers", "an object of strings")),
+    };
+    let extra = match &p["extra"] {
+        Value::Null => Map::new(),
+        Value::Object(e) => e.clone(),
+        _ => return Err(bad("extra", "an object")),
+    };
+    let usage = match &p["usage"] {
+        Value::Null => true,
+        Value::Bool(b) => *b,
+        _ => return Err(bad("usage", "true or false")),
+    };
+    let reasoning = match &p["reasoning"] {
+        Value::Null => Reasoning::Keep,
+        Value::String(r) if r == "keep" => Reasoning::Keep,
+        Value::String(r) if r == "drop" => Reasoning::Drop,
+        Value::String(r) if !r.is_empty() => Reasoning::Always(r.clone()),
+        _ => return Err(bad("reasoning", "\"keep\", \"drop\" or the name of a field")),
+    };
     Ok(Profile {
         name: name.to_string(),
         base_url: base_url.trim_end_matches('/').to_string(),
         model,
         key,
         key_file,
-        extra: p["extra"].as_object().cloned().unwrap_or_default(),
+        extra,
+        headers,
+        context_window: number("context_window")?,
+        idle_timeout: number("idle_timeout")?.unwrap_or(300),
+        usage,
+        reasoning,
     })
+}
+
+/// A profile for tests: a server on this machine, no key, every option at its default.
+#[cfg(test)]
+pub fn test_profile(name: &str, model: &str) -> Profile {
+    Profile {
+        name: name.into(),
+        base_url: "http://127.0.0.1:9931/v1".into(),
+        model: model.into(),
+        key: None,
+        key_file: String::new(),
+        extra: Map::new(),
+        headers: Vec::new(),
+        context_window: None,
+        idle_timeout: 300,
+        usage: true,
+        reasoning: Reasoning::Keep,
+    }
 }
 
 /// For `balaur --providers`: every profile and whether it is ready.
@@ -169,8 +261,20 @@ mod tests {
         let hosted = profile("hosted", &config).unwrap();
         assert_eq!((hosted.key.as_deref(), hosted.extra["max_tokens"].as_u64()), (Some("sk-test"), Some(4096)));
 
+        std::fs::write(
+            dir.join("providers/tuned.json"),
+            r#"{"base_url":"http://x/v1","model":"m","headers":{"x-org":"7"},"idle_timeout":900,"usage":false,"reasoning":"reasoning_content","context_window":32768}"#,
+        )
+        .unwrap();
+        let tuned = profile("tuned", &config).unwrap();
+        assert_eq!((tuned.headers[0].1.as_str(), tuned.idle_timeout, tuned.usage), ("7", 900, false));
+        assert!(tuned.reasoning == Reasoning::Always("reasoning_content".into()) && tuned.context_window == Some(32768));
+        assert_eq!((home.idle_timeout, home.usage, home.reasoning == Reasoning::Keep), (300, true, true), "the defaults");
+
         std::fs::write(dir.join("providers/broken.json"), r#"{"model":"m"}"#).unwrap();
         assert!(profile("broken", &config).err().unwrap().contains("base_url"));
+        std::fs::write(dir.join("providers/typed.json"), r#"{"base_url":"http://x/v1","model":"m","idle_timeout":"5m"}"#).unwrap();
+        assert!(profile("typed", &config).err().unwrap().contains("whole number"));
         assert!(profile("nope", &config).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

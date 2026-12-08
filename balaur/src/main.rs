@@ -22,10 +22,11 @@ Ctrl+D quits.
 balaur talks to any model server that speaks OpenAI-style Chat Completions, hosted or
 your own (llama.cpp, vLLM, Ollama). Describe each in ~/.config/balaur/providers/<name>.json:
 
-  {\"base_url\": \"http://192.168.1.20:8080/v1\", \"model\": \"the-model-name\"}
+  {\"base_url\": \"http://127.0.0.1:9931/v1\", \"model\": \"the-model-name\"}
 
-Optional fields: \"key_env\" (a variable holding the API key), \"extra\" (fields added to
-every request, such as {\"max_tokens\": 8192}), \"about\". If the server needs a key, put
+Optional fields (see skills/providers.md): \"key_env\", \"extra\" (fields added to every
+request, such as {\"max_tokens\": 8192}), \"headers\", \"context_window\", \"idle_timeout\"
+(seconds, default 300), \"usage\", \"reasoning\", \"about\". If the server needs a key, put
 it in ~/.config/balaur/keys/<name> (mode 600). --providers lists them; with several,
 choose with --provider NAME or write the name in ~/.config/balaur/provider.
 
