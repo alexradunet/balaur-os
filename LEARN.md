@@ -80,6 +80,7 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **apkovl (overlay)** — a `.apkovl.tar.gz` archive of configuration files that Alpine's initramfs lays over the live system at boot. It is the mechanism behind lbu. It configures only the live system in RAM, never the disk you install to.
 - **lbu package** — the archive of the live system's changed `/etc`, plus any path added with `lbu add`, that `setup-disk` unpacks onto the installed disk. Anything outside `/etc`, such as a home folder, must be added first or it stays behind.
 - **tiny-cloud and cidata** — Alpine's small cloud-init. The stock ISO runs it when a volume labelled `cidata` is attached, so its user-data can start an install with no typing at all.
+- **etckeeper** — a tool that turns `/etc` into a git repository and commits it before and after every package operation. Because the repository is `/etc` itself, reverting a commit changes the running system's configuration. It holds `/etc/shadow`, so only root can read it and it must never be pushed anywhere.
 - **Package cache** — the folder where apk keeps the package files it downloaded. With `/etc/apk/cache` linked to a folder on disk, the version from before an upgrade is still there to install again.
 - **Version pin** — `name=version` in the world file holds a package at exactly that version; `name~7.3` holds it to a series. An exact pin stops working when the mirrors no longer carry that build, which is why Balaur OS pins nothing and asks a person before a kernel upgrade.
 
@@ -95,10 +96,11 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **Lock file** — `Cargo.lock`, the exact version of every crate a build used. `cargo build --locked` refuses to use any other, so what is built is what was tested.
 - **Edition** — the dialect of Rust a crate is written in (2021, 2024). Newer compilers build older editions.
 
-## For the roadmap: terminals inside balaur
+## Terminals
 
 - **Sub-agent** — another agent the main one delegates to. Here, usually another balaur process with its own task and a fresh context; Claude Code or Codex only if balaur has installed them.
 - **PTY and holder** — a PTY is the kernel's fake terminal a program runs in; a holder is a tiny process that keeps it open, so terminals survive a balaur restart.
+- **tmux** — a terminal multiplexer: a small server that owns terminals (PTYs) and keeps the programs in them running whether or not anyone is looking. Short commands talk to the server: start a session, type keys into it, print its screen. You can attach to a session to watch or type, and detach again (Ctrl+B, then D) without stopping it.
 - **Subprocess vs PTY** — a subprocess runs one command and ends, so its output and exit code are exact. A PTY keeps an interactive program running (a shell, an editor, another agent); knowing when a command inside it has finished takes guesswork, which is why balaur's `sh` tool uses subprocesses.
 
 ## For the roadmap: what a terminal emulator does

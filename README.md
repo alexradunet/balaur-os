@@ -31,8 +31,8 @@ Log in as `root` (no password) and type one line:
 
     setup-alpine -f https://raw.githubusercontent.com/alexradunet/balaur-os/main/install/install.sh
 
-It asks which disk to **erase** and a password for the user `balaur`, installs, and
-tells you to reboot. Then log in as `balaur` and type `balaur`. The first start builds
+It asks which disk to **erase**, a password for the user `balaur`, and a rescue
+password for root (keep that one on paper), then installs and tells you to reboot. Then log in as `balaur` and type `balaur`. The first start builds
 the agent (about a minute on four cores) and asks for your model server.
 
 The script is short; read [install/install.sh](install/install.sh) before running it.
@@ -44,12 +44,14 @@ It was tried on a 4 GB virtual machine; less memory is untested.
   delete, your SSH and API keys included, and it can send data anywhere on the network.
 - **Root needs your password, every time.** A command that changes the system goes
   through `doas`, which asks you for the password you chose, for that one command.
+  The separate root password is only for logging in on the console if the `balaur`
+  account ever breaks; never give it to the agent.
 - **balaur asks before a command runs** when nothing has allowed it, and shows the whole
   command. A small filter (the permission gate) lets everyday commands through without
   asking. It reads the command's text and can be fooled; it is there to reduce prompts,
   not to protect you.
-- **There is no undo for the whole machine.** The previous build of balaur is kept, and
-  older packages stay in a cache, but if the system breaks badly, the way back is the
+- **There is no undo for the whole machine.** The previous build of balaur is kept,
+  older packages stay in a cache, and `/etc` is under git, but if the system breaks badly, the way back is the
   Alpine USB stick and a reinstall. Keep a copy of what matters in your home folder.
 - It is wired network only for now, and nothing is tested on real hardware beyond what
   [SOURCES.md](SOURCES.md) records.
@@ -78,5 +80,4 @@ the VM (see [AGENTS.md](AGENTS.md)).
 
 ## Licence
 
-None chosen yet. Until there is one, the code is published to be read; it may not be
-reused.
+[MIT](LICENSE).

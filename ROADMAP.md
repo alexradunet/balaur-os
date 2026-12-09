@@ -8,10 +8,9 @@ rule, a part is built when something real fails without it, not before. The term
 | Part | Status | What would start it |
 | --- | --- | --- |
 | `screen`, our own terminal (5 pieces: display, keyboard, emulator, text, images) | Postponed | A named program the person needs, and the exact thing that fails when it runs on the kernel console. Written here as a failing test before any code |
-| Terminals inside balaur (`term` tools, PTY holders, a client API) | Open decision: tmux or our own (PLAN.md) | A task that needs an interactive program balaur can't drive through `sh` |
-| Sub-agents | After terminals | A task worth a second context |
+| Sub-agents | Planned, in tmux sessions | A task worth a second context |
+| `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | Wi-Fi setup (wpa_supplicant, wireless-regdb, firmware) | Planned | The first machine without a wired port; USB tethering covers the install today |
-| Tracking `/etc` | Open decision (PLAN.md) | The first `/etc` change the person wants to undo |
 | Compaction | Planned | A real session that runs out of context |
 | read, write and edit tools | Planned as extensions | Transcripts that show `sh`-based file edits failing |
 | A seed for hands-off VM installs (tiny-cloud `cidata`) | Later | Installing the VM often enough to mind the typing |
@@ -123,21 +122,23 @@ Character cell widths come from the terminal emulator, not the font code, so bal
 Not in v0. Once graphics become a real need: libghostty-vt stores images and their placements; screen draws them. libghostty-vt needs a PNG decoder installed before it accepts images (docs): use the `png` crate rather than the whole `image` crate. Alpha-blend each placement over the cells after text is drawn.
 
 
-## Terminals, sub-agents and the client API (planned)
+## Sub-agents (planned)
 
-The earlier design: balaur owns terminals as PTYs, each held by a small separate
-process so it survives a balaur restart; `term` tools open, write to, read from and
-close them; a sub-agent is another balaur process in such a terminal; a client API
-(JSON lines over a unix socket, with a protocol version) lets a display show the chat
-and the terminals. `alacritty_terminal` inside balaur would track each terminal's state.
+Terminals are decided and built: tmux, driven through `sh` (PLAN.md, the `terminals`
+skill). The earlier design, with PTY holder processes, `term` tools, a client API over a
+unix socket and a terminal emulator inside balaur, is dropped: tmux already is the
+holder and the reattach protocol, and writing our own would rebuild it.
 
-Three things to settle first. A tool is one process per call and nothing is kept between
-calls, so these tools can't be extensions under today's contract: they would be the
-core's second built-in, or the contract would need a long-lived kind of extension. Tool
-names may hold only letters, digits, `_` and `-` (servers reject a dot), so `term_open`,
-not `term.open`. And `tmux` already is the holder and the reattach protocol: `tmux
-new-window`, `send-keys` and `capture-pane` may cover the need with no code in the core.
-That choice is an open decision in PLAN.md.
+What remains planned is the sub-agent: another balaur process, with its own session
+log and a fresh context, started in a tmux session the parent owns. The parent reads
+its screen with `capture-pane` and the person can attach to it. Two things are open.
+The child needs its own session file (`BALAUR_HOME`), since a session log takes one
+balaur at a time. And the parent needs to know when the child is done or stuck; `tmux
+wait-for` covers "done", and nothing yet covers "waiting for an answer".
+
+If plain `tmux` commands prove error-prone in transcripts, wrap the five that matter in
+an extension's tools. Tool names may hold only letters, digits, `_` and `-`, so
+`term_open`, not `term.open`.
 
 ## Wi-Fi (planned)
 

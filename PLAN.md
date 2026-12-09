@@ -10,9 +10,10 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
 line-based chat on the plain Linux console; two shipped extensions (`permission-gate`,
-`skills`) and four skills; a `balaur` command that builds the agent on the device and
-keeps the previous build. **Not built:** `screen` (our own terminal), terminals and
-sub-agents inside balaur, Wi-Fi setup, tracking of `/etc`. Balaur OS follows no proven
+`skills`) and five skills; a `balaur` command that builds the agent on the device and
+keeps the previous build; tmux for programs that keep running; `/etc` under git
+(etckeeper). **Not built:** `screen` (our own terminal), sub-agents, Wi-Fi setup,
+compaction. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
 found, so treat every claim here as tried only as far as SOURCES.md says.
 
@@ -67,6 +68,8 @@ tool, and keeps its conversation in a log that survives restarts.
 | `doas` | Runs one command as root after asking for your password | Every system change goes through it |
 | `bash`, `git`, `jq` | The agent's shell; history of changes; JSON for shell extensions | The `sh` tool runs bash; extensions read their input with jq |
 | `rust`, `cargo`, `build-base` | Compiler, build tool, C compiler | balaur builds itself on the device; its TLS crypto (aws-lc-rs) compiles C |
+| `tmux` | Keeps terminals alive between commands | The agent runs interactive and long-lived programs in it; you can attach and watch |
+| `etckeeper` | Keeps `/etc` in git, committing around every apk run | A change to the system's configuration can be seen and undone |
 | `openssh` | Remote login | Only when the installer is given a key; passwords are off |
 
 ## Base system, init and device manager
@@ -106,7 +109,8 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | Skills | Task instructions | Markdown files loaded on demand | Built |
 | Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
 | Console | The chat | Line input on the kernel console or over SSH; text from the model and from commands is printed with control characters made harmless | Built |
-| Compaction, terminals, sub-agents, a client API | See ROADMAP.md | | Not built |
+| Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill, no code in the core | Built |
+| Compaction, sub-agents | See ROADMAP.md | | Not built |
 
 | Need | Choice | Why not the alternative |
 | --- | --- | --- |
@@ -120,12 +124,14 @@ API key and model, sends a test prompt, and saves them only once the test works.
 
 Read this as what holds today, not as intent.
 
-- **One account is both you and the agent.** balaur runs as the user `balaur`. The doas rule is `permit :wheel`: any command as root, after your password, **every time** (no `persist`, so a password approves one command, not the next minutes). There is no preset password: the installer asks you for one. Root is locked.
+- **One account is both you and the agent.** balaur runs as the user `balaur`. The doas rule is `permit :wheel`: any command as root, after your password, **every time** (no `persist`, so a password approves one command, not the next minutes). There is no preset password: the installer asks you for one.
+- **Root is the rescue login.** The installer asks for a separate root password (or leaves root locked). It works on the console only, never over SSH; balaur does not know it and never asks for it. It is for the day the `balaur` account is broken.
 - **What you approve is what runs.** Before the core asks "Run it?", it prints the whole call. A call that a hook rewrote is always shown and asked about. Keys typed before the question appeared don't answer it.
 - **The core asks about any tool call that no hook allowed**, and a `PreToolUse` hook that crashes or times out refuses the call (it fails closed).
-- **The permission gate only makes balaur quieter.** It allows everyday commands and asks about the usual spellings of root commands, installs, disk and boot changes, edits to balaur's core, and tools the agent wrote. It matches text, and `extensions/permission-gate/cases` lists 35 known ways past it. It catches a cooperative model's mistakes. It is not a boundary.
+- **The permission gate only makes balaur quieter.** It allows everyday commands and asks about the usual spellings of root commands, installs, disk and boot changes, edits to balaur's core, and tools the agent wrote. It matches text, and `extensions/permission-gate/cases` lists 36 known ways past it. It catches a cooperative model's mistakes. It is not a boundary.
 - **So "the agent asks before installing, changing its core or deleting outside your home" is an instruction to the model, backed by a text filter. It is not enforced.** What is enforced: root needs your password each time, and on an installed system the gate and the other shipped extensions belong to root, so the agent cannot rewrite them.
 - **Not protected at all:** your home folder (the agent can read and delete it, keys included) and the network (it can send anything anywhere). The API key is kept out of logs, command lines and the environment of commands, and is safe from other users, but not secret from the agent.
+- **Keys typed into a tmux session are not checked by anything**: the gate sees the `tmux` command, not what the keys do. The agent is told to ask first; a root command there still stops at the password, in the session's own terminal.
 - **The way out of a broken extension:** `balaur --safe` starts without the extensions the agent wrote.
 - Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
 
@@ -156,7 +162,7 @@ with the one-line installer are that undo, so the home folder is what to back up
 | Shipped extensions and skills | Root's copy in `/usr/local/share/balaur`; `doas balaur-ship` installs the repository's | `git revert`, then `doas balaur-ship` again | Built |
 | The agent's own extensions | Folders in `~/.balaur/extensions`; built and checked in `extensions.off/` first | Move the folder out; `~/.balaur` is a git repository | Built (a convention, in the skills) |
 | Alpine's packages | `/etc/apk/world` lists what was asked for; the `upgrades` skill stops for your yes on kernel, boot loader and core packages | apk keeps every downloaded file in `/var/cache/apk`, so the older package can be installed again | Built; no kernel pin (an exact pin breaks a reinstall when mirrors drop the build) |
-| `/etc` | Edited in place | None yet: see the open decisions | Not built |
+| `/etc` | It is a git repository (etckeeper), readable by root only and with no remote. apk runs are committed automatically; after an edit, `doas etckeeper commit "why"` | `doas git -C /etc revert <commit>` changes the system itself, not a copy | Built |
 | The whole machine | In the VM: a snapshot taken on the host (`vm/vm.sh snap`). On hardware: nothing | USB stick and reinstall | VM only |
 
 **The installer** (`install/install.sh`, about 230 lines): one line at the stock ISO's
@@ -204,23 +210,25 @@ three direct dependencies.
 | Init, devices | BusyBox init + OpenRC; mdev | Built (stock) | runit; mdevd |
 | Agent | balaur | Built | |
 | Display and keyboard | The kernel console; Alpine's `setup-keymap` | Built (stock) | `screen`, see ROADMAP.md |
+| Terminals | tmux | Built (stock, with a skill) | |
 | Network, time | ifupdown-ng + udhcpc (wired); BusyBox ntpd | Built (stock) | Wi-Fi, see ROADMAP.md |
-| Rollback | Previous build, package cache, git, VM snapshots | Built | See the table above |
+| Rollback | Previous build, package cache, git (source, `~/.balaur`, `/etc`), VM snapshots | Built | See the table above |
 | Model providers | Any server speaking Chat Completions; none suggested | Built | A translating proxy for one that doesn't |
 
 ### Open decisions
 
-- [ ] **One account or two.** Keep one account ("any root command, with your password, each time"), or run the agent's commands as a second user with a short doas list of fixed commands. Two accounts give a real boundary around your home; they also end "balaur runs as you". Even "may run apk" equals root.
 - [ ] **A sandbox for commands.** `bubblewrap` is in Alpine main and needs no root *(unverified on 3.25)*. Wrapping each `sh` call would protect the home folder and the network from a mistaken command. Build it when a real task shows the need.
-- [ ] **Terminals: tmux or our own.** ROADMAP.md plans PTY holders and a client API inside balaur. `tmux` (Alpine main) already is a holder and a reattach protocol. Decide before writing either.
-- [ ] **Tracking `/etc`.** `etckeeper` or plain git in `/etc`, so that `git revert` changes the system and not a copy. Check that Alpine 3.25 packages etckeeper *(unverified)*.
-- [ ] **A rescue login that is not the agent's account.** Root is locked and tty2 logs in as `balaur`. A second admin account, or a root password kept on paper, would survive a broken `balaur` account.
 - [ ] **Switching provider inside a session.** It works and is tested, and costs about 150 lines of the core. "One session, one provider" would be simpler.
 - [ ] **Private certificates.** balaur trusts only public certificate authorities, so a home server with its own certificate is reachable over `http://` only.
-- [ ] **Releases.** No tags and no licence yet: the installer clones the main branch (`BALAUR_REF` picks another), and without a licence nobody else may reuse the code.
+- [ ] **The first release tag.** The installer clones the main branch (`BALAUR_REF` picks another). Tag `v0.1.0`, and point the README and the installer at it, after an install on a real machine and a session with a real model server.
 - [ ] **A firewall.** Worth its package the day a second service listens.
 - [ ] **Manual pages on the device** (`apk add docs`), for the Teaches criterion.
 - [ ] **Compaction:** build it when a real session first runs out of context.
+- [x] **One account**, for now: you and the agent are the same user, and root takes your password each time. A second user for the agent's commands would put a real boundary around your home, but a short doas list is hardly possible (even "may run apk" equals root). The sandbox above is the cheaper next step.
+- [x] **Terminals:** tmux, not our own. It already is the process that holds a terminal and the protocol to reattach, and it fits "one process per call" because the long-lived part is tmux's own server.
+- [x] **Tracking `/etc`:** etckeeper (in Alpine 3.25 main, with a hook that commits around apk runs).
+- [x] **A rescue login:** a root password, asked at install, console only.
+- [x] **Licence:** MIT.
 - [x] **Default provider:** none. The first run asks for a URL, a key and a model, and tests them.
 - [x] **Kernel pin:** none; a kernel upgrade always goes to the person (the `upgrades` skill).
 - [x] **`screen`:** postponed. The kernel console carries v0; ROADMAP.md says what would start it.

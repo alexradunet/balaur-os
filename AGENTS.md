@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository.
 
 Balaur OS is a minimal, terminal-only operating system for a coding agent: Alpine Linux as shipped, plus what we write ourselves.
 
-- **balaur** — the agent, a Rust program (`balaur/`). It talks to a model server, runs commands through one tool (`sh`), keeps its session log across restarts, and grows through extensions (`extensions/`) and skills (`skills/`). It is a line-based chat on the plain Linux console.
+- **balaur** — the agent, a Rust program (`balaur/`). It talks to a model server, runs commands through one tool (`sh`), keeps its session log across restarts, and grows through extensions (`extensions/`) and skills (`skills/`). It is a line-based chat on the plain Linux console. Programs that keep running live in tmux sessions, which it drives through `sh`; we don't write our own terminal runtime.
 - **The glue** — short POSIX shell: the installer (`install/install.sh`), the `balaur` command that builds the agent and keeps the previous build (`install/balaur`), `install/balaur-ship`, the shipped extensions, and `vm/vm.sh`.
 - **screen** — our own bare-metal terminal. It is planned, postponed and not written; see ROADMAP.md.
 
@@ -63,6 +63,8 @@ The seven decision criteria (minimal, simple, capable, self-evolvable, agent-leg
 What holds on an installed system, and what you must do because nothing enforces it:
 
 - balaur runs as the normal user. A system change goes through `doas`, which asks for the person's password every time (the rule is `permit :wheel`, never with `persist` or `nopass`). Never add a doas rule without the person's yes.
+- Root has its own password, for the person's rescue login on the console. Never ask for it, never use `su`, and never write a design that needs it.
+- `/etc` is a git repository kept by etckeeper. After changing a file there, commit it with a reason (`doas etckeeper commit "why"`). It holds `/etc/shadow`: never give it a remote, and never copy it.
 - Ask the person, in words, before installing packages or crates, changing balaur's core, the kernel, firmware or boot loader, or deleting outside the home directory. The permission gate asks about the usual spellings of these, but it matches text and is not a boundary (`extensions/permission-gate/cases` lists the known gaps). Don't describe it as one, and don't lengthen its pattern list to chase a spelling.
 - The shipped extensions are root's copy in `/usr/local/share/balaur`. A change to them reaches the device only through `doas balaur-ship`.
 - A new balaur binary never overwrites the running one: `balaur --rebuild` builds beside it, checks it starts, and keeps the previous build. Change one program per step.
