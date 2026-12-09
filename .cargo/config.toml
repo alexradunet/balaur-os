@@ -1,13 +1,15 @@
-# Every binary we build for Balaur OS links musl statically, so a new balaur or screen
-# installed beside the old one depends on the kernel alone, never on the system's libraries
-# (PLAN.md, "Language and agent runtimes"). Alpine's rustc builds for x86_64-alpine-linux-musl
-# and links dynamically by default.
+# Every binary we build for Balaur OS links musl statically, so a new build installed beside
+# the old one depends on the kernel alone, never on the system's libraries (PLAN.md,
+# "Language"). Alpine's rustc builds for x86_64-alpine-linux-musl and links dynamically by
+# default.
 #
 # The target is named on purpose, even though it is the host's own. With a named target, cargo
-# builds what the compiler itself loads (proc-macros such as serde's derive, build scripts)
-# separately and without the flag; a static proc-macro cannot be loaded ("cannot produce
-# proc-macro ... does not support these crate types"). Binaries therefore land in
-# target/x86_64-alpine-linux-musl/release/, not target/release/.
+# builds what the compiler itself loads (build scripts, and proc-macros if a crate ever brings
+# one) separately and without the flag; a static proc-macro cannot be loaded. Binaries
+# therefore land in target/x86_64-alpine-linux-musl/release/, not target/release/.
+#
+# Cargo reads this file only for crates under this folder. A crate elsewhere (an extension in
+# ~/.balaur) needs the same lines in a config of its own: skills/rust-extensions.md.
 [build]
 target = "x86_64-alpine-linux-musl"
 

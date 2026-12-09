@@ -1,15 +1,18 @@
 [package]
 name = "balaur"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+# balaur is built with the Rust that Alpine packages, which moves with each release. This is
+# the oldest one that has everything the code uses (File::try_lock).
+rust-version = "1.89"
 description = "The Balaur OS agent: a small core where every feature is an extension"
 publish = false
 
 # Kept short on purpose: every crate here is code balaur has to build on the device.
 [dependencies]
-ureq = "3"           # HTTPS (rustls; its root certificates are bundled)
+ureq = { version = "3", default-features = false, features = ["rustls"] }  # HTTPS; its trusted roots are bundled, not Alpine's. No gzip: a token stream gains nothing from it
 serde_json = "1"     # every message is a serde_json::Value, in the Chat Completions shape
-rustix = { version = "1", features = ["process"] }  # kill a timed-out command's whole process group
+nix = { version = "0.32", default-features = false, features = ["signal", "term", "process"] }  # job control: lend the terminal to a command, kill its process group
 
 [profile.release]
 strip = true

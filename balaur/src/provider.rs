@@ -38,6 +38,9 @@ pub struct Profile {
     pub key: Option<String>,
     /// Where the key is read from when `key_env` doesn't give one; named in error messages.
     pub key_file: String,
+    /// The environment variable the profile names for the key, if any. Commands balaur runs
+    /// don't inherit it (tools::HIDDEN_ENV).
+    pub key_env: Option<String>,
     /// Fields added to every request body: `max_tokens`, `temperature`, a server's own switches.
     pub extra: Map<String, Value>,
     /// HTTP headers added to every request.
@@ -60,6 +63,7 @@ impl Profile {
             model: model.into(),
             key,
             key_file: format!("{config}/keys/{name}"),
+            key_env: None,
             extra: Map::new(),
             headers: Vec::new(),
             context_window: None,
@@ -116,40 +120,59 @@ If the server needs an API key, put it in {config}/keys/<name> yourself:
     )
 }
 
-/// Writes a provider file, and its key with only its owner allowed to read it.
+/// Writes a provider file and its key, each readable only by its owner (a provider's `headers`
+/// may hold a secret too). With no key, a key file left by an earlier provider of that name is
+/// removed: the files on disk are exactly what was tested.
 pub fn save(config: &str, name: &str, profile: &Value, key: Option<&str>) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let err = |e: std::io::Error| e.to_string();
+    let private = |path: String, text: String| -> Result<(), std::io::Error> {
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        // `mode` only counts when the file is new: an older file may be readable by others.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(text.as_bytes())
+    };
     std::fs::create_dir_all(format!("{config}/providers")).map_err(err)?;
     let text = serde_json::to_string_pretty(profile).map_err(|e| e.to_string())? + "\n";
-    std::fs::write(format!("{config}/providers/{name}.json"), text).map_err(err)?;
-    if let Some(key) = key {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(format!("{config}/keys")).map_err(err)?;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(format!("{config}/keys/{name}"))
-            .map_err(err)?;
-        f.write_all(format!("{key}\n").as_bytes()).map_err(err)?;
+    private(format!("{config}/providers/{name}.json"), text).map_err(err)?;
+    let key_file = format!("{config}/keys/{name}");
+    match key {
+        Some(key) => {
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(format!("{config}/keys")).map_err(err)?;
+            private(key_file, format!("{key}\n")).map_err(err)
+        }
+        None => match std::fs::remove_file(key_file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+            _ => Ok(()),
+        },
     }
-    Ok(())
+}
+
+/// The key saved for a provider, if there is one.
+pub fn saved_key(config: &str, name: &str) -> Option<String> {
+    std::fs::read_to_string(format!("{config}/keys/{name}")).ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+}
+
+/// How balaur reads its environment. A parameter, so that the tests don't depend on what
+/// happens to be set where they run (balaur runs its own tests through its `sh` tool).
+pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+pub fn real_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
 /// The provider to use: `arg` (from --provider), else BALAUR_PROVIDER, else the name written
-/// in `<config>/provider`, else the only profile there is.
-pub fn choose(arg: Option<String>, config: &str) -> Result<String, String> {
+/// in `<config>/provider`, else the only profile in `all` (from `profiles`).
+pub fn choose(arg: Option<String>, config: &str, all: &[(String, Value)], env: Env) -> Result<String, String> {
     let named = arg
-        .or_else(|| std::env::var("BALAUR_PROVIDER").ok())
+        .or_else(|| env("BALAUR_PROVIDER"))
         .or_else(|| std::fs::read_to_string(format!("{config}/provider")).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     if let Some(name) = named {
         return Ok(name);
     }
-    let all = profiles(config);
-    match all.as_slice() {
+    match all {
         [] => Err(setup_help(config)),
         [(name, _)] => Ok(name.clone()),
         _ => {
@@ -162,26 +185,19 @@ pub fn choose(arg: Option<String>, config: &str) -> Result<String, String> {
     }
 }
 
-/// Resolves the named profile. BALAUR_BASE_URL and BALAUR_MODEL override its fields; the key
-/// comes from the variable named by `key_env`, else from `<config>/keys/<name>`.
-pub fn profile(name: &str, config: &str) -> Result<Profile, String> {
-    let all = profiles(config);
-    let Some((_, p)) = all.iter().find(|(n, _)| n == name) else {
-        return Err(format!("no provider named {name}: there is no {config}/providers/{name}.json"));
-    };
-    let field = |k: &str, env: &str| -> Option<String> {
-        std::env::var(env).ok().filter(|v| !v.is_empty()).or_else(|| p[k].as_str().map(str::to_string))
-    };
+/// Resolves the named profile from its file. BALAUR_BASE_URL and BALAUR_MODEL override its
+/// fields; the key comes from the variable named by `key_env`, else from `<config>/keys/<name>`.
+pub fn profile(name: &str, config: &str, env: Env) -> Result<Profile, String> {
     let file = format!("{config}/providers/{name}.json");
+    let p: Value = match std::fs::read_to_string(&file) {
+        Err(_) => return Err(format!("no provider named {name}: there is no {file}")),
+        Ok(text) => serde_json::from_str(&text).ok().filter(Value::is_object).ok_or(format!("{file} is not a JSON object"))?,
+    };
+    let field = |k: &str, var: &str| env(var).or_else(|| p[k].as_str().map(str::to_string));
     let base_url = field("base_url", "BALAUR_BASE_URL").ok_or(format!("provider {name} needs \"base_url\" in {file}"))?;
     let model = field("model", "BALAUR_MODEL").ok_or(format!("provider {name} needs \"model\" in {file}"))?;
-    let key_file = format!("{config}/keys/{name}");
-    let key = p["key_env"]
-        .as_str()
-        .and_then(|v| std::env::var(v).ok())
-        .or_else(|| std::fs::read_to_string(&key_file).ok())
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty());
+    let key_env = p["key_env"].as_str().map(str::to_string);
+    let key = key_env.as_deref().and_then(env).map(|k| k.trim().to_string()).or_else(|| saved_key(config, name));
 
     for k in p.as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| !FIELDS.contains(&k.as_str())) {
         eprintln!("[provider {name}: unknown field \"{k}\" ignored; fields for the request body go in \"extra\"]");
@@ -191,45 +207,40 @@ pub fn profile(name: &str, config: &str) -> Result<Profile, String> {
         Value::Null => Ok(None),
         v => v.as_u64().filter(|n| *n > 0).map(Some).ok_or_else(|| bad(k, "a whole number above 0")),
     };
-    let headers = match &p["headers"] {
-        Value::Null => Vec::new(),
-        Value::Object(h) => h
-            .iter()
-            .map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
-            .collect::<Option<_>>()
-            .ok_or_else(|| bad("headers", "an object of strings"))?,
+    // Every optional field starts at its default (Profile::basic) and is replaced if written.
+    let mut out = Profile::basic(name, &base_url, &model, key, config);
+    out.key_env = key_env;
+    out.context_window = number("context_window")?;
+    out.idle_timeout = number("idle_timeout")?.unwrap_or(out.idle_timeout);
+    match &p["headers"] {
+        Value::Null => {}
+        Value::Object(h) => {
+            out.headers = h
+                .iter()
+                .map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                .collect::<Option<_>>()
+                .ok_or_else(|| bad("headers", "an object of strings"))?
+        }
         _ => return Err(bad("headers", "an object of strings")),
-    };
-    let extra = match &p["extra"] {
-        Value::Null => Map::new(),
-        Value::Object(e) => e.clone(),
+    }
+    match &p["extra"] {
+        Value::Null => {}
+        Value::Object(e) => out.extra = e.clone(),
         _ => return Err(bad("extra", "an object")),
-    };
-    let usage = match &p["usage"] {
-        Value::Null => true,
-        Value::Bool(b) => *b,
+    }
+    match &p["usage"] {
+        Value::Null => {}
+        Value::Bool(b) => out.usage = *b,
         _ => return Err(bad("usage", "true or false")),
-    };
-    let reasoning = match &p["reasoning"] {
+    }
+    out.reasoning = match &p["reasoning"] {
         Value::Null => Reasoning::Keep,
         Value::String(r) if r == "keep" => Reasoning::Keep,
         Value::String(r) if r == "drop" => Reasoning::Drop,
         Value::String(r) if !r.is_empty() => Reasoning::Always(r.clone()),
         _ => return Err(bad("reasoning", "\"keep\", \"drop\" or the name of a field")),
     };
-    Ok(Profile {
-        name: name.to_string(),
-        base_url: base_url.trim_end_matches('/').to_string(),
-        model,
-        key,
-        key_file,
-        extra,
-        headers,
-        context_window: number("context_window")?,
-        idle_timeout: number("idle_timeout")?.unwrap_or(300),
-        usage,
-        reasoning,
-    })
+    Ok(out)
 }
 
 /// A profile for tests: a server on this machine, no key, every option at its default.
@@ -248,7 +259,7 @@ pub fn describe(config: &str) -> String {
         "Providers in {config}/providers (choose with --provider NAME, BALAUR_PROVIDER, or a name in {config}/provider):\n"
     );
     for (name, p) in all {
-        let state = match profile(&name, config) {
+        let state = match profile(&name, config, &real_env) {
             Ok(pr) => {
                 let key = if pr.key.is_some() { "with a key" } else { "no key" };
                 format!("{} at {}, {key}", pr.model, pr.base_url)
@@ -264,52 +275,95 @@ pub fn describe(config: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+
+    /// An empty config folder for one test, and its path as text.
+    fn config(test: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("balaur-prov-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("providers")).unwrap();
+        (dir.clone(), dir.to_str().unwrap().to_string())
+    }
+
+    /// An environment with nothing set: the tests' answers come from the files alone.
+    fn none(_: &str) -> Option<String> {
+        None
+    }
 
     #[test]
-    fn profiles_come_only_from_files() {
-        let dir = std::env::temp_dir().join(format!("balaur-prov-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let config = dir.to_str().unwrap().to_string();
-        assert!(choose(None, &config).err().unwrap().contains("no model provider yet"));
-
-        std::fs::create_dir_all(dir.join("providers")).unwrap();
-        std::fs::create_dir_all(dir.join("keys")).unwrap();
+    fn the_provider_is_chosen_by_argument_environment_file_or_being_alone() {
+        let (dir, config) = config("choose");
+        let choose_in = |arg: Option<&str>, env: Env| choose(arg.map(String::from), &config, &profiles(&config), env);
+        assert!(choose_in(None, &none).err().unwrap().contains("no model provider yet"));
         std::fs::write(dir.join("providers/home.json"), r#"{"base_url":"http://10.0.0.5:8080/v1/","model":"qwen"}"#).unwrap();
-        assert_eq!(choose(None, &config).unwrap(), "home", "the only profile is the default");
-        let home = profile("home", &config).unwrap();
-        assert_eq!((home.base_url.as_str(), home.key.is_none()), ("http://10.0.0.5:8080/v1", true));
+        assert_eq!(choose_in(None, &none).unwrap(), "home", "the only profile is the default");
+        std::fs::write(dir.join("providers/hosted.json"), r#"{"base_url":"https://example.net/v1","model":"m"}"#).unwrap();
+        assert!(choose_in(None, &none).err().unwrap().contains("several providers"));
+        std::fs::write(dir.join("provider"), "home\n").unwrap();
+        assert_eq!(choose_in(None, &none).unwrap(), "home", "the name in the file");
+        assert_eq!(choose_in(None, &|k| (k == "BALAUR_PROVIDER").then(|| "hosted".into())).unwrap(), "hosted");
+        assert_eq!(choose_in(Some("other"), &|_| Some("hosted".into())).unwrap(), "other", "the argument wins");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        std::fs::write(
-            dir.join("providers/hosted.json"),
-            r#"{"base_url":"https://example.net/v1","model":"m","extra":{"max_tokens":4096}}"#,
-        )
-        .unwrap();
-        std::fs::write(dir.join("keys/hosted"), "sk-test\n").unwrap();
-        assert!(choose(None, &config).err().unwrap().contains("several providers"));
-        assert_eq!(choose(Some("hosted".into()), &config).unwrap(), "hosted");
-        let hosted = profile("hosted", &config).unwrap();
-        assert_eq!((hosted.key.as_deref(), hosted.extra["max_tokens"].as_u64()), (Some("sk-test"), Some(4096)));
+    #[test]
+    fn a_profile_is_its_file_with_defaults_for_the_rest() {
+        let (dir, config) = config("fields");
+        std::fs::write(dir.join("providers/home.json"), r#"{"base_url":"http://10.0.0.5:8080/v1/","model":"qwen"}"#).unwrap();
+        let home = profile("home", &config, &none).unwrap();
+        assert_eq!((home.base_url.as_str(), home.key.is_none()), ("http://10.0.0.5:8080/v1", true));
+        assert_eq!((home.idle_timeout, home.usage, home.reasoning == Reasoning::Keep), (300, true, true), "the defaults");
 
         std::fs::write(
             dir.join("providers/tuned.json"),
-            r#"{"base_url":"http://x/v1","model":"m","headers":{"x-org":"7"},"idle_timeout":900,"usage":false,"reasoning":"reasoning_content","context_window":32768}"#,
+            r#"{"base_url":"http://x/v1","model":"m","headers":{"x-org":"7"},"idle_timeout":900,"usage":false,
+                "reasoning":"reasoning_content","context_window":32768,"extra":{"max_tokens":4096},"key_env":"MY_KEY"}"#,
         )
         .unwrap();
-        let tuned = profile("tuned", &config).unwrap();
+        let tuned = profile("tuned", &config, &none).unwrap();
         assert_eq!((tuned.headers[0].1.as_str(), tuned.idle_timeout, tuned.usage), ("7", 900, false));
         assert!(tuned.reasoning == Reasoning::Always("reasoning_content".into()) && tuned.context_window == Some(32768));
-        assert_eq!((home.idle_timeout, home.usage, home.reasoning == Reasoning::Keep), (300, true, true), "the defaults");
+        assert_eq!((tuned.extra["max_tokens"].as_u64(), tuned.key.is_none()), (Some(4096), true));
 
-        save(&config, "saved", &json!({"base_url": "https://example.org/v1", "model": "m"}), Some("sk-x")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dir.join("keys/saved")).unwrap().permissions().mode();
-        assert_eq!((mode & 0o777, profile("saved", &config).unwrap().key.as_deref()), (0o600, Some("sk-x")));
+        // The environment overrides the file, and names where the key is.
+        let env = |k: &str| match k {
+            "BALAUR_MODEL" => Some("other-model".to_string()),
+            "MY_KEY" => Some(" sk-env\n".to_string()),
+            _ => None,
+        };
+        let tuned = profile("tuned", &config, &env).unwrap();
+        assert_eq!((tuned.model.as_str(), tuned.key.as_deref(), tuned.key_env.as_deref()), ("other-model", Some("sk-env"), Some("MY_KEY")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
+    #[test]
+    fn mistakes_in_a_profile_are_named() {
+        let (dir, config) = config("mistakes");
         std::fs::write(dir.join("providers/broken.json"), r#"{"model":"m"}"#).unwrap();
-        assert!(profile("broken", &config).err().unwrap().contains("base_url"));
+        assert!(profile("broken", &config, &none).err().unwrap().contains("base_url"));
         std::fs::write(dir.join("providers/typed.json"), r#"{"base_url":"http://x/v1","model":"m","idle_timeout":"5m"}"#).unwrap();
-        assert!(profile("typed", &config).err().unwrap().contains("whole number"));
-        assert!(profile("nope", &config).is_err());
+        assert!(profile("typed", &config, &none).err().unwrap().contains("whole number"));
+        std::fs::write(dir.join("providers/list.json"), "[1, 2]").unwrap();
+        assert!(profile("list", &config, &none).err().unwrap().contains("not a JSON object"));
+        assert!(profile("nope", &config, &none).err().unwrap().contains("no provider named nope"));
+        assert_eq!(profiles(&config).len(), 2, "the file that is not an object is skipped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_files_are_private_and_match_what_was_saved() {
+        let (dir, config) = config("save");
+        let mode = |file: &str| std::fs::metadata(dir.join(file)).unwrap().permissions().mode() & 0o777;
+        // A file left readable by everyone is closed when it is saved again.
+        std::fs::write(dir.join("providers/saved.json"), "{}").unwrap();
+        std::fs::set_permissions(dir.join("providers/saved.json"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        save(&config, "saved", &json!({"base_url": "https://example.org/v1", "model": "m"}), Some("sk-x")).unwrap();
+        assert_eq!((mode("providers/saved.json"), mode("keys/saved")), (0o600, 0o600));
+        assert_eq!(profile("saved", &config, &none).unwrap().key.as_deref(), Some("sk-x"));
+        // Saved again without a key: the old key must not be sent to the new server.
+        save(&config, "saved", &json!({"base_url": "http://10.0.0.9/v1", "model": "m"}), None).unwrap();
+        assert!(profile("saved", &config, &none).unwrap().key.is_none() && !dir.join("keys/saved").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

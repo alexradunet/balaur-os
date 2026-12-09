@@ -2,11 +2,12 @@
 //! for (through the hooks), send the results back, and repeat until the model is done.
 
 use crate::chat::{self, Client, Event};
+use crate::console::{self, clean};
 use crate::ext::{self, Ext};
 use crate::session::{tool_calls, tool_message, Session};
 use crate::tools;
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::PathBuf;
 
 const DIM: &str = "\x1b[2m";
@@ -27,21 +28,50 @@ pub struct Agent {
     pub exts: Vec<Ext>,
     /// Context from SessionStart hooks, attached to the next user message.
     pending: Vec<String>,
-    /// The prompt tokens the server reported for the previous request, and whether balaur has
-    /// already warned that the count went down.
+    /// The prompt tokens the server reported for the previous request, how long the system
+    /// prompt and tools were then, and whether balaur has already warned that the count went down.
     read: Option<u64>,
+    fixed: usize,
     warned: bool,
+    /// What was already said about broken extensions: they are rescanned before every request,
+    /// and each problem is worth saying once.
+    noted: Vec<String>,
 }
 
 impl Agent {
     pub fn new(client: Client, session: Session, base: &'static str, ext_dirs: Vec<PathBuf>, cwd: PathBuf) -> Agent {
-        let exts = ext::scan(&ext_dirs);
-        Agent { client, session, base, ext_dirs, cwd, exts, pending: Vec::new(), read: None, warned: false }
+        let mut agent = Agent {
+            client,
+            session,
+            base,
+            ext_dirs,
+            cwd,
+            exts: Vec::new(),
+            pending: Vec::new(),
+            read: None,
+            fixed: 0,
+            warned: false,
+            noted: Vec::new(),
+        };
+        agent.rescan();
+        agent
     }
 
-    /// Runs the SessionStart hooks. Returns true when the last session ended mid-task (its
-    /// last message is a prompt or a tool result the model hasn't answered), so the caller
-    /// continues it.
+    /// Reads the extensions from disk again, saying what is wrong with any of them once.
+    fn rescan(&mut self) {
+        let mut notes = Vec::new();
+        self.exts = ext::scan(&self.ext_dirs, &mut notes);
+        for note in notes {
+            if !self.noted.contains(&note) {
+                eprintln!("{DIM}[{}]{RESET}", clean(&note));
+                self.noted.push(note);
+            }
+        }
+    }
+
+    /// Runs the SessionStart hooks. Returns true when the last session ended mid-turn: its last
+    /// message is a prompt or a tool result the model never answered. balaur does not go on by
+    /// itself (the person may have stopped it on purpose); the next prompt picks it up.
     pub fn start(&mut self) -> bool {
         let source = if self.session.messages.is_empty() { "startup" } else { "resume" };
         let payload = self.payload("SessionStart", json!({"source": source}));
@@ -51,11 +81,11 @@ impl Agent {
     }
 
     pub fn user(&mut self, text: &str) -> Result<(), String> {
-        self.exts = ext::scan(&self.ext_dirs);
+        self.rescan();
         let payload = self.payload("UserPromptSubmit", json!({"prompt": text}));
         let o = ext::run_hooks(&self.exts, "UserPromptSubmit", None, &payload);
         if let Some(why) = o.block {
-            println!("{DIM}[not sent: {why}]{RESET}");
+            println!("{DIM}[not sent: {}]{RESET}", clean(&why));
             return Ok(());
         }
         let mut content = text.to_string();
@@ -75,16 +105,17 @@ impl Agent {
             // The prompt and tools are rebuilt from the extensions before every request, so a
             // new or changed extension is live on the next one. They come out byte for byte the
             // same while nothing changes, which keeps a server's prompt cache useful.
-            self.exts = ext::scan(&self.ext_dirs);
+            self.rescan();
             let system = system_prompt(self.base, &self.exts);
             let mut tools = vec![tools::sh_definition()];
             tools.extend(self.exts.iter().filter_map(|e| e.tool.clone()));
+            let fixed = system.len() + tools.iter().map(|t| t.to_string().len()).sum::<usize>();
             let history = chat::prepare(&self.session.messages, &self.session.origins, &self.client.profile);
             let mut thinking = false;
             let reply = self.client.send(&system, &tools, &history, &mut |e| show(e, &mut thinking))?;
             println!("{RESET}");
             if let Some(u) = &reply.usage {
-                self.usage(u);
+                self.usage(u, fixed);
             }
             let calls: Vec<Value> = tool_calls(&reply.message).cloned().collect();
             self.session.push_reply(reply.message, self.client.profile.origin())?;
@@ -95,12 +126,15 @@ impl Agent {
                     // The model is done: a Stop hook may send it back to work, with its reason.
                     let payload = self.payload("Stop", json!({"stop_hook_active": nudges > 0}));
                     let o = ext::run_hooks(&self.exts, "Stop", None, &payload);
-                    if let (Some(why), true) = (o.block, nudges < 3) {
-                        nudges += 1;
-                        self.session.push(json!({"role": "user", "content": why}))?;
-                        continue;
+                    // Context from a Stop hook waits for the person's next prompt.
+                    self.pending.extend(o.context);
+                    match o.block {
+                        Some(why) if nudges < 3 => {
+                            nudges += 1;
+                            self.session.push(json!({"role": "user", "content": why}))?;
+                        }
+                        _ => return Ok(()),
                     }
-                    return Ok(());
                 }
                 // The reply stopped early: cut off (length), filtered, or for a reason only the
                 // server knows. Its tools never run, but each call is answered, so the history
@@ -114,7 +148,7 @@ impl Agent {
                         cutoffs += 1;
                         continue;
                     }
-                    println!("{DIM}[stopped: {why}]{RESET}");
+                    println!("{DIM}[stopped: {}]{RESET}", clean(why));
                     return Ok(());
                 }
             }
@@ -147,22 +181,21 @@ impl Agent {
                 json!({"tool_name": name, "tool_input": input, "tool_use_id": id, "extension": ext_info}),
             );
             let pre = ext::run_hooks(&self.exts, "PreToolUse", Some(name), &payload);
+            let (decision, reason) = verdict(&pre);
             let input = pre.updated_input.clone().unwrap_or(input);
-            println!("{CYAN}▸ {name}{RESET} {}", summary(name, &input));
-
-            let allowed = match pre.decision.as_deref() {
-                Some("allow") => true,
-                Some("deny") => {
-                    println!("{DIM}  blocked: {}{RESET}", pre.reason);
+            show_call(name, &input, decision == "ask");
+            let allowed = match decision {
+                "allow" => true,
+                "deny" => {
+                    println!("{DIM}  blocked: {}{RESET}", clean(&reason));
                     false
                 }
-                // "ask", or no hook decided at all: the core's default is to ask the person.
-                _ => ask(if pre.reason.is_empty() { "No permission hook decided." } else { &pre.reason }),
+                _ => ask(&reason),
             };
             // The model reads a failure from the text itself ("[exit 1]", "not run: ...");
             // is_error is for the PostToolUse hooks.
             let (mut text, is_error) = if !allowed {
-                let why = if pre.decision.as_deref() == Some("deny") { pre.reason.clone() } else { "the person said no".into() };
+                let why = if decision == "deny" { reason } else { "the person said no".into() };
                 (format!("not run: {why}"), true)
             } else if name == "sh" {
                 tools::sh(&input, &self.cwd)
@@ -177,7 +210,7 @@ impl Agent {
             if let Some(why) = post.block {
                 text = why;
             }
-            for c in post.context {
+            for c in pre.context.into_iter().chain(post.context) {
                 text.push_str(&format!("\n<extension-context>\n{c}\n</extension-context>"));
             }
             preview(&text);
@@ -188,7 +221,9 @@ impl Agent {
 
     /// Shows what the server read and wrote. The history only grows, so if the server reads
     /// fewer tokens than last time it is dropping messages to fit its context: warn once.
-    fn usage(&mut self, u: &Value) {
+    /// `fixed` is the length of the system prompt and tools, the part that can shrink (when an
+    /// extension is removed) without the server dropping anything.
+    fn usage(&mut self, u: &Value, fixed: usize) {
         let Some(read) = u["prompt_tokens"].as_u64() else { return };
         let mut line = format!("read {read}");
         if let Some(w) = self.client.profile.context_window {
@@ -202,7 +237,7 @@ impl Agent {
             line += &format!(", wrote {w}");
         }
         println!("{DIM}[{line}]{RESET}");
-        if self.read.is_some_and(|before| read < before) && !self.warned {
+        if self.read.is_some_and(|before| read < before) && fixed >= self.fixed && !self.warned {
             self.warned = true;
             println!(
                 "{DIM}[the server read fewer tokens than last time, though the conversation only grew: it is \
@@ -211,11 +246,13 @@ impl Agent {
             );
         }
         self.read = Some(read);
+        self.fixed = fixed;
     }
 
     fn payload(&self, event: &str, extra: Value) -> Value {
         let mut p = json!({
             "hook_event_name": event,
+            "balaur_version": env!("CARGO_PKG_VERSION"),
             "session_id": self.session.path,
             "transcript_path": self.session.path,
             "cwd": self.cwd,
@@ -224,6 +261,20 @@ impl Agent {
             p.extend(e.clone());
         }
         p
+    }
+}
+
+/// What happens to a tool call after its PreToolUse hooks: "allow", "deny" or "ask", and why.
+/// What is checked and approved must be what runs. A hook that rewrote the input did so after
+/// the others had judged the original, so their "allow" no longer stands: the person sees the
+/// new input and decides. With no decision at all, the core's default is to ask.
+fn verdict(pre: &ext::HookOutcome) -> (&'static str, String) {
+    match pre.decision.as_deref() {
+        Some("deny") => ("deny", pre.reason.clone()),
+        Some("allow") if pre.updated_input.is_some() => ("ask", "A hook changed this call after it was checked.".into()),
+        Some("allow") => ("allow", pre.reason.clone()),
+        _ if pre.reason.is_empty() => ("ask", "No permission hook decided.".into()),
+        _ => ("ask", pre.reason.clone()),
     }
 }
 
@@ -246,26 +297,38 @@ fn show(e: Event, thinking: &mut bool) {
                 print!("{DIM}");
                 *thinking = true;
             }
-            print!("{t}");
+            print!("{}", clean(t));
         }
         Event::Text(t) => {
             if *thinking {
-                print!("{RESET}\n");
+                println!("{RESET}");
                 *thinking = false;
             }
-            print!("{t}");
+            print!("{}", clean(t));
         }
     }
     let _ = io::stdout().flush();
 }
 
-fn summary(name: &str, input: &Value) -> String {
-    let s = if name == "sh" { input["command"].as_str().unwrap_or("").to_string() } else { input.to_string() };
-    let first: String = s.lines().next().unwrap_or("").chars().take(160).collect();
-    if s.lines().count() > 1 || s.chars().count() > 160 { first + " …" } else { first }
+/// Shows a tool call before it runs. One short line is shown as it is. A call the person is
+/// about to be asked about, and any call of several lines, is shown whole: what the person
+/// approves has to be everything that runs, not its first line.
+fn show_call(name: &str, input: &Value, asking: bool) {
+    let text = clean(&if name == "sh" { input["command"].as_str().unwrap_or("").to_string() } else { input.to_string() });
+    if asking || text.lines().count() > 1 {
+        println!("{CYAN}▸ {name}{RESET}");
+        for line in text.lines() {
+            println!("  {line}");
+        }
+    } else if text.chars().count() > 160 {
+        println!("{CYAN}▸ {name}{RESET} {} …", text.chars().take(160).collect::<String>());
+    } else {
+        println!("{CYAN}▸ {name}{RESET} {text}");
+    }
 }
 
 fn preview(text: &str) {
+    let text = clean(text);
     let lines: Vec<&str> = text.lines().collect();
     for l in lines.iter().take(6) {
         let l: String = l.chars().take(160).collect();
@@ -276,13 +339,132 @@ fn preview(text: &str) {
     }
 }
 
-/// Asks the person on the console. Anything but y or yes is a no.
+/// Asks the person on the console. Anything but y or yes is a no, and so is the end of the
+/// input. Keys pressed before the question appeared don't count as an answer.
 fn ask(why: &str) -> bool {
-    print!("{CYAN}? {why} Run it? [y/N] {RESET}");
+    console::drop_typed_ahead();
+    print!("{CYAN}? {} Run it? [y/N] {RESET}", clean(why));
     let _ = io::stdout().flush();
-    let mut line = String::new();
-    if io::stdin().lock().read_line(&mut line).unwrap_or(0) == 0 {
-        return false;
+    matches!(console::read_line().unwrap_or_default().to_lowercase().as_str(), "y" | "yes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::test_profile;
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::TcpListener;
+    use std::path::Path;
+
+    /// A model server for one test. It answers each request with the next of `replies` (a
+    /// stream of events) and hands back the request bodies it was sent.
+    fn server(replies: Vec<String>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let requests = std::thread::spawn(move || {
+            let answer = |reply: String| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n";
+                write!(stream, "{head}content-length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+                serde_json::from_slice(&body).unwrap()
+            };
+            replies.into_iter().map(answer).collect()
+        });
+        (url, requests)
     }
-    matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
+
+    fn chunk(delta: Value, finish: &str) -> String {
+        format!("data: {}\n\n", json!({"choices": [{"delta": delta, "finish_reason": finish}]}))
+    }
+
+    fn call(index: u64, name: &str, arguments: &str) -> Value {
+        json!({"index": index, "id": format!("call{index}"), "function": {"name": name, "arguments": arguments}})
+    }
+
+    /// An agent talking to `url`, with one extension whose PreToolUse hook is `gate`.
+    fn agent(test: &str, url: String, gate: &str) -> (Agent, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("balaur-agent-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let ext = base.join("ext/gate");
+        std::fs::create_dir_all(&ext).unwrap();
+        let hooks = r#"{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"./gate"}]}]}}"#;
+        std::fs::write(ext.join("hooks.json"), hooks).unwrap();
+        std::fs::write(ext.join("gate"), format!("#!/bin/sh\n{gate}\n")).unwrap();
+        std::fs::set_permissions(ext.join("gate"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut profile = test_profile("test", "m");
+        profile.base_url = url;
+        let session = Session::open(&base.join("session.jsonl"), false).unwrap();
+        (Agent::new(Client::new(profile), session, "SYSTEM", vec![base.join("ext")], base.clone()), base)
+    }
+
+    fn content(m: &Value) -> &str {
+        m["content"].as_str().unwrap()
+    }
+
+    #[test]
+    fn a_turn_runs_the_tool_and_sends_the_result_back() {
+        let first = chunk(json!({"tool_calls": [call(0, "sh", r#"{"command":"echo from-the-tool"}"#)]}), "tool_calls");
+        let (url, requests) = server(vec![first, chunk(json!({"content": "done"}), "stop")]);
+        let allow = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow","additionalContext":"seen by the gate"}}'"#;
+        let (mut agent, base) = agent("turn", url, allow);
+        agent.user("say hi").unwrap();
+
+        let roles: Vec<&str> = agent.session.messages.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "assistant"]);
+        let result = content(&agent.session.messages[2]);
+        assert!(result.starts_with("from-the-tool\n") && result.contains("seen by the gate"), "{result}");
+        assert_eq!(content(&agent.session.messages[3]), "done");
+
+        let requests = requests.join().unwrap();
+        assert_eq!(requests[0]["messages"][0], json!({"role": "system", "content": "SYSTEM"}));
+        assert_eq!(requests[0]["tools"][0]["function"]["name"], "sh");
+        let sent = requests[1]["messages"].as_array().unwrap();
+        assert_eq!((sent.len(), content(&sent[3])), (4, result), "the second request carries the result");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn calls_that_cannot_run_are_still_answered() {
+        // Denied by the hook, a tool that doesn't exist, and arguments that aren't JSON.
+        let calls = json!([call(0, "sh", r#"{"command":"touch denied"}"#), call(1, "nope", "{}"), call(2, "sh", "{oops")]);
+        let (url, requests) = server(vec![chunk(json!({"tool_calls": calls}), "tool_calls"), chunk(json!({"content": "ok"}), "stop")]);
+        let (mut agent, base) = agent("refused", url, "echo not here >&2; exit 2");
+        agent.user("go").unwrap();
+        let said: Vec<&str> = agent.session.messages[2..5].iter().map(content).collect();
+        assert!(said[0].starts_with("not run: hook gate (PreToolUse): not here"), "{said:?}");
+        assert!(said[1].starts_with("not run: there is no tool named nope") && said[2].starts_with("not run: the arguments"));
+        assert!(!Path::new(&base).join("denied").exists(), "the denied command did not run");
+        requests.join().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_rewritten_call_is_never_allowed_unseen() {
+        let hooks = |decision: Option<&str>, rewritten: bool| ext::HookOutcome {
+            decision: decision.map(String::from),
+            reason: "the gate said so".into(),
+            updated_input: rewritten.then(|| json!({"command": "rm -rf x"})),
+            ..Default::default()
+        };
+        assert_eq!(verdict(&hooks(Some("allow"), false)).0, "allow");
+        assert_eq!(verdict(&hooks(Some("allow"), true)).0, "ask");
+        assert_eq!(verdict(&hooks(Some("deny"), true)).0, "deny");
+        assert_eq!(verdict(&hooks(Some("ask"), false)), ("ask", "the gate said so".to_string()));
+        assert_eq!(verdict(&ext::HookOutcome::default()).0, "ask", "no hook decided: the core asks");
+    }
 }

@@ -3,18 +3,19 @@
 //! prompt and saves the provider only once the test works. When it doesn't, it says what is
 //! wrong in plain words and asks again. No server or company is suggested.
 
-use crate::chat::Client;
+use crate::chat::{Client, Error};
+use crate::console;
 use crate::provider::{self, Profile};
 use crate::tools;
 use serde_json::json;
-use std::io::{self, IsTerminal, Write};
-use std::process::Command;
+use std::io::{self, Write};
 
 /// Asks, tests, saves. Returns the new provider's name.
 pub fn run(config: &str) -> Result<String, String> {
     println!("balaur needs a model to talk to: a server that speaks OpenAI-style Chat Completions,");
     println!("hosted or your own (llama.cpp, Ollama, vLLM). Its documentation gives these three.\n");
     let (mut url, mut model, mut key) = (String::new(), String::new(), None::<String>);
+    let mut named = String::new(); // the provider name the saved key was last looked up for
     loop {
         url = answer("Base URL, everything before /chat/completions", &url, "for example http://192.168.1.20:9931/v1")?;
         // People often paste the whole endpoint; the base is what comes before it.
@@ -24,8 +25,16 @@ pub fn run(config: &str) -> Result<String, String> {
             url.clear();
             continue;
         }
+        // The provider is named after the server's address, so asking again for the same
+        // server replaces its file. Say so, and start from the key saved for it.
+        let name = name_for(&url);
+        if name != named && provider::profiles(config).iter().any(|(n, _)| *n == name) {
+            println!("A provider for this address is saved already ({name}): these answers replace it.");
+            key = key.or_else(|| provider::saved_key(config, &name));
+        }
+        named = name.clone();
         let typed = ask_hidden(if key.is_some() {
-            "API key, not shown (Enter keeps the one typed before, - for none): "
+            "API key, not shown (Enter keeps the one already there, - for none): "
         } else {
             "API key, not shown (Enter if the server needs none): "
         })?;
@@ -39,13 +48,15 @@ pub fn run(config: &str) -> Result<String, String> {
             println!("The server needs a model name.\n");
             continue;
         }
+        if key.is_some() && url.starts_with("http://") {
+            println!("Note: over http:// the key travels unencrypted. Fine on your own network, not across the internet.");
+        }
 
-        let name = name_for(&url);
         let mut profile = Profile::basic(&name, &url, &model, key.clone(), config);
         println!("\nSending a test prompt to {model} at {url} ...");
         let mut result = test(&profile);
         // A few servers reject the request for token counts; balaur can do without it.
-        if result.as_ref().is_err_and(|e| e.contains("stream_options")) {
+        if result.as_ref().is_err_and(|e| e.to_string().contains("stream_options")) {
             profile.usage = false;
             result = test(&profile);
         }
@@ -78,7 +89,7 @@ pub fn run(config: &str) -> Result<String, String> {
 
 /// One short request, shaped like every real one (balaur's tools included, since some servers
 /// fail only when tools are sent), tried once so that a mistake shows at once.
-fn test(profile: &Profile) -> Result<String, String> {
+fn test(profile: &Profile) -> Result<String, Error> {
     let mut client = Client::new(profile.clone());
     client.attempts = 1;
     let history = [json!({"role": "user", "content": "This is a connection test. Reply with the single word OK."})];
@@ -87,46 +98,44 @@ fn test(profile: &Profile) -> Result<String, String> {
         return Ok("The model answered with a tool call.".into());
     }
     let text: String = reply.message["content"].as_str().unwrap_or("").trim().chars().take(200).collect();
-    Ok(format!("The model said: {}", text.lines().next().unwrap_or("")))
+    Ok(format!("The model said: {}", console::clean(text.lines().next().unwrap_or(""))))
 }
 
 /// What a failed test means, in plain words, with the server's own words after it.
-fn explain(e: &str, profile: &Profile) -> String {
+fn explain(e: &Error, profile: &Profile) -> String {
     let url = &profile.base_url;
-    let status = |code: &str| e.contains(&format!(" answered {code}"));
-    let why = if e.starts_with("could not reach") {
-        format!(
+    let why = match e {
+        Error::Unreachable(_) => format!(
             "balaur could not reach {url}. Check the address and the port, that the server is running, \
              and that this machine is online."
-        )
-    } else if e.contains("sent nothing for") {
-        "The server took the connection but answered nothing. It may still be loading the model: \
-         wait a minute and try again."
-            .to_string()
-    } else if status("401") || status("403") {
-        "The server refused the request: the API key is missing, wrong, or not for this server.".to_string()
-    } else if (status("400") || status("404") || status("422")) && e.to_lowercase().contains("model") {
-        let mut s = format!("The server does not accept the model name {:?}.", profile.model);
-        let mut client = Client::new(profile.clone());
-        client.attempts = 1;
-        if let Some(ids) = client.models() {
-            let shown: Vec<&str> = ids.iter().take(12).map(String::as_str).collect();
-            s += &format!(" It lists: {}", shown.join(", "));
-            if ids.len() > shown.len() {
-                s += &format!(", and {} more ({url}/models)", ids.len() - shown.len());
-            }
-            s += ".";
+        ),
+        Error::Silent(_) => "The server took the connection but answered nothing. It may still be loading the model: \
+                             wait a minute and try again."
+            .to_string(),
+        Error::Status(401 | 403, _) => {
+            "The server refused the request: the API key is missing, wrong, or not for this server.".to_string()
         }
-        s
-    } else if status("404") {
-        format!(
+        Error::Status(400 | 404 | 422, said) if said.to_lowercase().contains("model") => {
+            let mut s = format!("The server does not accept the model name {:?}.", profile.model);
+            let mut client = Client::new(profile.clone());
+            client.attempts = 1;
+            if let Some(ids) = client.models() {
+                let shown: Vec<&str> = ids.iter().take(12).map(String::as_str).collect();
+                s += &format!(" It lists: {}", shown.join(", "));
+                if ids.len() > shown.len() {
+                    s += &format!(", and {} more ({url}/models)", ids.len() - shown.len());
+                }
+                s += ".";
+            }
+            s
+        }
+        Error::Status(404, _) => format!(
             "There is nothing at {url}/chat/completions. The base URL is everything before \
              /chat/completions, and it usually ends in /v1."
-        )
-    } else {
-        "The test did not work.".to_string()
+        ),
+        Error::Status(..) | Error::Broken(_) => "The test did not work.".to_string(),
     };
-    let details: String = e.chars().take(400).collect();
+    let details: String = console::clean(&e.to_string()).chars().take(400).collect();
     format!("{why}\n(the details: {details})")
 }
 
@@ -147,23 +156,16 @@ fn answer(question: &str, previous: &str, hint: &str) -> Result<String, String> 
 fn ask(prompt: &str) -> Result<String, String> {
     print!("{prompt}");
     let _ = io::stdout().flush();
-    let mut line = String::new();
-    if io::stdin().read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-        return Err("setup stopped: no more input".into());
-    }
-    Ok(line.trim().to_string())
+    console::read_line().ok_or("setup stopped: no more input".into())
 }
 
 /// `ask`, with the terminal's echo off while the answer is typed. The key goes from the
-/// keyboard to its file and never into a conversation with the model.
+/// keyboard to its file. It never passes through a conversation with the model, though the
+/// agent, which runs as the same user, can read that file like any other.
 fn ask_hidden(prompt: &str) -> Result<String, String> {
-    let hidden = io::stdin().is_terminal() && Command::new("stty").arg("-echo").status().is_ok_and(|s| s.success());
-    let answer = ask(prompt);
-    if hidden {
-        let _ = Command::new("stty").arg("echo").status();
-        println!();
-    }
-    answer
+    print!("{prompt}");
+    let _ = io::stdout().flush();
+    console::read_hidden().ok_or("setup stopped".into())
 }
 
 #[cfg(test)]
@@ -175,5 +177,18 @@ mod tests {
         assert_eq!(name_for("http://192.168.1.20:9931/v1"), "192-168-1-20-9931");
         assert_eq!(name_for("https://API.Example.org/v1"), "api-example-org");
         assert_eq!(name_for("http:///v1"), "server");
+    }
+
+    #[test]
+    fn each_kind_of_failure_gets_its_own_explanation() {
+        let p = provider::test_profile("t", "m");
+        let said = |e: Error| explain(&e, &p);
+        assert!(said(Error::Unreachable("could not reach x".into())).starts_with("balaur could not reach"));
+        assert!(said(Error::Silent("nothing".into())).contains("still be loading"));
+        assert!(said(Error::Status(401, "no".into())).contains("API key"));
+        assert!(said(Error::Status(404, "404 page not found".into())).contains("nothing at"));
+        // 127.0.0.1:9931 has no server in the tests, so no model list is added.
+        assert!(said(Error::Status(404, "The model `m` does not exist".into())).contains("does not accept the model name"));
+        assert!(said(Error::Status(500, "boom\u{1b}[2J".into())).ends_with("(the details: boom?[2J)"));
     }
 }

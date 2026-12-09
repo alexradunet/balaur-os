@@ -2,16 +2,31 @@
 //! Every command runs as its own short-lived process in its own process group, so a timeout
 //! kills the command and everything it started. There is no shell kept between calls.
 
+use crate::console;
+use nix::sys::signal::{killpg, Signal};
+use nix::unistd::Pid;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// How many characters of a result the model gets: the end of the output, where errors are.
 pub const MAX_OUTPUT: usize = 30_000;
+
+/// How many bytes of each output stream are held while a command runs. A command may print
+/// without end (`yes`); only the end is ever used, so only the end is kept. Four bytes is the
+/// longest a character gets, so this always covers MAX_OUTPUT characters.
+const KEEP: usize = MAX_OUTPUT * 4;
+
+/// The environment variable holding the API key, when a provider names one (`key_env`).
+/// Commands don't inherit it. The key is still not secret from the agent, which runs as the
+/// same user and can read the same files; this only keeps it out of `env` and of logs.
+pub static HIDDEN_ENV: OnceLock<String> = OnceLock::new();
 
 pub fn sh_definition() -> Value {
     json!({
@@ -22,8 +37,9 @@ pub fn sh_definition() -> Value {
             working folder: cd, export and shell variables do NOT carry over to the next call, \
             so chain them (`cd src && cargo build`) or use absolute paths. Returns stdout, then \
             stderr, then the exit code; long output keeps only its last 30000 characters. \
-            Commands are killed after `timeout` seconds (default 120, at most 1800). Commands \
-            using doas let the person type their password on the console.",
+            Commands are killed after `timeout` seconds (default 120, at most 1800). Standard \
+            input is empty. A command that asks on the terminal itself is answered by the \
+            person: doas asks them for their password, and they can stop a command with Ctrl+C.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -35,92 +51,170 @@ pub fn sh_definition() -> Value {
     })
 }
 
+/// How a command ended.
+pub enum End {
+    Exit(i32),
+    /// Killed by this signal: 2 is Ctrl+C from the person.
+    Signal(i32),
+    TimedOut,
+    NotStarted,
+}
+
 pub struct Outcome {
     pub stdout: String,
     pub stderr: String,
-    /// None when the process was killed (timeout) or could not start.
-    pub code: Option<i32>,
-    pub timed_out: bool,
+    pub end: End,
+    /// Bytes of output that were let go while the command ran (see KEEP).
+    pub dropped: usize,
 }
 
-/// Runs `cmd` with `input` on stdin (or the terminal's stdin when `input` is None), capturing
-/// stdout and stderr, and kills its whole process group after `timeout`.
-pub fn run(mut cmd: Command, input: Option<&str>, timeout: Duration) -> Outcome {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
-    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::inherit() });
+impl Outcome {
+    /// The text for the tool message, and whether it is an error. `secs` is the timeout that
+    /// applied. A tool that succeeded may keep its stderr to itself (`stderr_always` false).
+    pub fn report(self, secs: u64, stderr_always: bool) -> (String, bool) {
+        let ok = matches!(self.end, End::Exit(0));
+        let mut text = self.stdout;
+        if (stderr_always || !ok) && !self.stderr.is_empty() {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&self.stderr);
+        }
+        let how = match self.end {
+            End::Exit(0) | End::NotStarted => String::new(),
+            End::Exit(c) => format!("[exit {c}]"),
+            End::Signal(2) => "[stopped by the person with Ctrl+C]".into(),
+            End::Signal(s) => format!("[killed by signal {s}]"),
+            End::TimedOut => format!("[killed after {secs}s]"),
+        };
+        if !how.is_empty() {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&how);
+        }
+        (tail(&text, MAX_OUTPUT, self.dropped), !ok)
+    }
+}
+
+/// Runs `cmd` with `input` on stdin, capturing the end of stdout and stderr, and kills its
+/// whole process group after `timeout`. The terminal is the command's while it runs.
+pub fn run(mut cmd: Command, input: &str, timeout: Duration) -> Outcome {
+    if let Some(key) = HIDDEN_ENV.get() {
+        cmd.env_remove(key);
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            return Outcome { stdout: String::new(), stderr: format!("could not start: {e}"), code: None, timed_out: false }
+            return Outcome { stdout: String::new(), stderr: format!("could not start: {e}"), end: End::NotStarted, dropped: 0 }
         }
     };
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        let text = text.to_string();
+    let _terminal = console::lend(child.id());
+    if let Some(mut stdin) = child.stdin.take() {
+        let text = input.to_string();
         thread::spawn(move || {
             let _ = stdin.write_all(text.as_bytes());
         });
     }
     // Drain both pipes on their own threads, so a chatty process can't block on a full pipe.
-    let (tx, rx) = mpsc::channel::<(usize, String)>();
-    for (n, pipe) in [
-        child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
-        child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let (tx, rx) = mpsc::channel::<(usize, (String, usize))>();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] =
+        [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
+    for (n, pipe) in pipes.into_iter().enumerate() {
         let tx = tx.clone();
         thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut buf);
-            }
-            let _ = tx.send((n, String::from_utf8_lossy(&buf).into_owned()));
+            let _ = tx.send((n, pipe.map(read_tail).unwrap_or_default()));
         });
     }
     drop(tx);
 
-    let pid = rustix::process::Pid::from_child(&child);
+    let group = Pid::from_raw(child.id() as i32);
     let kill_group = || {
-        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        let _ = killpg(group, Signal::SIGKILL);
+    };
+    let exited = |status: std::process::ExitStatus| match status.code() {
+        Some(code) => End::Exit(code),
+        None => End::Signal(status.signal().unwrap_or(0)),
     };
     let deadline = Instant::now() + timeout;
-    let mut timed_out = false;
-    let code = loop {
+    let mut notes = String::new();
+    let end = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.code(),
+            Ok(Some(status)) => break exited(status),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
             _ => {
-                timed_out = true;
                 kill_group();
-                let _ = child.wait();
-                break None;
+                // A command that became root (through doas) can't be killed by balaur. Don't
+                // wait for it forever: say so and go on.
+                let gone = (0..100).any(|_| {
+                    thread::sleep(Duration::from_millis(20));
+                    matches!(child.try_wait(), Ok(Some(_)))
+                });
+                if !gone {
+                    notes.push_str("\n[it could not be killed (it runs as root?) and is still running]");
+                }
+                break End::TimedOut;
             }
         }
     };
     // Something the command started in the background can keep the pipes open after the
     // command itself has exited. Give it two seconds, then stop the leftovers.
     let mut texts = [String::new(), String::new()];
-    let mut leftovers = false;
+    let (mut leftovers, mut dropped) = (false, 0);
     for _ in 0..2 {
-        let got = match rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(got) => Ok(got),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                leftovers = true;
-                kill_group();
-                rx.recv().map_err(|_| ())
+        let patience = Duration::from_secs(2);
+        let got = rx.recv_timeout(patience).or_else(|e| {
+            if e == RecvTimeoutError::Disconnected {
+                return Err(e);
             }
-            Err(_) => Err(()),
-        };
-        if let Ok((n, text)) = got {
-            texts[n] = text;
+            leftovers = true;
+            kill_group();
+            rx.recv_timeout(patience)
+        });
+        match got {
+            Ok((n, (text, lost))) => {
+                texts[n] = text;
+                dropped += lost;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                notes.push_str("\n[a process it started could not be stopped and still holds its output]");
+                leftovers = false;
+                break;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    let [stdout, mut stderr] = texts;
     if leftovers {
-        stderr.push_str("\n[background processes it started were stopped: run long-lived services with nohup and a log file, or as an OpenRC service]");
+        notes.push_str("\n[background processes it started were stopped: run long-lived services with nohup and a log file, or as an OpenRC service]");
     }
-    Outcome { stdout, stderr, code, timed_out }
+    let [stdout, mut stderr] = texts;
+    stderr.push_str(&notes);
+    Outcome { stdout, stderr, end, dropped }
+}
+
+/// Reads a pipe to its end, holding only the last KEEP bytes or so. Returns them as text, and
+/// how many bytes before them were let go.
+fn read_tail(mut pipe: Box<dyn Read + Send>) -> (String, usize) {
+    let (mut kept, mut chunk, mut dropped) = (Vec::new(), [0u8; 8192], 0usize);
+    while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+        kept.extend_from_slice(&chunk[..n]);
+        if kept.len() > 2 * KEEP {
+            dropped += kept.len() - KEEP;
+            kept.drain(..kept.len() - KEEP);
+        }
+    }
+    (String::from_utf8_lossy(&kept).into_owned(), dropped)
+}
+
+/// The folder commands run in: the one balaur started in, or the home folder once that one is
+/// gone (a command can't start in a folder that no longer exists).
+pub fn folder(cwd: &Path) -> PathBuf {
+    if cwd.is_dir() {
+        cwd.to_path_buf()
+    } else {
+        std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| "/".into())
+    }
 }
 
 /// The `sh` tool: returns the text for the tool message and whether it is an error.
@@ -129,36 +223,26 @@ pub fn sh(input: &Value, cwd: &Path) -> (String, bool) {
         return ("missing \"command\"".into(), true);
     };
     let secs = input["timeout"].as_u64().unwrap_or(120).clamp(1, 1800);
+    let dir = folder(cwd);
     let mut cmd = Command::new(if Path::new("/bin/bash").exists() { "/bin/bash" } else { "/bin/sh" });
-    cmd.arg("-c").arg(command).current_dir(cwd);
-    // doas asks for the password on the terminal: that password is the person's approval.
-    // Every other command gets an empty stdin, so nothing can sit waiting for input.
-    let stdin = if command.contains("doas") { None } else { Some("") };
-    let o = run(cmd, stdin, Duration::from_secs(secs));
-    let mut text = o.stdout;
-    if !o.stderr.is_empty() {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&o.stderr);
+    cmd.arg("-c").arg(command).current_dir(&dir);
+    let (mut text, is_error) = run(cmd, "", Duration::from_secs(secs)).report(secs, true);
+    if dir != cwd {
+        text = format!("[the working folder {} no longer exists: this ran in {}]\n{text}", cwd.display(), dir.display());
     }
-    match o.code {
-        Some(0) => {}
-        Some(c) => text.push_str(&format!("\n[exit {c}]")),
-        None if o.timed_out => text.push_str(&format!("\n[killed after {secs}s]")),
-        None => text.push_str("\n[killed by a signal]"),
-    }
-    (tail(&text, MAX_OUTPUT), o.code != Some(0))
+    (text, is_error)
 }
 
-/// Keeps the last `max` characters, saying how much was cut.
-pub fn tail(text: &str, max: usize) -> String {
+/// Keeps the last `max` characters, saying how much was cut. `earlier` counts what was let go
+/// before `text` (bytes, so the total is then approximate).
+pub fn tail(text: &str, max: usize, earlier: usize) -> String {
     let n = text.chars().count();
-    if n <= max {
+    if n <= max && earlier == 0 {
         return if text.is_empty() { "(no output)".into() } else { text.to_string() };
     }
-    let kept: String = text.chars().skip(n - max).collect();
-    format!("[{} characters cut]\n{kept}", n - max)
+    let kept: String = text.chars().skip(n.saturating_sub(max)).collect();
+    let about = if earlier > 0 { "about " } else { "" };
+    format!("[{about}{} characters cut]\n{kept}", n.saturating_sub(max) + earlier)
 }
 
 #[cfg(test)]
@@ -183,8 +267,48 @@ mod tests {
     }
 
     #[test]
+    fn says_how_a_command_ended() {
+        let tmp = std::env::temp_dir();
+        let (out, err) = sh(&json!({"command": "kill -TERM $$"}), &tmp);
+        assert!(err && out.ends_with("[killed by signal 15]"), "{out}");
+        let (out, err) = sh(&json!({"command": "kill -INT $$"}), &tmp);
+        assert!(err && out.ends_with("[stopped by the person with Ctrl+C]"), "{out}");
+        // Standard input is empty: a command that reads it gets nothing and goes on.
+        let (out, err) = sh(&json!({"command": "cat; echo after"}), &tmp);
+        assert_eq!((out.as_str(), err), ("after\n", false));
+    }
+
+    #[test]
+    fn endless_output_is_not_held_in_memory() {
+        // 4 MB of output: only the end is kept, and the model is told the rest was cut.
+        let (out, err) = sh(&json!({"command": "head -c 4000000 /dev/zero | tr '\\0' x; echo END"}), &std::env::temp_dir());
+        assert!(!err && out.ends_with("END\n"));
+        assert!(out.starts_with("[about 39") && out.contains("characters cut]"), "{}", &out[..60]);
+        assert!(out.len() < MAX_OUTPUT + 200);
+    }
+
+    #[test]
+    fn a_missing_working_folder_falls_back_to_home() {
+        let gone = std::env::temp_dir().join(format!("balaur-gone-{}", std::process::id()));
+        let (out, err) = sh(&json!({"command": "echo still works"}), &gone);
+        assert!(!err && out.contains("no longer exists") && out.ends_with("still works\n"), "{out}");
+    }
+
+    #[test]
+    fn the_key_variable_is_not_passed_on() {
+        // The variable exists only inside this test's command line, so the test needs no
+        // change to this process's own environment.
+        let _ = HIDDEN_ENV.set("BALAUR_TEST_KEY".into());
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg("echo \"[${BALAUR_TEST_KEY:-none}]\"").env("BALAUR_TEST_KEY", "secret");
+        assert_eq!(run(cmd, "", Duration::from_secs(5)).stdout, "[none]\n");
+    }
+
+    #[test]
     fn tail_keeps_the_end() {
-        assert_eq!(tail("abcdef", 3), "[3 characters cut]\ndef");
-        assert_eq!(tail("", 3), "(no output)");
+        assert_eq!(tail("abcdef", 3, 0), "[3 characters cut]\ndef");
+        assert_eq!(tail("", 3, 0), "(no output)");
+        assert_eq!(tail("ăîșț", 2, 0), "[2 characters cut]\nșț");
+        assert_eq!(tail("abc", 5, 100), "[about 100 characters cut]\nabc");
     }
 }

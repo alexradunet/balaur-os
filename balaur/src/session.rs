@@ -3,11 +3,15 @@
 //! role says which provider and model wrote it (`{"origin": ...}`): chat::prepare sends a
 //! reply's server-specific fields back only to its own server. The system prompt and the tools
 //! are not stored: they are rebuilt from system.md and the extensions before every request.
-//! Nothing in the file is ever rewritten, so a crash costs at most the line being written.
+//! Nothing in the file is ever rewritten, so a crash costs at most the line being written: a
+//! line cut short is skipped when the file is read, and the next message starts a new line.
+//! The file holds everything the agent read and ran, so only its owner may read it, and one
+//! balaur at a time writes to it (a lock).
 
 use serde_json::{json, Value};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub struct Session {
@@ -33,28 +37,34 @@ impl Session {
                 .unwrap_or(0);
             fs::rename(path, path.with_extension(format!("{stamp}.jsonl"))).map_err(err)?;
         }
-        let existed = path.exists();
         let mut session = Session {
             path: path.to_path_buf(),
-            file: OpenOptions::new().create(true).append(true).open(path).map_err(err)?,
+            file: OpenOptions::new().create(true).append(true).mode(0o600).open(path).map_err(err)?,
             messages: Vec::new(),
             origins: Vec::new(),
         };
-        if existed {
-            let reader = BufReader::new(File::open(path).map_err(err)?);
-            let mut origin = None;
-            for line in reader.lines() {
-                // A line cut short by a crash is skipped, not repaired: the file stays append-only.
-                match serde_json::from_str::<Value>(&line.map_err(err)?) {
-                    Ok(m) if m["role"].is_string() => {
-                        let o = origin.take();
-                        session.origins.push(if m["role"] == "assistant" { o } else { None });
-                        session.messages.push(m);
-                    }
-                    Ok(m) if m["origin"].is_object() => origin = Some(m["origin"].clone()),
-                    _ => {}
+        // Two balaurs on one log (the console and an SSH login) would mix their messages.
+        if session.file.try_lock().is_err() {
+            return Err(format!("{} is in use by another balaur; only one at a time can write to a session", path.display()));
+        }
+        let bytes = fs::read(path).map_err(err)?;
+        let mut origin = None;
+        for line in bytes.split(|b| *b == b'\n') {
+            // A line cut short by a crash doesn't parse (it may even end inside a character):
+            // it is skipped, not repaired. The file stays append-only.
+            match serde_json::from_slice::<Value>(line) {
+                Ok(m) if m["role"].is_string() => {
+                    let o = origin.take();
+                    session.origins.push(if m["role"] == "assistant" { o } else { None });
+                    session.messages.push(m);
                 }
+                Ok(m) if m["origin"].is_object() => origin = Some(m["origin"].clone()),
+                _ => {}
             }
+        }
+        // After such a line, the next message must not be glued onto the fragment.
+        if bytes.last().is_some_and(|b| *b != b'\n') {
+            session.file.write_all(b"\n").map_err(err)?;
         }
         session.close_dangling_tool_calls()?;
         Ok(session)
@@ -69,7 +79,8 @@ impl Session {
         let open: Vec<Value> =
             tool_calls(&self.messages[i]).map(|c| c["id"].clone()).filter(|id| !answered.contains(&id)).collect();
         for id in open {
-            self.push(tool_message(&id, "interrupted: balaur stopped before this ran; run it again if it is still needed"))?;
+            // Whether it ran, and how far, is unknown: the model must look before it repeats it.
+            self.push(tool_message(&id, "interrupted: balaur stopped while this was running or before it ran. Check what it did before running it again."))?;
         }
         Ok(())
     }
@@ -130,9 +141,37 @@ mod tests {
         assert_eq!(s.origins, vec![None, Some(json!({"provider": "p", "model": "m"})), None, None]);
         assert_eq!(s.messages[3]["tool_call_id"], "c2");
         assert!(s.messages[3]["content"].as_str().unwrap().starts_with("interrupted"));
+        drop(s); // the lock goes with it
         assert_eq!(Session::open(&path, false).unwrap().messages.len(), 4, "nothing more to answer");
         let fresh = Session::open(&path, true).unwrap();
         assert!(fresh.messages.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_torn_line_costs_only_itself() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("balaur-torn-{}", std::process::id()));
+        let path = dir.join("session.jsonl");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // A whole message, then one cut by a crash in the middle of a two-byte character.
+        let mut bytes = b"{\"role\":\"user\",\"content\":\"one\"}\n{\"role\":\"assistant\",\"content\":\"caf".to_vec();
+        bytes.push(0xc3);
+        fs::write(&path, bytes).unwrap();
+        {
+            let mut s = Session::open(&path, false).unwrap();
+            assert_eq!(s.messages.len(), 1, "the torn line is skipped");
+            s.push(json!({"role": "user", "content": "two"})).unwrap();
+            // The log is one balaur's at a time.
+            assert!(Session::open(&path, false).is_err_and(|e| e.contains("in use")));
+        }
+        let s = Session::open(&path, false).unwrap();
+        assert_eq!(s.messages.len(), 2, "the message after the torn line is kept");
+        assert_eq!(s.messages[1]["content"], "two");
+        drop(s);
+        let fresh = Session::open(&path, true).unwrap();
+        assert_eq!(fs::metadata(&fresh.path).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = fs::remove_dir_all(&dir);
     }
 }

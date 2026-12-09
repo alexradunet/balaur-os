@@ -40,6 +40,33 @@ pub struct Reply {
     pub usage: Option<Value>,
 }
 
+/// Why a request failed. The kinds are what setup.rs explains to the person, so they are
+/// told apart here, by type, and not later by the wording of a message.
+#[derive(Debug)]
+pub enum Error {
+    /// No connection: a wrong address, a server that is down, no network, a bad certificate.
+    Unreachable(String),
+    /// The server took the connection and then sent nothing for `idle_timeout` seconds.
+    Silent(String),
+    /// The server answered with an HTTP status other than 200.
+    Status(u16, String),
+    /// The server answered 200, but the reply itself was broken or cut short.
+    Broken(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let (Error::Unreachable(text) | Error::Silent(text) | Error::Status(_, text) | Error::Broken(text)) = self;
+        f.write_str(text)
+    }
+}
+
+impl From<Error> for String {
+    fn from(e: Error) -> String {
+        e.to_string()
+    }
+}
+
 pub struct Client {
     pub profile: Profile,
     http: ureq::Agent,
@@ -51,11 +78,14 @@ impl Client {
     pub fn new(profile: Profile) -> Client {
         // No limit on a whole reply: a slow model may stream for many minutes. What counts as
         // failure is silence: `idle_timeout` seconds without a byte. That also covers a server
-        // still reading a long prompt before it answers at all.
+        // still reading a long prompt before it answers at all, and one that stops taking the
+        // request while balaur is still sending it.
+        let idle = Some(Duration::from_secs(profile.idle_timeout));
         let http = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_per_read(Some(Duration::from_secs(profile.idle_timeout)))
+            .timeout_per_read(idle)
+            .timeout_per_write(idle)
             .build()
             .into();
         Client { profile, http, attempts: 5 }
@@ -75,7 +105,7 @@ impl Client {
 
     /// `tools` are `{name, description, parameters}`, as in an extension's tool.json; `history`
     /// comes from `prepare`.
-    pub fn send(&self, system: &str, tools: &[Value], history: &[Value], on: &mut dyn FnMut(Event)) -> Result<Reply, String> {
+    pub fn send(&self, system: &str, tools: &[Value], history: &[Value], on: &mut dyn FnMut(Event)) -> Result<Reply, Error> {
         let p = &self.profile;
         let body = body(p, system, tools, history).to_string();
         let mut headers: Vec<(&str, String)> = p.headers.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
@@ -85,15 +115,20 @@ impl Client {
             }
         }
         let url = format!("{}/chat/completions", p.base_url);
-        let res = post(&self.http, &url, &headers, &body, p.idle_timeout, self.attempts).map_err(|(status, e)| match status {
-            401 | 403 if p.key.is_none() => format!("{e}\n(no API key was sent: put one in {})", p.key_file),
-            400..=499 if context_full(&e) => format!(
-                "{e}\n(the conversation no longer fits the model's context window: start fresh with `balaur --new`, \
-                 or give the server a bigger context)"
+        let res = post(&self.http, &url, &headers, &body, p.idle_timeout, self.attempts).map_err(|e| match e {
+            Error::Status(s @ (401 | 403), e) if p.key.is_none() => {
+                Error::Status(s, format!("{e}\n(no API key was sent: put one in {})", p.key_file))
+            }
+            Error::Status(s @ 400..=499, e) if context_full(&e) => Error::Status(
+                s,
+                format!(
+                    "{e}\n(the conversation no longer fits the model's context window: start fresh with `balaur --new`, \
+                     or give the server a bigger context)"
+                ),
             ),
-            _ => e,
+            e => e,
         })?;
-        parse_stream(BufReader::new(res.into_body().into_reader()), on)
+        parse_stream(BufReader::new(res.into_body().into_reader()), on).map_err(Error::Broken)
     }
 }
 
@@ -212,11 +247,11 @@ pub fn short_id(seed: &str) -> String {
 
 /// POSTs `body` until the server answers 200, retrying what is usually temporary: no answer,
 /// 408, 409, 429 and 5xx. It waits as long as the server asks (`retry-after-ms`, or
-/// `retry-after` in seconds or as a date), else 2, 4, 8, then 16 s, plus up to a second at
-/// random so that clients don't all retry at once. It gives up at once when the server asks
-/// for more than two minutes, on a 429 about quota or billing (waiting won't fix those), when a
-/// 500 repeats word for word (a fault in the server, not load), and when the server stays
-/// silent twice. An error carries the HTTP status (0 when no answer came).
+/// `retry-after` in seconds), else 2, 4, 8, then 16 s, plus up to a second at random so that
+/// clients don't all retry at once. It gives up at once when the server asks for more than two
+/// minutes, on a 429 about quota or billing (waiting won't fix those), when a 500 repeats word
+/// for word (a fault in the server, not load), when the server stays silent twice, and when the
+/// address or the server's certificate is wrong (another try would fail the same way).
 fn post(
     http: &ureq::Agent,
     url: &str,
@@ -224,7 +259,7 @@ fn post(
     body: &str,
     idle: u64,
     attempts: u32,
-) -> Result<ureq::http::Response<ureq::Body>, (u16, String)> {
+) -> Result<ureq::http::Response<ureq::Body>, Error> {
     let (mut last_500, mut silences) = (None, 0);
     let attempts = attempts.max(1);
     for attempt in 1..=attempts {
@@ -232,13 +267,14 @@ fn post(
         for (k, v) in headers {
             call = call.header(*k, v);
         }
-        let (status, text, asked) = match call.send(body) {
+        let (error, asked, permanent) = match call.send(body) {
             Ok(res) if res.status() == 200 => return Ok(res),
             Ok(res) => {
                 let status = res.status().as_u16();
                 let asked = retry_after(res.headers());
-                let said = res.into_body().read_to_string().unwrap_or_default();
-                (status, format!("{url} answered {status}: {said}"), asked)
+                // An error page can be long (a proxy's HTML): its start says what went wrong.
+                let said: String = res.into_body().read_to_string().unwrap_or_default().chars().take(2000).collect();
+                (Error::Status(status, format!("{url} answered {status}: {said}")), asked, false)
             }
             Err(ureq::Error::Timeout(_)) => {
                 silences += 1;
@@ -246,19 +282,26 @@ fn post(
                     "{url} sent nothing for {idle} s (\"idle_timeout\" in the profile; a server reading a long \
                      prompt on a CPU can need more)"
                 );
-                (0, why, None)
+                (Error::Silent(why), None, false)
             }
-            Err(e) => (0, format!("could not reach {url}: {e}"), None),
+            Err(e) => {
+                let permanent = matches!(e, ureq::Error::BadUri(_) | ureq::Error::Tls(_) | ureq::Error::Rustls(_));
+                (Error::Unreachable(format!("could not reach {url}: {e}")), None, permanent)
+            }
+        };
+        let (status, text) = match &error {
+            Error::Status(status, text) => (*status, text.clone()),
+            other => (0, other.to_string()),
         };
         let wait = asked.unwrap_or((1u64 << attempt) as f64 + jitter());
-        let retryable = matches!(status, 0 | 408 | 409 | 429 | 500..=599);
+        let retryable = matches!(status, 0 | 408 | 409 | 429 | 500..=599) && !permanent;
         let quota = status == 429 && asked.is_none() && mentions(&text, &["quota", "billing", "credit"]);
         let repeated = status == 500 && last_500.as_ref() == Some(&text);
         if wait > 120.0 {
-            return Err((status, format!("{text}\n(the server asks to wait {wait:.0} s before trying again)")));
+            return Err(Error::Status(status, format!("{text}\n(the server asks to wait {wait:.0} s before trying again)")));
         }
         if attempt == attempts || !retryable || quota || repeated || silences > 1 {
-            return Err((status, text));
+            return Err(error);
         }
         let head = if status > 0 { format!("{url} answered {status}") } else { text.clone() };
         eprintln!("\n[{head}; retrying in {wait:.1}s]");
@@ -267,39 +310,15 @@ fn post(
             last_500 = Some(text);
         }
     }
-    unreachable!()
+    unreachable!("the loop returns on its last attempt")
 }
 
-/// How long the server asks to wait, in seconds: `retry-after-ms`, or `retry-after` as seconds
-/// (a fraction allowed) or as an HTTP date.
+/// How long the server asks to wait, in seconds: `retry-after-ms`, or `retry-after` in seconds
+/// (a fraction allowed). A `retry-after` given as a date is not read: the usual backoff applies.
 fn retry_after(headers: &ureq::http::HeaderMap) -> Option<f64> {
-    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).map(str::trim);
-    let secs = get("retry-after-ms")
-        .and_then(|v| v.parse::<f64>().ok())
-        .map(|ms| ms / 1000.0)
-        .or_else(|| get("retry-after").and_then(|v| v.parse::<f64>().ok().or_else(|| http_date(v).map(|t| t - now()))))?;
+    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<f64>().ok());
+    let secs = get("retry-after-ms").map(|ms| ms / 1000.0).or_else(|| get("retry-after"))?;
     secs.is_finite().then_some(secs.max(0.0))
-}
-
-/// Seconds since 1970 for an HTTP date such as "Sun, 06 Nov 1994 08:49:37 GMT".
-fn http_date(s: &str) -> Option<f64> {
-    let [_, day, month, year, time, "GMT"] = s.split_whitespace().collect::<Vec<_>>()[..] else { return None };
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let m = MONTHS.iter().position(|x| *x == month)? as i64 + 1;
-    let (d, y): (i64, i64) = (day.parse().ok()?, year.parse().ok()?);
-    let hms: Vec<i64> = time.split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
-    let [h, min, sec] = hms[..] else { return None };
-    // Days since 1970 for a calendar date (Howard Hinnant's days_from_civil).
-    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + (153 * m + 2) / 5 + d - 1;
-    let days = era * 146097 + doe - 719468;
-    Some((days * 86400 + h * 3600 + min * 60 + sec) as f64)
-}
-
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
 /// Up to a second, different on each call.
@@ -338,12 +357,19 @@ pub fn parse_stream<R: Read>(reader: BufReader<R>, on: &mut dyn FnMut(Event)) ->
     let mut shown: Option<String> = None; // the reasoning field being shown, if a server sends two
     let mut calls: Vec<Call> = Vec::new();
     let (mut finish, mut usage, mut done) = (String::new(), None, false);
+    // What a server sent in place of a stream (a JSON error, a login page), for the message.
+    let mut other = String::new();
     for line in reader.lines() {
         let line = line.map_err(|e| match e.get_ref().and_then(|i| i.downcast_ref::<ureq::Error>()) {
             Some(ureq::Error::Timeout(_)) => "the server went silent in the middle of the reply (\"idle_timeout\" in the profile)".into(),
             _ => format!("stream broke: {e}"),
         })?;
-        let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            if other.len() < 300 && !line.starts_with(':') {
+                other.push_str(line.trim());
+            }
+            continue;
+        };
         if data == "[DONE]" {
             done = true;
             break;
@@ -394,6 +420,10 @@ pub fn parse_stream<R: Read>(reader: BufReader<R>, on: &mut dyn FnMut(Event)) ->
     let finish = match finish.as_str() {
         // Some servers end with [DONE] and never say why: the reply is still whole.
         "" if done => if calls.is_empty() { "stop" } else { "tool_calls" },
+        "" if calls.is_empty() && content == json!("") && !other.is_empty() => {
+            let said: String = other.chars().take(300).collect();
+            return Err(format!("the server answered, but not with a stream of events: {said}"));
+        }
         "" => return Err("the stream ended before the reply finished".into()),
         "error" => return Err("the server reported an error while generating".into()),
         // Some servers say "stop" even after a tool call.
@@ -450,12 +480,13 @@ fn add_content(content: &mut Value, v: &Value, on: &mut dyn FnMut(Event)) {
 
 /// Adds one fragment of a tool call. A call is matched by its `index`. A server that sends no
 /// index (some send each call whole) is matched by id, and a fragment with neither id nor name
-/// continues the last call.
+/// continues the last call. An index that comes back with a different id is a new call: some
+/// servers number every whole call 0.
 fn add_call(calls: &mut Vec<Call>, tc: &Value) {
     let id = tc["id"].as_str().filter(|s| !s.is_empty());
     let name = tc["function"]["name"].as_str().filter(|s| !s.is_empty());
     let found = match tc["index"].as_u64() {
-        Some(n) => calls.iter().position(|c| c.index == Some(n)),
+        Some(n) => calls.iter().rposition(|c| c.index == Some(n) && (c.id.is_empty() || id.is_none_or(|id| id == c.id))),
         None => id
             .and_then(|id| calls.iter().position(|c| c.id == id))
             .or_else(|| if id.is_some() || name.is_some() { None } else { calls.len().checked_sub(1) }),
@@ -467,10 +498,10 @@ fn add_call(calls: &mut Vec<Call>, tc: &Value) {
             calls.last_mut().unwrap()
         }
     };
-    if let (true, Some(id)) = (call.id.is_empty(), id) {
+    if call.id.is_empty() && let Some(id) = id {
         call.id = id.to_string();
     }
-    if let (true, Some(name)) = (call.name.is_empty(), name) {
+    if call.name.is_empty() && let Some(name) = name {
         call.name = name.to_string();
     }
     match &tc["function"]["arguments"] {
@@ -486,7 +517,9 @@ fn add_call(calls: &mut Vec<Call>, tc: &Value) {
     }
 }
 
-/// Adds a streamed field to what has arrived so far.
+/// Adds a streamed field to what has arrived so far. At this level a string is always text
+/// (reasoning, mostly), so it is always appended, even when two fragments are equal; `merge`
+/// treats equal strings inside an object differently, and says why.
 fn keep(fields: &mut Map<String, Value>, k: &str, v: &Value) {
     match fields.get_mut(k) {
         Some(old) => merge(old, v),
@@ -628,6 +661,20 @@ data: [DONE]
     }
 
     #[test]
+    fn an_index_reused_with_another_id_is_another_call() {
+        // Two whole calls, both numbered 0, then a fragment with no id that continues the second.
+        let s = r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a1","function":{"name":"sh","arguments":"{\"command\":\"ls\"}"}}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"b2","function":{"name":"sh","arguments":"{\"command\":"}}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"pwd\"}"}}]},"finish_reason":"tool_calls"}]}
+"#;
+        let r = parse(s);
+        let calls = r.message["tool_calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!((calls[0]["id"].as_str(), calls[0]["function"]["arguments"].as_str()), (Some("a1"), Some(r#"{"command":"ls"}"#)));
+        assert_eq!((calls[1]["id"].as_str(), calls[1]["function"]["arguments"].as_str()), (Some("b2"), Some(r#"{"command":"pwd"}"#)));
+    }
+
+    #[test]
     fn how_a_stream_ends() {
         let text = r#"data: {"choices":[{"delta":{"content":"x"}}]}"#;
         assert!(parse_stream(BufReader::new(text.as_bytes()), &mut |_| {}).is_err(), "no finish and no [DONE]");
@@ -638,6 +685,10 @@ data: [DONE]
         assert_eq!(empty.message["content"], EMPTY);
         let error = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\ndata: {\"error\":{\"message\":\"overloaded\"}}\n";
         assert!(parse_stream(BufReader::new(error.as_bytes()), &mut |_| {}).is_err());
+        // A 200 answer that is not a stream at all: the message quotes what came.
+        let page = "<html><title>Sign in</title></html>\n";
+        let said = parse_stream(BufReader::new(page.as_bytes()), &mut |_| {}).err().unwrap();
+        assert!(said.contains("not with a stream") && said.contains("Sign in"), "{said}");
     }
 
     #[test]
@@ -691,14 +742,18 @@ data: [DONE]
     }
 
     #[test]
-    fn short_ids_and_retry_dates() {
+    fn short_ids_retry_waits_and_full_contexts() {
         assert_eq!(short_id("D681PevKs"), "D681PevKs");
         assert_eq!(short_id("call_1"), short_id("call_1"));
         assert_ne!(short_id("call_1"), short_id("call_2"));
         assert!(short_id("").bytes().all(|b| b.is_ascii_alphanumeric()));
-        assert_eq!(http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0.0));
-        assert_eq!(http_date("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784111777.0));
-        assert_eq!(http_date("soon"), None);
+        let asked = |k: &'static str, v: &'static str| {
+            let mut h = ureq::http::HeaderMap::new();
+            h.insert(k, ureq::http::HeaderValue::from_static(v));
+            retry_after(&h)
+        };
+        assert_eq!((asked("retry-after", "1.5"), asked("retry-after-ms", "700")), (Some(1.5), Some(0.7)));
+        assert_eq!(asked("retry-after", "Sun, 06 Nov 1994 08:49:37 GMT"), None, "a date: the usual backoff");
         assert!(context_full("the request exceeds the available context size"));
         assert!(context_full("This model's maximum context length is 32768 tokens"));
         assert!(!context_full("invalid tool schema"));

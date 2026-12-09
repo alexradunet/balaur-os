@@ -1,24 +1,36 @@
 //! balaur: the agent of Balaur OS. A small core (model client, agent loop, session log, the
 //! `sh` tool, an extension host); everything else is an extension.
 
+// An agent edits this program. Whatever it writes, the compiler keeps checking memory safety.
+#![forbid(unsafe_code)]
+
 mod agent;
 mod chat;
+mod console;
 mod ext;
 mod provider;
 mod session;
 mod setup;
 mod tools;
 
-use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+/// Where the installer puts the extensions shipped with the system. The folder belongs to
+/// root, so the agent can't rewrite the permission gate it is checked by; changing a shipped
+/// extension takes `doas`, and so the person's password.
+const SHIPPED: &str = "/usr/local/share/balaur/extensions";
 
 const SYSTEM: &str = include_str!("system.md");
 
-const USAGE: &str = "usage: balaur [--new] [--provider NAME] [--setup] | --providers
+const USAGE: &str = "usage: balaur [--new] [--safe] [--provider NAME] [--setup] | --providers
 
 Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl and
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
-Ctrl+D quits.
+Ctrl+D quits; Ctrl+C stops the command that is running.
+
+--safe starts without the extensions in ~/.balaur/extensions (the ones balaur wrote itself),
+for when one of them is broken and blocks every tool call. The shipped ones still load.
 
 balaur talks to any model server that speaks OpenAI-style Chat Completions, hosted or
 your own (llama.cpp, vLLM, Ollama). The first run on the console asks for its URL, API key
@@ -59,19 +71,30 @@ fn real_main() -> Result<(), String> {
     let var = |k: &str, d: String| std::env::var(k).unwrap_or(d);
     let repo = PathBuf::from(var("BALAUR_REPO", format!("{home}/balaur-os")));
     let state = PathBuf::from(var("BALAUR_HOME", format!("{home}/.balaur")));
-    // Shipped extensions first: a name there can't be taken over by one written later.
-    let ext_dirs = vec![repo.join("extensions"), state.join("extensions")];
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    // Shipped extensions first: a name there can't be taken over by one written later. On an
+    // installed system they are root's copy; in a development checkout, the repository's.
+    let shipped = if Path::new(SHIPPED).is_dir() { PathBuf::from(SHIPPED) } else { repo.join("extensions") };
+    let mut ext_dirs = vec![shipped];
+    if !args.iter().any(|a| a == "--safe") {
+        ext_dirs.push(state.join("extensions"));
+    }
+    // The folder may already be gone (deleted under a running shell): commands then run at home.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(&home));
 
     let arg = args.iter().position(|a| a == "--provider").and_then(|i| args.get(i + 1).cloned());
     // A first run on the console asks how to reach a model instead of stopping with a message.
-    let first_run = arg.is_none() && provider::profiles(&config).is_empty() && io::stdin().is_terminal();
+    let all = provider::profiles(&config);
+    let first_run = arg.is_none() && all.is_empty() && io::stdin().is_terminal();
     let name = if first_run || args.iter().any(|a| a == "--setup") {
         setup::run(&config)?
     } else {
-        provider::choose(arg, &config)?
+        provider::choose(arg, &config, &all, &provider::real_env)?
     };
-    let client = chat::Client::new(provider::profile(&name, &config)?);
+    let profile = provider::profile(&name, &config, &provider::real_env)?;
+    if let Some(key_env) = &profile.key_env {
+        let _ = tools::HIDDEN_ENV.set(key_env.clone());
+    }
+    let client = chat::Client::new(profile);
     let session = session::Session::open(&state.join("session.jsonl"), fresh)?;
     let resumed = !session.messages.is_empty();
     let mut agent = agent::Agent::new(client, session, SYSTEM, ext_dirs, cwd);
@@ -85,27 +108,23 @@ fn real_main() -> Result<(), String> {
     );
 
     if agent.start() {
-        println!("[continuing the turn that was interrupted]");
-        report(agent.run_turn());
+        println!("[the last turn was interrupted before the model answered; your next message continues from there]");
     }
-    let stdin = io::stdin();
     loop {
         print!("\n› ");
         let _ = io::stdout().flush();
-        let mut line = String::new();
-        if stdin.lock().read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+        let Some(text) = console::read_line() else {
             println!();
             return Ok(());
-        }
-        let text = line.trim();
+        };
         if !text.is_empty() {
-            report(agent.user(text));
+            report(agent.user(&text));
         }
     }
 }
 
 fn report(r: Result<(), String>) {
     if let Err(e) = r {
-        eprintln!("\x1b[31m[error: {e}]\x1b[0m");
+        eprintln!("\x1b[31m[error: {}]\x1b[0m", console::clean(&e));
     }
 }
