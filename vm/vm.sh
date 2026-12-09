@@ -7,23 +7,31 @@
 #   vm/vm.sh snap [name]      save a snapshot of the running VM (disk, RAM, devices)
 #   vm/vm.sh snaps            list snapshots
 #   vm/vm.sh restore <name>   go back to a snapshot (the VM must be running)
+#   vm/vm.sh unsnap <name>    delete a snapshot (the VM must be running)
 #   vm/vm.sh shot [file.png]  save the VM's display as a PNG (default vm/shots/<time>.png)
 #   vm/vm.sh ssh [cmd...]     ssh into the guest through the forwarded port
 #   vm/vm.sh qmp <cmd> [json] send one QMP command and print its reply
 #   vm/vm.sh install          serve install/install.sh to the live ISO; prints the line to type
 # Put the Alpine *standard* x86_64 ISO at vm/alpine.iso; it is attached while it is there.
+# Check it first against the .sha256 file Alpine publishes beside it (README.md).
 # Settings: VM_MEM (8G), VM_CPUS (4), VM_DISK_SIZE (32G), VM_SSH_PORT (2222), VM_USER (balaur),
-# VM_ANSWERS_PORT (8099).
+# VM_ANSWERS_PORT (8099), VM_OVMF_CODE and VM_OVMF_VARS (the UEFI firmware; default Debian's paths).
+# Needs on the host: qemu-system-x86, qemu-utils, ovmf, socat, jq, openssh-client, python3 (for
+# install) and access to /dev/kvm.
+#
+# The VM is not a network sandbox: with QEMU's user-mode network the guest reaches every
+# service listening on this machine's loopback, at 10.0.2.2.
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 disk="$dir/balaur.qcow2"
 vars="$dir/OVMF_VARS.qcow2"
 iso="$dir/alpine.iso"
 # Sockets live in the runtime folder: unix socket paths must stay under 108 bytes.
-sock="${VM_QMP_SOCK:-${XDG_RUNTIME_DIR:-/tmp}/balaur-os/qmp.sock}"
+# Never under /tmp, where any user could put a socket of that name first.
+sock="${VM_QMP_SOCK:-${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}/balaur-os/qmp.sock}"
 mkdir -p "$(dirname "$sock")"
-code=/usr/share/OVMF/OVMF_CODE_4M.fd
-vars_template=/usr/share/OVMF/OVMF_VARS_4M.fd
+code="${VM_OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
+vars_template="${VM_OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 ssh_port="${VM_SSH_PORT:-2222}"
 # The VM's own SSH key lives outside the repository (secrets never go in it).
 key="${XDG_STATE_HOME:-$HOME/.local/state}/balaur-os/vm_ed25519"
@@ -78,6 +86,8 @@ hmp() {
 case "${1:-}" in
   run)
     [[ -r /dev/kvm && -w /dev/kvm ]] || die "/dev/kvm is not usable by $USER"
+    [[ -r "$code" && -r "$vars_template" ]] \
+      || die "no UEFI firmware at $code and $vars_template: install ovmf, or set VM_OVMF_CODE and VM_OVMF_VARS"
     [[ ! -S "$sock" ]] || ! socat -T1 - "UNIX-CONNECT:$sock" </dev/null >/dev/null 2>&1 \
       || die "already running ($sock answers)"
     [[ -f "$disk" ]] || qemu-img create -q -f qcow2 "$disk" "${VM_DISK_SIZE:-32G}"
@@ -119,6 +129,9 @@ case "${1:-}" in
   restore)
     [[ -n "${2:-}" ]] || die "which snapshot? (vm/vm.sh snaps)"
     hmp "loadvm $2" >/dev/null && echo "restored $2" ;;
+  unsnap)
+    [[ -n "${2:-}" ]] || die "which snapshot? (vm/vm.sh snaps)"
+    hmp "delvm $2" >/dev/null && echo "deleted $2" ;;
   shot)
     file="${2:-$dir/shots/$(date +%Y%m%d-%H%M%S).png}"
     mkdir -p "$(dirname "$file")"
@@ -148,5 +161,5 @@ case "${1:-}" in
     echo
     echo "Ctrl+C here once it has been downloaded."
     python3 -m http.server --bind 127.0.0.1 --directory "$serve" "$port" ;;
-  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
