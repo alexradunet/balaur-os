@@ -1,14 +1,46 @@
-description: How to write a balaur extension (a new tool, hooks, or prompt text). Load it before creating or changing one.
+description: How to write a balaur extension (a new tool, hooks, or prompt text), try it, switch it on and off, and remove it. Load it before creating or changing one.
 
 # Writing a balaur extension
 
-Every capability beyond the `sh` tool is an extension. Write new ones in
-`~/.balaur/extensions/<name>/`; the ones shipped with the system live in
-`~/balaur-os/extensions/` and can't be replaced by a folder of the same name.
-balaur rescans both folders before each request, so a new or changed extension
-is live on the next turn. No restart is needed.
+Every capability beyond the `sh` tool is an extension: a folder. Yours live in
+`~/.balaur/extensions/<name>/`. The ones shipped with the system live in
+`/usr/local/share/balaur/extensions/`, which belongs to root, and a folder of yours with
+the same name is ignored. balaur rescans both before each request, so an extension is
+live on the next request after its folder appears, and gone when the folder goes. No
+restart is needed.
 
-An extension folder may hold any of these:
+Shell with `jq` is enough for most extensions. For one that handles structured data,
+needs exact quoting, or will grow, write it in Rust: load the `rust-extensions` skill.
+
+## The life of an extension: a folder is the plug
+
+Build and try an extension in `~/.balaur/extensions.off/<name>/`, which balaur does not
+scan. Moving a finished folder is one step, so balaur never sees a half-written one.
+
+| Step | How |
+| --- | --- |
+| Write | `mkdir -p ~/.balaur/extensions.off/<name>` and work there |
+| Try | Run it by hand with a sample input, then `./check` (below) |
+| Plug in | `mv ~/.balaur/extensions.off/<name> ~/.balaur/extensions/` |
+| Switch off | `mv ~/.balaur/extensions/<name> ~/.balaur/extensions.off/` |
+| Change | Switch it off, change it, try it, plug it in again |
+| Plug out | Do what its README says under "Remove", then `rm -r` the folder |
+
+Keep three small files in every extension besides its parts:
+
+- `README.md` with four headings. **What** it does. **Test**: the command that proves it
+  works. **Needs**: every package, file or service outside the folder that it relies on.
+  **Remove**: how to undo each of those. Write "Needs" and "Remove" when you add the
+  thing, not later: nothing else records them.
+- `check`, an executable script that exits 0 when the extension works (it feeds a sample
+  input to the tool or the hook and compares the answer). Run it before every plug in.
+- Nothing else that is not part of it. Never put a build folder (`target/`) inside
+  `~/.balaur/extensions/`.
+
+`~/.balaur` is a git repository of its own (set it up once: `cd ~/.balaur && git init &&
+printf 'session*.jsonl\nbin/\n' > .gitignore`). Commit after each plug in
+and plug out: the history is the record of what you added to yourself, and `git revert`
+brings an older version back.
 
 ## A tool: `tool.json` and an executable `run`
 
@@ -25,15 +57,24 @@ An extension folder may hold any of these:
 }
 ```
 
-- Say in `description` *when* to call the tool, not only what it does.
+- `name` is 1 to 64 letters, digits, `_` or `-`, and no other tool's name (`sh` is
+  taken). A tool that breaks one of these rules is left out, with a note on the console.
+- Describe the tool as you would to a new colleague: what it does, *when* to call it,
+  what it returns. Name each input so that it can't be misread.
 - `parameters` is a JSON Schema for the input, the same field Chat Completions uses.
-- `run` gets the tool input as one JSON object on stdin, runs in the session's
-  working folder, and prints its result on stdout. Exit 0 is success; any other
-  exit marks the result as an error: the model gets stderr and `[exit N]` too.
-  `timeout` is in seconds (default 120). `BALAUR_EXT_DIR` points at the extension's
-  folder.
-- Read the input with `jq` (installed): `path=$(jq -r .path)`.
-- Make it executable: `chmod +x run`.
+- `run` gets the tool input as one JSON object on stdin, runs in the session's working
+  folder, and prints its result on stdout. Exit 0 is success. Any other exit marks the
+  result as an error: the model then gets stderr and `[exit N]` too. On success stderr is
+  dropped, so a tool can log there. Only the last 30,000 characters of a result are kept:
+  print little, and make an error say how to fix the call.
+- `timeout` is in seconds (default 120, at most 1800).
+- `run` sees `BALAUR_EXT_DIR` (the extension's folder) and `BALAUR_SESSION` (the
+  session's JSONL log).
+- `run` must be executable (`chmod +x run`). Read the input with `jq` (installed):
+  `path=$(jq -r .path)`.
+- A tool is one process per call. It can't keep anything running between calls: what it
+  leaves behind is stopped two seconds after it exits. For something that must keep
+  running, see "A program that keeps running" in the `rust-extensions` skill.
 
 ## Hooks: `hooks.json`
 
@@ -41,21 +82,24 @@ An extension folder may hold any of these:
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "sh", "hooks": [{ "type": "command", "command": "./check", "timeout": 10 }] }
+      { "matcher": "sh", "hooks": [{ "type": "command", "command": "./check-call", "timeout": 10 }] }
     ]
   }
 }
 ```
 
 Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`.
-`matcher` (tool events only) is a tool name, names joined by `|`, or `*`. The
-command runs with `sh -c` inside the extension's folder.
+`matcher` (tool events only) is a tool name, names joined by `|`, or `*`; it is compared
+as text, not as a pattern. The command runs with `sh -c` inside the extension's folder
+and sees `BALAUR_EXT_DIR`. `timeout` is in seconds (default 30, at most 600).
 
 The event arrives as one JSON object on stdin. Every event has `hook_event_name`,
-`session_id`, `transcript_path` (the session's JSONL log) and `cwd`. Tool events add
-`tool_name`, `tool_input`, `tool_use_id` and `extension` (`{name, dir}` of the tool's
-owner, or null for `sh`); `PostToolUse` adds `tool_response` (`{content, is_error}`);
-`UserPromptSubmit` adds `prompt`; `SessionStart` adds `source` (`startup` or `resume`).
+`balaur_version`, `session_id` and `transcript_path` (both are the path of the session's
+JSONL log) and `cwd`. Tool events add `tool_name`, `tool_input`, `tool_use_id` and
+`extension` (`{name, dir}` of the tool's owner, or null for `sh`); `PostToolUse` adds
+`tool_response` (`{content, is_error}`) and also runs for a call that was refused, with
+the refusal as its content; `UserPromptSubmit` adds `prompt`; `SessionStart` adds
+`source` (`startup` or `resume`); `Stop` adds `stop_hook_active`.
 
 Answer by exit code and, optionally, one JSON object on stdout:
 
@@ -63,19 +107,27 @@ Answer by exit code and, optionally, one JSON object on stdout:
 - exit 0 with JSON:
   - `{"hookSpecificOutput": {"permissionDecision": "allow" | "deny" | "ask",
     "permissionDecisionReason": "...", "updatedInput": {...}}}` (PreToolUse).
-    When hooks disagree, deny beats ask beats allow. If no hook decides, the
-    person is asked.
-  - `{"hookSpecificOutput": {"additionalContext": "..."}}`: text added to what the
-    model sees next.
-  - `{"decision": "block", "reason": "..."}`: for UserPromptSubmit the prompt is not
-    sent; for PostToolUse the reason replaces the result; for Stop the model keeps
-    working with the reason as its next instruction (at most three times in a row).
+    When hooks disagree, deny beats ask beats allow. If no hook decides, the person is
+    asked. `updatedInput` replaces the tool's input; when several hooks send one, the
+    last wins. A call whose input was replaced is never run on "allow": the person is
+    shown the new input and asked.
+  - `{"hookSpecificOutput": {"additionalContext": "..."}}`: text for the model. From a
+    tool event it is added to that tool's result; from `SessionStart` and `Stop` it is
+    added to the person's next message; from `UserPromptSubmit`, to that message.
+  - `{"decision": "block", "reason": "..."}`: for PreToolUse the call is refused; for
+    UserPromptSubmit the prompt is not sent; for PostToolUse the reason replaces the
+    result; for Stop the model keeps working with the reason as its next instruction (at
+    most three times in a row).
+- exit 0 with plain text: for `SessionStart` and `UserPromptSubmit` it is context for the
+  model; for the other events it is ignored.
 - exit 2: block, with stderr as the reason.
-- any other exit: logged and ignored, except in PreToolUse, where a failing or
-  timed-out hook blocks the call. Safety fails closed.
+- any other exit, or a timeout: reported on the console and ignored, except in
+  PreToolUse, where a failing or timed-out hook refuses the call. Safety fails closed.
 
-This is the same contract Claude Code and Codex use, so their hook scripts mostly
-work unchanged.
+The shape is the one Claude Code and Codex use, so many of their hook scripts work
+unchanged. Four things differ here: the default timeout is 30 seconds, a matcher is
+plain text and not a pattern, there is no `defer` decision, and a failing PreToolUse
+hook refuses the call where theirs lets it through.
 
 ## Prompt text: `prompt.md`
 
@@ -85,12 +137,27 @@ few lines; put longer guidance in a skill instead.
 ## Skills
 
 A skill is a markdown file in `~/.balaur/skills/<name>.md` whose first line is
-`description: ...`. The `skill` tool lists and loads them.
+`description: ...`. The `skill` tool lists and loads them. A shipped skill keeps its
+name: one of yours with the same name is not listed.
 
-## Before you finish
+## What runs without asking, and the way out
+
+The permission gate asks the person about every call of a *tool* you wrote. It does not
+ask about your hooks or your `prompt.md`: those run, or are read, as soon as the folder
+is in `~/.balaur/extensions/`. So:
+
+- Tell the person, in words, what a new hook does and when it runs, before you plug it in.
+- Do not write a `PreToolUse` hook with the matcher `*` or `sh` unless the person asked
+  for a rule on commands. Such a hook is asked about every command; if it breaks (a
+  missing file, a typo, a failed build), it refuses every command, including the one
+  that would remove it.
+- If that happens, you cannot fix it from inside. Tell the person the way out:
+  quit with Ctrl+D, start `balaur --safe` (it leaves out `~/.balaur/extensions`), and move
+  the folder to `~/.balaur/extensions.off/`.
+
+## Before you plug it in
 
 1. Run the tool or hook by hand with a sample input:
-   `echo '{"path":"README.md"}' | ~/.balaur/extensions/word_count/run`
+   `echo '{"path":"README.md"}' | ./run`
 2. Check the JSON files parse: `jq . tool.json`.
-3. Tools from extensions you wrote are asked about each time by the permission gate,
-   so the person sees each new tool before it runs.
+3. Run `./check`, and write the README's four headings.

@@ -1,0 +1,75 @@
+description: How to upgrade Balaur OS safely: Alpine's packages, the kernel and boot loader, balaur itself and the shipped extensions. Load it before running apk upgrade, git pull in ~/balaur-os, or a rebuild.
+
+# Upgrading the system
+
+An upgrade is the most frequent risky change on this machine. Alpine does not keep the
+old version of anything: the new kernel replaces the old one, and apk has no "undo".
+So look first, change one thing at a time, and know the way back before you start.
+
+## Alpine's packages
+
+1. Look before you change: `apk update && apk upgrade --simulate`. Read the list.
+2. **Stop and ask the person** when the list contains any of these, and say which:
+   the kernel (`linux-lts`, `linux-firmware*`), the boot loader (`grub*`), `musl`,
+   `busybox`, `openrc`, `apk-tools`, `openssh*`, `doas`. A mistake in one of them can
+   leave a machine that does not boot or that nobody can log in to.
+3. Upgrade: `doas apk upgrade`. The person types their password: that is their yes.
+4. After the upgrade:
+   - **GRUB was upgraded:** run `doas grub-install` (on this UEFI system:
+     `doas grub-install --target=x86_64-efi --efi-directory=/boot/efi`). Alpine's
+     release notes required it for both 3.24 and 3.25. Without it the machine can stop
+     at the boot loader on the next start.
+   - **A running service was upgraded** (`openssh`, `chrony`, anything in `rc-status`):
+     restart it, `doas rc-service <name> restart`. The upgrade replaces the files, not
+     the program already running from the old ones.
+   - **The kernel was upgraded:** it takes effect at the next boot. Ask the person
+     before rebooting, and tell them the rescue path first (below).
+5. Check: `rc-status` shows no crashed service, `apk audit --system` shows no
+   surprise, and the thing the person cares about still works.
+
+Never mix repositories of two Alpine releases, or of a release and `edge`, in
+`/etc/apk/repositories`. Moving to a new Alpine release is its own task: change every
+line of that file to the new version, then `doas apk upgrade --available`, and read
+that release's notes first (alpinelinux.org/releases).
+
+## The way back
+
+- **One package:** apk keeps every file it downloads in `/var/cache/apk` (the installer
+  links `/etc/apk/cache` there). The version from before an upgrade is still in that
+  folder: `ls /var/cache/apk/<name>-*`, then `doas apk add /var/cache/apk/<file>.apk`.
+  That files stay in the cache was tried (Dec 9, 2026); installing an older one from it
+  was not yet, so try it in the development VM before relying on it.
+  The cache grows; `doas apk cache clean` removes files no installed package uses, so
+  run it only once the upgrade has proved itself.
+- **The kernel:** there is no pin in `/etc/apk/world`. An exact version pin would
+  break a reinstall as soon as Alpine's mirrors drop that build, and a pinned kernel
+  misses security fixes. The gate is step 2 above: a kernel change always goes to the
+  person. If a new kernel fails, the old package in `/var/cache/apk` is the way back.
+- **A machine that does not boot or log in:** boot the Alpine USB stick, mount the
+  disk and repair it from there; or reinstall with the one-line installer (the home
+  folder is worth a backup before any kernel or boot loader change). tty2 and the
+  serial console stay plain Alpine logins and must never be touched.
+- **In the development VM** the person can take a snapshot first (`vm/vm.sh snap` on
+  the host). Ask for one before a kernel or boot loader change there.
+
+## balaur itself
+
+balaur runs from a copy of its build in `~/.balaur/bin/`. A new build never
+overwrites the running one.
+
+1. `cd ~/balaur-os && git fetch && git log --stat HEAD..origin/main`: read what would
+   change before taking it. Changing your own core needs the person's yes.
+2. `git pull`, then `cd balaur && cargo test --locked`.
+3. `balaur --rebuild` (in a shell, not through yourself: the person runs it, or you
+   run it and they restart balaur). It builds, checks that the new binary starts, keeps
+   the old one as `balaur.prev` and switches.
+4. If the new one misbehaves: `balaur --previous` runs the build from before.
+
+## The shipped extensions and skills
+
+They are root's copy in `/usr/local/share/balaur/`, made from the repository at install
+time. A `git pull` changes the repository, not the copy: the permission gate you run
+under stays the reviewed one until the person installs the new one with
+`doas balaur-ship`. Before they do, show them what changed:
+`diff -r ~/balaur-os/extensions /usr/local/share/balaur/extensions`, and run
+`~/balaur-os/extensions/permission-gate/test` if the gate is among the changes.

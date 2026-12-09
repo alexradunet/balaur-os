@@ -76,6 +76,12 @@ only by its owner:
 balaur sends it as `authorization: Bearer <key>`. Keys never go in git, and you never
 type them into a conversation: the person does that on the console themselves.
 
+Be plain with the person about what this protects. The key is kept out of the session
+log, out of command lines, and out of the environment of the commands you run (a
+`key_env` variable is not passed on). It is safe from other users of the machine. It
+is not secret from you: you run as the same user and can read the file. Never read,
+print or send a key file, and say so if a task would need it.
+
 ## Choosing one
 
 With one provider file, it is used. With several: `balaur --provider NAME` for one run,
@@ -115,6 +121,14 @@ reasoning field, every earlier turn sent to it carries that field, empty if need
   turn from the start, for a server that rejects a history without it, such as one you
   switch to mid-conversation.
 
+## https and certificates
+
+balaur checks a server's certificate against the list of public certificate authorities
+built into it, not against Alpine's `/etc/ssl/certs`. A hosted service works as it is.
+A server of your own with a self-made certificate can't be reached over `https://`
+yet: use `http://` on a network you trust, or put it behind a name with a public
+certificate.
+
 ## When something goes wrong
 
 | What you see | Likely cause | Try |
@@ -128,7 +142,11 @@ reasoning field, every earlier turn sent to it carries that field, empty if need
 | 422 "extra inputs are not permitted" | A strict server and a field in `extra`, or token counts | Remove that field from `extra`, or set `"usage": false` |
 | 401 or 403 | Missing or wrong key | Check `~/.config/balaur/keys/<name>` |
 | 429 | Rate limit, or quota used up | balaur waits and retries rate limits; quota needs your account |
+| `not with a stream of events` | The address answers, but is not a Chat Completions server (a login page, a proxy) | Check `base_url`; the message quotes what came |
+| `could not reach ... certificate` | The server's certificate is not from a public authority | See "https and certificates" above |
+| `is in use by another balaur` | A second balaur was started on the same session | Use the first one, or quit it |
 
 balaur retries a request that failed for a passing reason (no answer, 408, 409, 429,
-5xx), waiting as long as the server asks, up to two minutes. It stops at once for a
-quota error or the same server error twice, because waiting won't fix those.
+5xx), waiting as long as the server asks in seconds, up to two minutes. It stops at
+once for a quota error, the same server error twice, a bad address or a bad
+certificate, because waiting won't fix those.
