@@ -1,7 +1,0 @@
-{
-  "hooks": {
-    "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "./check", "timeout": 5 }] }
-    ]
-  }
-}

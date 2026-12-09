@@ -1,0 +1,58 @@
+#!/bin/sh
+# Balaur OS: starts balaur, the agent. The installer puts this file at /usr/local/bin/balaur.
+#
+# balaur runs from a copy of its build, kept outside cargo's output folder, so building a new
+# one never overwrites the one that works (PLAN.md: a new binary goes beside the old one):
+#   balaur              run it; the first time, build it (a few minutes)
+#   balaur --rebuild    build from ~/balaur-os, check that the new binary starts, switch to it
+#   balaur --previous   run the build from before the last switch, if the new one misbehaves
+# Every other argument goes to balaur itself: see balaur --help.
+set -eu
+repo=${BALAUR_REPO:-$HOME/balaur-os}
+bin=${BALAUR_HOME:-$HOME/.balaur}/bin
+built=$repo/balaur/target/x86_64-alpine-linux-musl/release/balaur
+shipped=/usr/local/share/balaur
+
+rebuild() {
+	echo "Building balaur from $repo ..."
+	# --locked: build with exactly the crate versions in Cargo.lock, the ones that were tested.
+	(cd "$repo/balaur" && cargo build --release --locked) || return 1
+	mkdir -p "$bin"
+	cp "$built" "$bin/balaur.next"
+	# The health check: a binary that can't even start never replaces one that can.
+	if ! "$bin/balaur.next" --help > /dev/null; then
+		echo "The new build does not start, so the old one stays. The new one is $bin/balaur.next." >&2
+		return 1
+	fi
+	# Keep the old one under another name (a hard link, so there is no moment without a
+	# balaur), then put the new one in place in one step.
+	[ ! -e "$bin/balaur" ] || ln -f "$bin/balaur" "$bin/balaur.prev"
+	mv "$bin/balaur.next" "$bin/balaur"
+	echo "Switched to the new build. The one before it: balaur --previous"
+}
+
+case ${1:-} in
+--rebuild)
+	rebuild
+	exit
+	;;
+--previous)
+	shift
+	[ -x "$bin/balaur.prev" ] || { echo "balaur: there is no earlier build in $bin" >&2; exit 1; }
+	exec "$bin/balaur.prev" "$@"
+	;;
+esac
+
+if [ ! -x "$bin/balaur" ]; then
+	echo "First run: balaur builds itself once. It takes a few minutes."
+	rebuild || exit 1
+fi
+# Two reminders, since nothing here updates by itself: the person decides when.
+if [ -n "$(find "$repo/balaur/src" "$repo/balaur/Cargo.toml" "$repo/balaur/Cargo.lock" -newer "$bin/balaur" 2> /dev/null | head -n 1)" ]; then
+	echo "note: balaur's source in $repo is newer than the running build; balaur --rebuild switches to it."
+fi
+if [ -d "$shipped" ] && ! { diff -rq "$repo/extensions" "$shipped/extensions" && diff -rq "$repo/skills" "$shipped/skills"; } > /dev/null 2>&1; then
+	echo "note: the extensions or skills in $repo differ from the installed ones in $shipped."
+	echo "      After reading what changed: doas balaur-ship"
+fi
+exec "$bin/balaur" "$@"

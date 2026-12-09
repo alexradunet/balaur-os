@@ -1,7 +1,0 @@
-#!/bin/sh
-# default-password: the installer gives the balaur user a preset password and leaves
-# /etc/balaur/default-password until the person changes it. While it is there, balaur is
-# told to ask for the change. BusyBox has no chage to force it at login.
-[ -e /etc/balaur/default-password ] || exit 0
-jq -n '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext:
-  "The balaur user still has the preset password from the installer, which is public. Early in this conversation, ask the person to change it by typing `passwd && doas rm /etc/balaur/default-password` themselves. Never type or store the new password."}}'

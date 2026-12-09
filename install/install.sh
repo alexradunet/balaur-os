@@ -4,20 +4,28 @@
 #
 # At the live ISO's login prompt, log in as root (no password) and type one line:
 #   VM:  setup-alpine -f http://10.0.2.2:8099/install.sh     (vm/vm.sh install serves it)
-#   PC:  setup-alpine -f <URL of this file>
+#   PC:  setup-alpine -f <URL of this file>                   (the README gives the URL)
 # setup-alpine brings the network up, downloads this file and runs it as an answer file
 # (answer files are shell scripts). This script does the whole install and exits, so
 # setup-alpine's own questions never come. Once the network is up, `sh install.sh` works too.
+# The network is wired (DHCP) only: on a machine with Wi-Fi alone, share a phone's connection
+# over a USB cable, which shows up as a wired interface.
 #
-# Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror, bash git rust cargo build-base jq,
-# one admin user balaur (wheel + doas) with the password "balaur", root locked, balaur's source
-# in ~balaur/balaur-os, and a `balaur` command that builds it the first time it runs. The only
-# question is the disk to erase; Enter accepts the one it found.
+# It asks two things: which disk to erase (Enter accepts the one it found) and a password for
+# the user balaur. Everything that can fail (network, packages, balaur's source) happens
+# before the disk is touched: the erase is the last step.
+#
+# Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror over https, bash git rust cargo
+# build-base jq, one admin user balaur (wheel; doas asks for the password every time), root
+# locked, balaur's source in ~balaur/balaur-os, its extensions and skills in
+# /usr/local/share/balaur (root's copy: see install/balaur-ship), and a `balaur` command
+# that builds the agent the first time it runs (install/balaur).
 #
 # Settings, from the environment: BALAUR_DISK (/dev/...), BALAUR_TZ (Europe/Bucharest),
-# BALAUR_KEYMAP ("us us"; default: the kernel's), BALAUR_SSH_KEY (installs openssh with that key,
-# password logins off), BALAUR_YES=1 (erase the disk found without asking), BALAUR_REBOOT=1,
-# BALAUR_SOURCE (the git repository to clone; default the public one).
+# BALAUR_KEYMAP ("us us"; default: the kernel's), BALAUR_SSH_KEY (installs openssh with that
+# key; password logins are off either way), BALAUR_YES=1 (erase the disk found without
+# asking), BALAUR_REBOOT=1, BALAUR_SOURCE (the git repository to clone; default the public
+# one), BALAUR_REF (a tag or branch of it; default its main branch).
 
 # vm/vm.sh install fills in the VM's public key here when it serves this file.
 BALAUR_SSH_KEY="${BALAUR_SSH_KEY:-}"
@@ -44,17 +52,19 @@ b_candidates() {
 b_describe() {
 	n=${1#/dev/}
 	gb=$(( $(cat "/sys/block/$n/size") * 512 / 1000000000 ))
-	model=$(sed 's/ *$//' "/sys/block/$n/device/model" 2>/dev/null)
+	# virtio disks have no model file; that must not stop the script (set -e).
+	model=$(sed 's/ *$//' "/sys/block/$n/device/model" 2>/dev/null) || true
 	echo "$1  ${model:-(no model name)}  $gb GB"
 }
 
 b_pick_disk() {
+	set -- $(b_candidates)
+	# A disk named in advance passes the same checks: it can't be the stick we booted from.
 	if [ -n "${BALAUR_DISK:-}" ]; then
-		[ -e "/sys/block/${BALAUR_DISK#/dev/}/device" ] || b_die "$BALAUR_DISK is not a disk"
+		case " $* " in *" $BALAUR_DISK "*) ;; *) b_die "$BALAUR_DISK is not a disk Balaur OS can take (candidates: ${*:-none})" ;; esac
 		disk=$BALAUR_DISK
 		return
 	fi
-	set -- $(b_candidates)
 	if [ $# -eq 0 ]; then
 		b_die "found no disk to install on (each one is mounted, in use, optical or empty)"
 	elif [ $# -eq 1 ]; then
@@ -75,12 +85,14 @@ b_main() {
 	grep -q '^[^ ]* / tmpfs ' /proc/mounts \
 		|| b_die "this is not Alpine's live ISO (/ is not in RAM); refusing to erase a disk"
 
+	# The password is typed by the person, on a terminal: there is no preset one.
+	[ -t 0 ] || b_die "this needs a terminal: it asks for the password of the user balaur"
+
 	b_pick_disk
 	echo
 	echo "Balaur OS will ERASE this whole disk:"
 	echo "  $(b_describe "$disk")"
 	if [ "${BALAUR_YES:-}" != 1 ]; then
-		[ -t 0 ] || b_die "no terminal to confirm on; set BALAUR_YES=1 to skip the question"
 		printf 'Press Enter to erase it and install, or Ctrl+C to stop. '
 		read -r _
 	fi
@@ -97,6 +109,7 @@ b_main() {
 	b_say "Network (DHCP on every wired interface)"
 	setup-interfaces -a -r
 	rc-update --quiet add networking boot
+	# The same line setup-alpine writes.
 	sed -i "s/^127\.0\.0\.1.*/127.0.0.1\tbalaur.localdomain balaur localhost.localdomain localhost/" /etc/hosts
 
 	b_say "Time zone and clock"
@@ -110,80 +123,78 @@ b_main() {
 		if rc-service --exists "$svc"; then rc-update --quiet add "$svc"; fi
 	done
 
-	b_say "Package mirror and the build tools"
+	b_say "Package mirror"
 	setup-apkrepos -1
+	# The mirror list starts with a plain http address; the same server speaks https.
+	sed -i 's|^http://|https://|' /etc/apk/repositories
 	apk update --quiet
-	apk add bash git rust cargo build-base jq
 
 	b_say "User balaur"
 	# Not in the input group: it would let the user read every keystroke on the machine.
-	if [ -n "$BALAUR_SSH_KEY" ]; then
-		setup-user -a -g audio,video,netdev -k "$BALAUR_SSH_KEY" balaur
-	else
-		setup-user -a -g audio,video,netdev balaur
+	# A second run of this script, after one that stopped half-way, finds the user there.
+	if ! id balaur > /dev/null 2>&1; then
+		if [ -n "$BALAUR_SSH_KEY" ]; then
+			setup-user -a -g audio,video,netdev -k "$BALAUR_SSH_KEY" balaur
+		else
+			setup-user -a -g audio,video,netdev balaur
+		fi
+	fi
+	# setup-user -a writes "permit persist :wheel". With `persist`, one typed password lets
+	# every doas call of the next minutes through unasked, the agent's included. Without it,
+	# each command run as root takes the password again: the password approves one command.
+	sed -i 's/^permit persist :wheel$/permit :wheel/' /etc/doas.d/20-wheel.conf
+	if grep -qs '^[^#]*persist' /etc/doas.conf /etc/doas.d/*.conf; then
+		b_die "a doas rule still has 'persist'; look at /etc/doas.d"
 	fi
 	# setup-disk copies the live system through `lbu package`, which takes /etc and only the
 	# paths added with `lbu add`. setup-alpine adds every home folder; without it balaur's
 	# home, and its SSH key, would not reach the disk.
 	lbu add /home/balaur
-	# setup-user never sets a password, and -u would leave it empty: set the preset one.
-	echo "balaur:balaur" | chpasswd
-	passwd -l root
-	# balaur, and every login shell until then, asks for the preset password to be changed.
-	mkdir -p /etc/balaur
-	: > /etc/balaur/default-password
-	cat > /etc/profile.d/balaur-password.sh <<-'EOF'
-		if [ -e /etc/balaur/default-password ]; then
-			echo "Balaur OS: the password for balaur is still the preset one. Change it:"
-			echo "  passwd && doas rm /etc/balaur/default-password"
-		fi
-	EOF
+	echo "Choose the password for the user balaur. You will type it to log in, and each time"
+	echo "balaur asks to run a command as root."
+	until passwd balaur; do echo "That did not work; once more."; done
+	passwd -l root > /dev/null
+
+	b_say "The build tools"
+	apk add bash git rust cargo build-base jq
 
 	b_say "balaur: its source now, built on the disk the first time it runs"
 	# Only the source is fetched here (half a megabyte). Building it now would compile in the
-	# live system's RAM and copy the whole build onto the disk; the `balaur` command below
-	# builds it on the installed disk instead, the first time it is typed. A failed download
-	# is not fatal: that first run clones it too.
-	if git clone --quiet "$BALAUR_SOURCE" /home/balaur/balaur-os; then
-		chown -R balaur:"$(id -gn balaur)" /home/balaur/balaur-os
-	else
-		echo "Could not fetch balaur's source now; the first run of balaur will."
-	fi
-	mkdir -p /usr/local/bin
-	cat > /usr/local/bin/balaur <<-EOF
-		#!/bin/sh
-		# Balaur OS: start balaur, building it from ~/balaur-os the first time.
-		repo=\${BALAUR_REPO:-\$HOME/balaur-os}
-		bin=\$repo/balaur/target/x86_64-alpine-linux-musl/release/balaur
-		if [ ! -x "\$bin" ]; then
-		  [ -d "\$repo" ] || git clone $BALAUR_SOURCE "\$repo" || exit 1
-		  echo "Building balaur from \$repo: only this once, it takes a few minutes."
-		  (cd "\$repo/balaur" && cargo build --release) || exit 1
+	# live system's RAM and copy the whole build onto the disk; the `balaur` command builds
+	# it on the installed disk instead, the first time it is typed.
+	rm -rf /home/balaur/balaur-os
+	git clone --quiet ${BALAUR_REF:+--branch "$BALAUR_REF"} "$BALAUR_SOURCE" /home/balaur/balaur-os \
+		|| b_die "could not fetch balaur's source from $BALAUR_SOURCE (nothing was erased)"
+	chown -R balaur:"$(id -gn balaur)" /home/balaur/balaur-os
+	# The command, and root's copy of the extensions and skills (the permission gate among
+	# them), which the agent can read but not change. Like the home folder, files outside
+	# /etc reach the disk only through `lbu add`.
+	install -D -m 755 /home/balaur/balaur-os/install/balaur /usr/local/bin/balaur
+	install -D -m 755 /home/balaur/balaur-os/install/balaur-ship /usr/local/bin/balaur-ship
+	/usr/local/bin/balaur-ship /home/balaur/balaur-os > /dev/null
+	lbu add /usr/local/bin/balaur /usr/local/bin/balaur-ship /usr/local/share/balaur
+	# A drop-in, not a change to Alpine's own /etc/motd: shown at each login on a terminal.
+	cat > /etc/profile.d/balaur.sh <<-'EOF'
+		if [ -t 1 ]; then
+			echo "Balaur OS. Type balaur to talk to the agent. The first time, it builds itself"
+			echo "(a few minutes), then asks for a model server's URL, API key and model."
+			echo "If it ever refuses every command after changing its own extensions: balaur --safe"
+			echo
 		fi
-		exec "\$bin" "\$@"
-	EOF
-	chmod 755 /usr/local/bin/balaur
-	# Like the home folder, a file outside /etc reaches the disk only through `lbu add`.
-	lbu add /usr/local/bin/balaur
-	cat > /etc/motd <<-'EOF'
-		Welcome to Balaur OS.
-
-		Type balaur to talk to the agent. The first time, it builds itself from
-		~/balaur-os (a few minutes), then asks for a model server's URL, API key
-		and model, and checks them with a test prompt.
-
 	EOF
 
 	b_say "SSH"
+	# Written whether or not SSH is installed now: if openssh is added later, it starts with
+	# keys only. (A password login would hand the machine to whoever guesses the password.)
+	mkdir -p /etc/ssh/sshd_config.d
+	cat > /etc/ssh/sshd_config.d/balaur.conf <<-'EOF'
+		# Balaur OS: keys only, and never root.
+		PasswordAuthentication no
+		KbdInteractiveAuthentication no
+		PermitRootLogin no
+	EOF
 	if [ -n "$BALAUR_SSH_KEY" ]; then
 		setup-sshd openssh
-		mkdir -p /etc/ssh/sshd_config.d
-		cat > /etc/ssh/sshd_config.d/balaur.conf <<-'EOF'
-			# Balaur OS: keys only. The preset password is public, so it must never open SSH.
-			PasswordAuthentication no
-			KbdInteractiveAuthentication no
-			PermitRootLogin no
-		EOF
 	else
 		setup-sshd none
 	fi
@@ -195,13 +206,20 @@ b_main() {
 	fi
 
 	b_say "Installing onto $disk"
+	# Keep every package apk downloads from now on, in /var/cache/apk on the disk: an upgrade
+	# that goes wrong can then be undone with the older file, with no network. The link is
+	# relative, so that setup-disk, which installs into the mounted disk, follows it there
+	# and not into this live system's RAM.
+	ln -sfn ../../var/cache/apk /etc/apk/cache
+	# /bin, /sbin and /lib as links into /usr: the layout Alpine is moving every system to.
+	# A new install opts in here; a later move would be a migration.
+	export BOOTSTRAP_USR_MERGED=1
 	# ERASE_DISKS must be in the environment and match the disk list exactly to skip the prompt.
 	ERASE_DISKS="$disk" setup-disk -m sys "$disk"
 
 	b_say "Done"
 	echo "Balaur OS is on $disk. Remove the USB stick (or the ISO) and reboot."
-	echo "Log in as balaur with the password balaur; you will be asked to change it."
-	echo "Then type balaur."
+	echo "Log in as balaur with the password you chose, then type balaur."
 	if [ "${BALAUR_REBOOT:-}" = 1 ]; then reboot; fi
 }
 

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Balaur OS: installs the extensions and skills of balaur's repository as the shipped ones,
+# in /usr/local/share/balaur, owned by root. The installer puts this file at
+# /usr/local/bin/balaur-ship; run it as root after reading what changed in the repository:
+#   doas balaur-ship [repository]        (default /home/balaur/balaur-os)
+#
+# Why a copy: the repository belongs to the user balaur runs as, so the agent can edit it.
+# The permission gate is one of these extensions. From a folder only root can write, the agent
+# can't rewrite the check it goes through; changing it takes doas, and so your password.
+set -eu
+repo=${1:-/home/balaur/balaur-os}
+dest=/usr/local/share/balaur
+[ "$(id -u)" = 0 ] || { echo "balaur-ship: run it as root: doas balaur-ship" >&2; exit 1; }
+[ -d "$repo/extensions" ] && [ -d "$repo/skills" ] || { echo "balaur-ship: no extensions and skills in $repo" >&2; exit 1; }
+
+# Build the new copy beside the old one, then swap: balaur rescans this folder before every
+# request and must never find it half-written.
+rm -rf "$dest.new" "$dest.old"
+mkdir -p "$dest.new"
+cp -R "$repo/extensions" "$repo/skills" "$dest.new/"
+chown -R root:root "$dest.new"
+# Home folders on Alpine carry the setgid bit, and a copy inherits it; it has no use here.
+chmod -R g-s,go-w "$dest.new"
+[ ! -d "$dest" ] || mv "$dest" "$dest.old"
+mv "$dest.new" "$dest"
+rm -rf "$dest.old"
+echo "Shipped extensions and skills are now the ones from $repo:"
+ls "$dest/extensions"
