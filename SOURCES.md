@@ -1,0 +1,58 @@
+# Balaur OS — sources
+
+Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, newest
+first. An *(unverified)* marker in those files is removed only when its source is listed
+here. "Development VM" means the claim was tried on the installed system, not only read.
+
+## Adversarial review and its fixes, Dec 9, 2026
+
+- Development VM (Alpine 3.25.0, rust 1.100.1): before the fix, `doas true` started by the `sh` tool sat stopped (process state T) and no password prompt appeared; after it, the prompt appears and an empty password gives "Authentication failed". Ctrl+C on `sleep 100` stops the command and balaur keeps running. With `yes` running, balaur's memory stayed at 2.6 MB. A key typed before the approval question no longer answers it. A hook returning `updatedInput` with "allow" leads to a question that shows the new command
+- Development VM: 31 unit tests pass with `cargo test --release --locked`; `extensions/permission-gate/test` gives the same 88 answers under Alpine's BusyBox 1.38.0 as under dash on the host
+- Development VM: a crate under a folder with its own `.cargo/config.toml` builds `--offline` with `serde_json` in 5.7 s and is `static-pie linked`; a second crate sharing the `target-dir` builds in 0.2 s
+- Development VM: `/etc/apk/repositories` on a fresh install had `http://dl-cdn.alpinelinux.org/alpine/v3.25/main`; the EFI partition is mounted at `/boot/efi`
+- A throwaway VM (4 vCPUs, 4 GB), Dec 9, 2026, installed from the working tree with the one line: 105 s to "Done"; 8 s from power-on to a login. On the installed disk: `/bin`, `/sbin` and `/lib` are links into `/usr`; the mirror line is https; `/etc/apk/cache` links to `/var/cache/apk`, which held only the index after the install and kept `tree-2.3.2-r0.*.apk` after `doas apk add tree`; `/usr/local/share/balaur` belongs to root and `touch` on the gate there is refused; `/etc/doas.d/20-wheel.conf` is `permit :wheel` and two doas calls in a row each asked for the password; the first `balaur` built in 67 s and asked for the base URL; `balaur --rebuild` after a source change took 6 s and left `balaur.prev`; the gate's table gave 88 of 88
+- alpine-conf `setup-user.in` (writes `permit persist :wheel` to `/etc/doas.d/20-wheel.conf`), `setup-alpine.in`, `setup-disk.in` (`BOOTSTRAP_USR_MERGED`), `setup-devd.in`: https://github.com/alpinelinux/alpine-conf (master branch, read Dec 8, 2026)
+- doas.conf(5), `persist`: https://man.openbsd.org/doas.conf.5 ; OpenDoas `readpassphrase.c` and `timestamp.c`: https://github.com/Duncaen/OpenDoas
+- Alpine 3.25.0 release (Dec 3, 2026; `grub-install` after a GRUB upgrade): https://alpinelinux.org/posts/alpine-3.25.0-released/ ; support dates: https://alpinelinux.org/releases/
+- Alpine /usr merge announcement (Oct 1, 2025): https://alpinelinux.org/posts/2025-10-01-usr-merge/
+- Alpine openssh password-authentication advisory (Nov 5, 2026): https://alpinelinux.org/posts/2026-11-05-openssh-password-authentication-bypass/
+- apk-world(5), apk-cache(5), apk-audit(8): https://github.com/alpinelinux/apk-tools/tree/master/doc
+- OpenRC `supervise-daemon` guide (respawn, health checks) and user services guide: https://github.com/OpenRC/openrc ; Alpine 3.25 packages openrc 0.64.3 with `openrc-user`: https://pkgs.alpinelinux.org/packages?name=openrc*&branch=v3.25
+- Alpine `rust` APKBUILD (the Alpine target links dynamically by default): https://github.com/alpinelinux/aports/blob/master/main/rust/APKBUILD ; `bubblewrap` 0.13.1 in main, not setuid: https://github.com/alpinelinux/aports/blob/master/main/bubblewrap/APKBUILD
+- ureq 3.6.0: default features `rustls` (aws-lc-rs, bundled webpki roots) and `gzip`: https://docs.rs/crate/ureq/3.6.0/features ; root certificates: https://docs.rs/ureq/3.6.0/ureq/tls/enum.RootCerts.html ; aws-lc-rs needs only a C compiler on Linux: https://aws.github.io/aws-lc-rs/requirements/linux.html
+- Claude Code hooks, permissions and sandboxing docs ("isn't a security boundary around the program"; a timed-out hook does not block): https://code.claude.com/docs/en/hooks , https://code.claude.com/docs/en/permissions , https://code.claude.com/docs/en/sandboxing
+- cargo script is not stable: https://github.com/rust-lang/cargo/pull/16569 ; cargo configuration is read from the current folder and its parents: https://doc.rust-lang.org/cargo/reference/config.html
+- Agents that write their own tools: Armin Ronacher, "Pi" (Jan 31, 2026): https://lucumr.pocoo.org/2026/1/31/pi/ ; Anthropic, "Writing tools for agents": https://www.anthropic.com/engineering/writing-tools-for-agents
+- kmscon as a distribution's console: https://fedoraproject.org/wiki/Changes/UseKmsconVTConsole ; its README ("loadkeys doesn't work"): https://github.com/kmscon/kmscon ; kmscon, foot and cage in Alpine: https://pkgs.alpinelinux.org/packages?name=kmscon&branch=edge
+- Dan McKinley, "Choose Boring Technology": https://mcfunley.com/choose-boring-technology
+- Not reached: the Alpine wiki and gitlab.alpinelinux.org answered 403 during the review, so statements that rest on them are marked *(unverified)* where they appear
+- The full review, with every finding and its line reference, is kept outside the repository (`reports/`)
+
+## Earlier
+
+- NVIDIA open kernel modules README (595.84); Alpine wiki: NVIDIA and Btrfs
+- mini-swe-agent repository; pi coding agent write-up (Mario Zechner)
+- ioctl_kd(2) man page; kmscon repository
+- libghostty-vt crate docs; ureq crate docs
+- herdr-core repository
+- Alpine wiki: Device Manager and Configure Networking
+- libghostty-vt kitty graphics API and Ghostty 1.4 release notes
+- Kitty graphics support by terminal library
+- drm-rs and Smithay dumb-buffer example
+- HarfRust and rustybuzz deprecation
+- yaft-drm, opalterm
+- Claude Code setup, openai/codex
+- Alpine 3.25 `setup-alpine` (`-c`, `-f` with a URL), `setup-disk` (`ERASE_DISKS`) and `initramfs-init` (`apkovl`), read on the installed development VM
+- Deep research on easy Alpine installs, Dec 8, 2026: alpine-conf `setup-alpine.in`, `setup-disk.in` (`ERASE_DISKS`, `lbu package`, world on the target), `setup-user.in`; mkinitfs `initramfs-init.in` (apkovl, tiny-cloud); Alpine wiki "Using an answerfile with setup-alpine"; ncopa's tiny-cloud install example on alpine-devel
+- Development VM, Dec 8, 2026: a full install with the one line, then a boot from disk; on the live ISO, BusyBox `wget` fetched an HTTPS page through `ssl_client`
+- A throwaway VM (4 vCPUs, 4 GB), Dec 8, 2026: the one-line install with the source clone took 141 s including the reboot; on the installed disk the first `balaur` downloaded its crates and built in 66 s, then printed the provider setup; the second start was instant
+- Deep research on minimal extensible agent harnesses, Dec 8, 2026: pi extensions docs (0.73.1 and 1.x), DeepSeek Harness (github.com/deepseek-ai/deepseek-harness), mini-swe-agent, Claude Code hooks and plugins reference, Codex hooks, MCP 2026-07-28 stdio transport. Refuted there: that mini-swe-agent's core is about 100 lines with bash as its only tool
+- Mistral docs, Dec 8, 2026: the chat completions endpoint (tools, `finish_reason` values, thinking chunks, arguments sent whole, `data: [DONE]`), the variations balaur's stream parser accepts
+- balaur against a fake Chat Completions server in the VM, Dec 8, 2026: request shape, a profile's `extra` fields, no `authorization` header without a key, `reasoning_content` sent back with its message, tool results, and resuming a session. Fault injection on the same server: SSE comments, usage chunks, a mid-stream error, `[DONE]` without a finish, an unknown finish, calls without `index`, a signature and `reasoning_details` sent back, thinking chunks, `retry-after` as a fraction, a date, milliseconds and 3600 s, a quota 429, a repeated 500, stalls before and during a reply, a context-full 400, and switching to a strict server and to one that wants `reasoning_content` on every turn
+- Deep research on a vendor-agnostic model layer, Dec 8, 2026: DeepSeek's thinking-mode guide (api-docs.deepseek.com/guides/thinking_mode, `reasoning_content` must go back during tool calls), Gemini thought signatures, ureq 3.6 `config.rs` (no timeouts by default), openai-python's retry rules, llama.cpp server README (pings while reading a prompt, default port 9931). Report kept outside the repository
+- Development VM: linux-lts has `CONFIG_FB=y`, `CONFIG_FB_EFI=y`, `CONFIG_DRM_FBDEV_EMULATION=y`
+- Adversarial review of the repository, Dec 8, 2026 (alpine-conf, mdev-conf and the kernel config read from the Alpine 3.25 ISO)
+- Development VM: `/proc/sys/kernel/sysrq` is 1 and linux-lts has `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x1`
+- Development VM: `/boot` holds unversioned `vmlinuz-lts` and `initramfs-lts`; `apk add --simulate linux-lts=7.3.7-r1` accepts the pin; Alpine 3.25 packages only the `linux-lts` and `linux-virt` kernels
+- Development VM on Alpine 3.25 linux-lts 7.3.7: with bochs blacklisted, `/sys/class/drm/card0` is `simple-framebuffer`; `/etc/mdev.conf` loads modules with `modprobe -q -b`
+- Alpine 3.25 rust 1.100.1 on the development VM: host target `x86_64-alpine-linux-musl`, dynamic by default, `static-pie linked` with `+crt-static` (test builds); `apk search` lists `libxkbcommon-static`

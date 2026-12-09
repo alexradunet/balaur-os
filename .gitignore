@@ -6,3 +6,10 @@ vm/shots/
 
 # Build output of balaur, rebuilt on the device.
 balaur/target/
+
+# Research reports and their notes: kept beside the repository, never in it.
+reports/
+research_notes/
+
+# An agent's or editor's own settings for this checkout.
+.claude/settings.local.json

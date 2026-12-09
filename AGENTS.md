@@ -4,16 +4,30 @@ Guidance for coding agents working in this repository.
 
 ## What this is
 
-Balaur OS is a minimal, terminal-only operating system for a coding agent: Alpine Linux as shipped, plus two Rust programs we write ourselves:
+Balaur OS is a minimal, terminal-only operating system for a coding agent: Alpine Linux as shipped, plus what we write ourselves.
 
-- **balaur** — the agent. Talks to the model, owns the terminals (PTYs held by separate holder processes), and keeps its session log and terminals alive across restarts.
-- **screen** — the bare-metal terminal. Draws to DRM dumb buffers with the CPU and reads the keyboard through evdev + xkbcommon. It is only balaur's window.
+- **balaur** — the agent, a Rust program (`balaur/`). It talks to a model server, runs commands through one tool (`sh`), keeps its session log across restarts, and grows through extensions (`extensions/`) and skills (`skills/`). It is a line-based chat on the plain Linux console.
+- **The glue** — short POSIX shell: the installer (`install/install.sh`), the `balaur` command that builds the agent and keeps the previous build (`install/balaur`), `install/balaur-ship`, the shipped extensions, and `vm/vm.sh`.
+- **screen** — our own bare-metal terminal. It is planned, postponed and not written; see ROADMAP.md.
 
-**Status:** balaur v0 exists: the core in `balaur/` (Rust), extensions in `extensions/`, skills in `skills/`. screen does not exist yet. balaur is built and run inside the VM; `cargo` is not on the host. [PLAN.md](PLAN.md) is the source of truth for every technology decision; read it before proposing or changing anything.
+A person installs Balaur OS to work with an agent and to learn how Linux works, with balaur explaining. So every choice should stay inspectable with stock tools.
+
+Four files hold the design. Read the relevant one before proposing or changing anything:
+
+- [PLAN.md](PLAN.md) — what is decided **and built**. The source of truth. It must stay under 30,000 characters, so that balaur can read it with one `sh` call.
+- [ROADMAP.md](ROADMAP.md) — what is planned and not built, and what would start each part.
+- [LEARN.md](LEARN.md) — the glossary, for a reader new to OS internals.
+- [SOURCES.md](SOURCES.md) — where each claim comes from.
 
 ## Development environment (host side, not part of the OS)
 
 - `vm/vm.sh` runs the development VM: Alpine under QEMU with UEFI. Its serial console is on the terminal that runs it. It also covers snapshots, screenshots (`shot`), `ssh`, raw `qmp`, and installs (`install` serves `install/install.sh`, the one-line installer for the VM and PCs). Run it with no arguments for usage. Disks and the ISO are git-ignored.
+- `cargo` is not on the host: balaur is built and tested inside the VM. After changing Rust code, copy the tree in and run the tests:
+
+      git ls-files -co --exclude-standard | tar cf - -T - | vm/vm.sh ssh 'cd ~/balaur-os && tar xf -'
+      vm/vm.sh ssh 'cd ~/balaur-os/balaur && cargo test --locked'
+
+- After changing the permission gate, run its table (it needs only `sh` and `jq`, so it runs on the host and on the device): `extensions/permission-gate/test`.
 - The host side stays this small on purpose. This repository prepares Balaur OS, balaur included, as well as we can; after that, development happens inside the VM and balaur takes it over. Don't add host-side tooling (dashboards, editor or terminal-app integrations) beyond what running the VM needs.
 - An agent drives the VM through the terminal that runs `vm/vm.sh run` (its serial console) and through `vm/vm.sh` for everything else.
 
@@ -22,34 +36,38 @@ Balaur OS is a minimal, terminal-only operating system for a coding agent: Alpin
 These come from PLAN.md. Apply them when suggesting libraries, packages or designs.
 
 1. **Alpine as shipped.** Use Alpine's packages, kernel, initramfs, init scripts and defaults. Never rebuild or replace anything Alpine already packages. Our work starts above the login prompt.
-2. **Pareto rule.** If something already in the image covers about 80% of a need, use it and stop. Add a bigger component only when a real need shows up in use, not in advance.
-3. **Build what defines the OS, borrow the rest.** Custom code is for balaur and screen only. Fonts, keyboard layouts, Wi-Fi, DHCP and time sync are borrowed.
+2. **Pareto rule.** If something already in the image covers about 80% of a need, use it and stop. Add a bigger component only when a real need shows up in use, not in advance. A part that is planned but not built goes in ROADMAP.md with what would start it.
+3. **Build what defines the OS, borrow the rest.** Programs we write are Rust. Glue is short POSIX shell (BusyBox ash must run it), and shell that guards something has a test. Fonts, keyboard layouts, Wi-Fi, DHCP and time sync are borrowed.
 4. **Older, heavily tested wins ties.**
 5. **Terminal-only.** No display server, compositor or web engine in the base.
-6. **Rust-first, not Rust-only.** Everything we write is Rust, built with Alpine's own rustc (target `x86_64-alpine-linux-musl`; no rustup) and linked statically (`+crt-static`, in `.cargo/config.toml`; don't remove it). C dependencies (ring, libxkbcommon) are accepted where no mature pure-Rust option exists; the device carries `build-base`.
+6. **Rust, as Alpine builds it.** Alpine's own rustc (target `x86_64-alpine-linux-musl`; no rustup), linked statically (`+crt-static`, in `.cargo/config.toml`; don't remove it), no `unsafe` code (`#![forbid(unsafe_code)]`), builds with `--locked`. C inside a dependency is accepted where no mature pure-Rust option exists (aws-lc-rs under rustls); the device carries `build-base`. Every crate added is code the device compiles: keep the list short.
 7. **No D-Bus, no systemd, no udev** in the base unless a decision in PLAN.md changes that.
+8. **Stay inside Alpine's boundaries.** A Balaur-specific system setting is a file named `balaur*` in a drop-in folder; don't edit a file a package owns.
+9. **Every new feature of balaur is an extension, not core**, and no model provider is built in or suggested anywhere.
 
-The six decision criteria (minimal, simple, capable, self-evolvable, agent-legible, terminal-only) are defined in PLAN.md's first section.
+The seven decision criteria (minimal, simple, capable, self-evolvable, agent-legible, terminal-only, teaches) are defined in PLAN.md's first section.
 
-## Editing PLAN.md
+## Editing the design files
 
-- Each section follows the same shape: a **Decision** paragraph, a **Learn** glossary, then option tables with a **Verdict** column. Keep that shape.
-- When a choice changes, update every place it appears: the section's Decision and table, the *Smallest package set* table, the *Recommended stack v0* table, *Open decisions*, and the *Adversarial review* notes if relevant. Contradictions between sections are the most common mistake.
-- Mark claims you have not checked against a source with *(unverified)*. Remove the marker only when you have a source, and add that source to *Sources*.
+- **Say only what is true today in PLAN.md.** A sentence about something unbuilt belongs in ROADMAP.md. The most damaging mistake this project has made was a plan that described guardrails the installed system did not have.
+- PLAN.md sections follow one shape: a **Decision** paragraph, then tables with a **Verdict** or **Status** column. ROADMAP.md keeps the same shape for planned parts. Terms are defined in LEARN.md, not inline.
+- When a choice changes, update every place it appears: the section's Decision and table, *What the installer puts on the disk*, *The stack and the open decisions*, the skills and `balaur/src/system.md` if they mention it, and AGENTS.md. Contradictions between files are the most common mistake.
+- Mark claims you have not checked against a source with *(unverified)*. Remove the marker only when you have a source, and add that source, with its URL and date, to SOURCES.md.
 - Resolve an open decision by ticking it (`- [x]`) with a one-line outcome, or removing it once the decision text above reflects it.
-- Write plainly: short sentences, no marketing language. The Learn glossaries are for a reader new to OS internals, so define terms there rather than assuming them.
+- Write plainly: short sentences, no marketing language. LEARN.md is for a reader new to OS internals.
 - Tables use GitHub-flavoured Markdown. Don't put `|` inside cells.
+- `skills/extensions.md` is the extension contract as its author reads it; `balaur/src/ext.rs` is the contract as it runs. Change them together.
 
 ## Safety rules for the system itself
 
-When writing code or scripts for balaur, screen or the device, keep the guardrails from PLAN.md:
+What holds on an installed system, and what you must do because nothing enforces it:
 
-- balaur runs as the normal user; system changes go through `doas` with a narrow rule list.
-- Ask before installing packages, changing balaur's core, changing screen while it runs as root, the kernel or firmware, or deleting outside the home directory.
-- Never change balaur and screen in the same step.
-- New binaries are installed beside the old one (`screen.next`), never over it; the supervisor falls back if the health check fails within 10 seconds.
-- Keep the kernel pinned in `/etc/apk/world`; kernel upgrades are deliberate and tried in the VM first, with the Alpine USB stick as the rescue boot. Never touch the tty2 getty or the serial console.
-- Secrets (Wi-Fi passwords, API keys) never go in the repository.
+- balaur runs as the normal user. A system change goes through `doas`, which asks for the person's password every time (the rule is `permit :wheel`, never with `persist` or `nopass`). Never add a doas rule without the person's yes.
+- Ask the person, in words, before installing packages or crates, changing balaur's core, the kernel, firmware or boot loader, or deleting outside the home directory. The permission gate asks about the usual spellings of these, but it matches text and is not a boundary (`extensions/permission-gate/cases` lists the known gaps). Don't describe it as one, and don't lengthen its pattern list to chase a spelling.
+- The shipped extensions are root's copy in `/usr/local/share/balaur`. A change to them reaches the device only through `doas balaur-ship`.
+- A new balaur binary never overwrites the running one: `balaur --rebuild` builds beside it, checks it starts, and keeps the previous build. Change one program per step.
+- No kernel pin: an exact pin breaks a reinstall once mirrors drop that build. A kernel, firmware or boot loader upgrade is deliberate, needs a human yes and is tried in the VM first, with the Alpine USB stick as the rescue boot. Never touch the tty2 getty or the serial console.
+- Secrets (Wi-Fi passwords, API keys) never go in a repository, and you never type, read or print one.
 
 ## Commits
 
