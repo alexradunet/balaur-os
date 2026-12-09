@@ -10,7 +10,7 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
 line-based chat on the plain Linux console; two shipped extensions (`permission-gate`,
-`skills`) and five skills; a `balaur` command that builds the agent on the device and
+`skills`) and six skills; a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), sub-agents, Wi-Fi setup,
 compaction. Balaur OS follows no proven
@@ -30,7 +30,7 @@ tested one wins.
 | Simple | One person can read it and reason about its failures | Can you explain how it breaks? |
 | Capable | An agent can do real work in it: a shell, a compiler, a package manager, the network. A richer terminal (wide Unicode, mouse, images) is on the roadmap, not in v0 | Can balaur build and plug in a new tool for itself? |
 | Self-evolvable | The agent can change the system on the device, and a change can be undone | Can a bad build be replaced by the one before it with one command? |
-| Agent-legible | Common in agents' training data, well documented | Will the agent write correct code against it on the first try? |
+| Agent-legible | Common in agents' training data, well documented, and controllable by an agent: every function a command or a text protocol, every state readable as text | Will the agent write correct code against it on the first try, and can it drive it without a person's hands? |
 | Terminal-only | No display server, compositor or web engine in the base | Does it run without Wayland, X11 or a browser? |
 | Teaches | A person new to Linux can see how it works: stock tools with manual pages, plain-text configuration, nothing hidden behind our own layer | Can you find everything that differs from stock Alpine with `ls`, `cat` and `apk`? |
 
@@ -118,6 +118,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | JSON | serde_json | |
 | Job control and signals | nix | std has no call to lend a terminal or block a signal |
 | Concurrency | std threads | tokio is not needed for one conversation |
+| Terminals | tmux, as shipped, extended through its own configuration and hooks | BusyBox has no multiplexer (only `openvt`, `nohup`, `setsid`). GNU screen can start a session, type into it and dump its screen to a file, but has no command to wait for a program or to read its exit status, pulls in PAM, and shares its name with our planned terminal |
 | Extensions | Child processes, JSON on stdin and stdout | Dynamic libraries can't load into a static binary; WebAssembly adds a runtime |
 
 ### What keeps it safe, and what does not

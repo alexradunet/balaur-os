@@ -133,8 +133,11 @@ What remains planned is the sub-agent: another balaur process, with its own sess
 log and a fresh context, started in a tmux session the parent owns. The parent reads
 its screen with `capture-pane` and the person can attach to it. Two things are open.
 The child needs its own session file (`BALAUR_HOME`), since a session log takes one
-balaur at a time. And the parent needs to know when the child is done or stuck; `tmux
-wait-for` covers "done", and nothing yet covers "waiting for an answer".
+balaur at a time. And the parent needs to know when the child is done or stuck: `tmux
+wait-for` and the `pane-died` hook cover "done", and watching for silence
+(`monitor-silence`, or the `window_activity` format) covers "probably waiting for an
+answer"; both are in the `tmux-extensions` skill and were tried, but not yet with a
+balaur as the child.
 
 If plain `tmux` commands prove error-prone in transcripts, wrap the five that matter in
 an extension's tools. Tool names may hold only letters, digits, `_` and `-`, so

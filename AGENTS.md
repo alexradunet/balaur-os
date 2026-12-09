@@ -44,8 +44,26 @@ These come from PLAN.md. Apply them when suggesting libraries, packages or desig
 7. **No D-Bus, no systemd, no udev** in the base unless a decision in PLAN.md changes that.
 8. **Stay inside Alpine's boundaries.** A Balaur-specific system setting is a file named `balaur*` in a drop-in folder; don't edit a file a package owns.
 9. **Every new feature of balaur is an extension, not core**, and no model provider is built in or suggested anywhere.
+10. **Choose what an AI can use and control.** For the core and for development, look for technologies an agent can drive by itself: every function reachable from a command line or a text protocol, state that can be read back as text, plain-text configuration, a non-interactive mode, exact exit codes, and good coverage in agents' training data. A tool that can only be clicked or watched is a tool the agent can't operate or extend. This is why terminals are tmux (every action is a command, the screen can be printed, a program's end can be waited for) and not a program we would have to read pixels from, and why the VM is driven through `vm/vm.sh` and a serial console.
 
 The seven decision criteria (minimal, simple, capable, self-evolvable, agent-legible, terminal-only, teaches) are defined in PLAN.md's first section.
+
+## How balaur extends itself
+
+balaur is meant to grow by its own hand, without changes to its core and without changes to anything Alpine ships. When you add a capability, add it on one of these surfaces, and teach balaur to do the same in a skill:
+
+| Surface | What it adds | Where it lives | Its skill |
+| --- | --- | --- | --- |
+| Extension | A tool, hooks, prompt text | A folder in `~/.balaur/extensions/` (shipped ones: `extensions/` here) | `extensions`, `rust-extensions` |
+| Skill | Instructions for a task | A markdown file in `~/.balaur/skills/` (shipped ones: `skills/` here) | `extensions` |
+| tmux | Options, hooks, keys, logging for the terminals it works in | `tmux.conf` and `tmux.off.conf` inside an extension folder | `terminals`, `tmux-extensions` |
+| The system | Packages, services, files in `/etc` | apk, OpenRC, etckeeper | `upgrades` |
+
+Three things hold for every surface:
+
+- **A folder is the plug.** Something is built and tried outside the scanned folder (`extensions.off/`), plugged in by moving it, and taken out by moving it back. Whatever it switched on has a written undo (`README.md` "Remove", `tmux.off.conf`).
+- **Borrowed tools are extended from outside.** tmux, apk, OpenRC and the kernel console are used as shipped and driven through their own commands, configuration and hooks. Never patch or rebuild one.
+- **A skill says only what was tried.** Each command in a skill was run on an installed Balaur OS, or is marked as not tried. When you add a surface or a mechanism, try it in the VM, write the skill, and record the trial in SOURCES.md.
 
 ## Editing the design files
 
