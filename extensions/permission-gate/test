@@ -1,0 +1,49 @@
+#!/bin/sh
+# Checks the permission gate against ./cases: every line there is run through ./gate and the
+# answer compared with what the line says it must be. Run it after changing a pattern:
+#   ~/balaur-os/extensions/permission-gate/test
+# It needs only sh and jq, so it runs on the device. The home folder and the repository are
+# fixed here, so the table means the same wherever it runs.
+set -eu
+cd "$(dirname "$0")"
+tab=$(printf '\t')
+decide() { # <tool> <command> <extension dir or empty>
+	jq -n --arg t "$1" --arg c "$2" --arg d "$3" '{
+		tool_name: $t,
+		tool_input: {command: ($c | gsub("\\\\n"; "\n"))},
+		extension: (if $d == "" then null else {name: "x", dir: $d} end)
+	}' | HOME=/home/balaur BALAUR_REPO=/home/balaur/balaur-os BALAUR_EXT_DIR=/shipped/permission-gate ./gate |
+		jq -r .hookSpecificOutput.permissionDecision
+}
+
+total=0 wrong=0 gaps=0 noise=0
+while IFS="$tab" read -r kind command; do
+	case $kind in
+	ask | allow) want=$kind ;;
+	gap) want=allow gaps=$((gaps + 1)) ;;
+	noise) want=ask noise=$((noise + 1)) ;;
+	*) continue ;;
+	esac
+	total=$((total + 1))
+	got=$(decide sh "$command" "")
+	if [ "$got" != "$want" ]; then
+		wrong=$((wrong + 1))
+		case $kind in
+		gap | noise) echo "changed: \"$command\" is listed as a known $kind but the gate now says $got; move the line" ;;
+		*) echo "WRONG: \"$command\" should be $want, the gate says $got" ;;
+		esac
+	fi
+done < cases
+
+# Tools from extensions: shipped ones are allowed, self-written ones are asked about.
+for line in "allow /shipped/skills" "ask /home/balaur/.balaur/extensions/word_count" "ask /home/balaur/balaur-os/extensions/new"; do
+	total=$((total + 1))
+	got=$(decide some_tool "" "${line#* }")
+	if [ "$got" != "${line%% *}" ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: a tool from ${line#* } should be ${line%% *}, the gate says $got"
+	fi
+done
+
+echo "$total cases: $((total - wrong)) as listed, $wrong not. $gaps known gaps, $noise known false alarms."
+[ "$wrong" -eq 0 ]

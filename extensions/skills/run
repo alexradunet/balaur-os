@@ -1,17 +1,24 @@
 #!/bin/sh
-# skills: lists or loads skills, the markdown files in ~/balaur-os/skills (shipped) and
-# ~/.balaur/skills (written later). A skill's description is its `description:` line.
+# skills: lists or loads skills, the markdown files shipped with the system and the ones
+# written later in ~/.balaur/skills. A skill's description is its `description:` line.
+# A shipped skill keeps its name: one written later under the same name is not listed.
 set -eu
 name=$(jq -r '.name // empty')
-repo=${BALAUR_REPO:-$HOME/balaur-os}
-dirs="$repo/skills $HOME/.balaur/skills"
+# The shipped skills sit beside the shipped extensions, wherever those are installed
+# (/usr/local/share/balaur, or the repository in a development checkout).
+here=${BALAUR_EXT_DIR:-$(dirname "$0")}
+dirs="$(dirname "$(dirname "$here")")/skills ${BALAUR_HOME:-$HOME/.balaur}/skills"
 
 if [ -z "$name" ]; then
+	seen=" "
 	for d in $dirs; do
 		for f in "$d"/*.md; do
 			[ -e "$f" ] || continue
+			n=$(basename "$f" .md)
+			case $seen in *" $n "*) continue ;; esac
+			seen="$seen$n "
 			desc=$(sed -n 's/^description: *//p' "$f" | head -n 1)
-			echo "$(basename "$f" .md): ${desc:-$(head -n 1 "$f")}"
+			echo "$n: ${desc:-$(head -n 1 "$f")}"
 		done
 	done
 	exit 0

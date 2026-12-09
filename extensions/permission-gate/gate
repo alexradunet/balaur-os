@@ -1,11 +1,16 @@
 #!/bin/sh
-# permission-gate: PLAN.md's guardrails as a PreToolUse hook.
+# permission-gate: a PreToolUse hook that makes balaur quieter where that is safe.
 # It reads the hook event (JSON) on stdin and answers allow or ask, in the hook contract
-# balaur shares with Claude Code and Codex. Without any answer, balaur's core asks the
-# person, so this gate only ever makes things quieter where that is safe.
+# balaur shares with Claude Code and Codex. Without any answer, balaur's core asks the person
+# about every call; this gate answers "allow" for everyday commands, so the person is asked
+# only about the ones worth a look: root, installs, disks, the boot chain, balaur's own core.
 #
-# The patterns catch mistakes, not an adversary: doas, and the password the person types
-# for it, remain the real boundary for system changes.
+# It is not a security boundary, and must not be described as one. It matches the text of a
+# command, and a shell has endless ways to write the same command (`./cases` lists the ones
+# that pass, marked "gap"). The patterns catch mistakes of a cooperative model. What holds
+# against anything else sits below the agent: root owns this file on an installed system,
+# and a command needs doas, and so the person's password, to change the system.
+# Run ./test after changing a pattern.
 set -eu
 event=$(cat)
 field() { printf '%s' "$event" | jq -r "$1"; }
@@ -16,13 +21,15 @@ answer() {
 }
 
 repo=${BALAUR_REPO:-$HOME/balaur-os}
+# The folder this gate lives in holds the shipped extensions, wherever it is installed.
+shipped=$(dirname "${BALAUR_EXT_DIR:-$PWD}")
 tool=$(field '.tool_name')
 
-# Tools from extensions: the ones shipped in the repository were reviewed; one balaur wrote
-# itself (in ~/.balaur/extensions) is asked about every time.
+# Tools from extensions: the shipped ones were reviewed; one balaur wrote itself (in
+# ~/.balaur/extensions) is asked about every time.
 if [ "$tool" != sh ]; then
 	case $(field '.extension.dir // ""') in
-	"$repo"/extensions/*) answer allow "a tool from a shipped extension" ;;
+	"$shipped"/*) answer allow "a tool from a shipped extension" ;;
 	*) answer ask "$tool comes from an extension balaur wrote itself." ;;
 	esac
 fi
@@ -45,7 +52,7 @@ matches '/etc/inittab' &&
 
 # Writing to balaur's own core or to a shipped extension (this gate included).
 case $cmd in
-*balaur/src* | *permission-gate* | *"$repo"/extensions*)
+*balaur/src* | *permission-gate* | *"$repo"/extensions* | *"$shipped"*)
 	matches '>|(^|[[:space:]])(sed[[:space:]]+-i|rm|mv|cp|tee|install|patch|truncate|chmod|ln)[[:space:]]|git[[:space:]]+(checkout|reset|restore|apply|am|rebase|pull)' &&
 		answer ask "It changes balaur's core or a shipped extension."
 	;;
