@@ -42,6 +42,13 @@ A terminal has no exit code to wait for. Two ways that work:
   job is still running in the session; look again later.
 - **Looking.** For a program with no shell around it (a REPL, an editor), capture the
   screen and read it. Send one thing at a time and look before sending the next.
+- **Asking how long it has been quiet.** `tmux display-message -p -t build
+  '#{window_activity}'` prints when the window last produced output, in seconds since
+  1970; compare it with `date +%s`. A program that printed a question and has been
+  quiet since is probably waiting for an answer.
+
+To keep a finished program's screen and read its exit status, or to have tmux tell
+you when a program ends or goes quiet, load the `tmux-extensions` skill.
 
 ## The person can watch, and take over
 
