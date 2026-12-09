@@ -6,6 +6,7 @@ edition = "2024"
 # the oldest one that has everything the code uses (File::try_lock).
 rust-version = "1.89"
 description = "The Balaur OS agent: a small core where every feature is an extension"
+license = "MIT"
 publish = false
 
 # Kept short on purpose: every crate here is code balaur has to build on the device.
