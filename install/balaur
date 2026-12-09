@@ -26,9 +26,13 @@ rebuild() {
 	fi
 	# Keep the old one under another name (a hard link, so there is no moment without a
 	# balaur), then put the new one in place in one step.
-	[ ! -e "$bin/balaur" ] || ln -f "$bin/balaur" "$bin/balaur.prev"
-	mv "$bin/balaur.next" "$bin/balaur"
-	echo "Switched to the new build. The one before it: balaur --previous"
+	if [ -e "$bin/balaur" ]; then
+		ln -f "$bin/balaur" "$bin/balaur.prev"
+		mv "$bin/balaur.next" "$bin/balaur"
+		echo "Switched to the new build. The one before it: balaur --previous"
+	else
+		mv "$bin/balaur.next" "$bin/balaur"
+	fi
 }
 
 case ${1:-} in

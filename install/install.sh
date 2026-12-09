@@ -11,13 +11,14 @@
 # The network is wired (DHCP) only: on a machine with Wi-Fi alone, share a phone's connection
 # over a USB cable, which shows up as a wired interface.
 #
-# It asks two things: which disk to erase (Enter accepts the one it found) and a password for
-# the user balaur. Everything that can fail (network, packages, balaur's source) happens
+# It asks three things: which disk to erase (Enter accepts the one it found), a password for
+# the user balaur, and a rescue password for root. Everything that can fail (network, packages, balaur's source) happens
 # before the disk is touched: the erase is the last step.
 #
 # Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror over https, bash git rust cargo
-# build-base jq, one admin user balaur (wheel; doas asks for the password every time), root
-# locked, balaur's source in ~balaur/balaur-os, its extensions and skills in
+# build-base jq tmux etckeeper, one admin user balaur (wheel; doas asks for the password every
+# time), root with the rescue password (console only) or locked, /etc under git (etckeeper),
+# balaur's source in ~balaur/balaur-os, its extensions and skills in
 # /usr/local/share/balaur (root's copy: see install/balaur-ship), and a `balaur` command
 # that builds the agent the first time it runs (install/balaur).
 #
@@ -55,6 +56,33 @@ b_describe() {
 	# virtio disks have no model file; that must not stop the script (set -e).
 	model=$(sed 's/ *$//' "/sys/block/$n/device/model" 2>/dev/null) || true
 	echo "$1  ${model:-(no model name)}  $gb GB"
+}
+
+# Asks for a password for a user, twice, and sets it. Not `passwd`: run by root, BusyBox
+# passwd only warns about an empty or short password and then accepts it, and an account
+# with an empty password is open to anyone at the console.
+b_password() {
+	trap 'stty echo; echo; exit 1' INT TERM
+	while :; do
+		stty -echo
+		printf 'Password for %s (8 characters or more): ' "$1"
+		IFS= read -r b_first
+		printf '\nOnce more: '
+		IFS= read -r b_second
+		stty echo
+		echo
+		if [ "${#b_first}" -lt 8 ]; then
+			echo "That is shorter than 8 characters."
+		elif [ "$b_first" != "$b_second" ]; then
+			echo "The two were not the same."
+		else
+			break
+		fi
+	done
+	trap - INT TERM
+	# printf is part of the shell, so the password is never an argument of a process.
+	printf '%s:%s\n' "$1" "$b_first" | chpasswd > /dev/null
+	unset b_first b_second
 }
 
 b_pick_disk() {
@@ -152,11 +180,24 @@ b_main() {
 	lbu add /home/balaur
 	echo "Choose the password for the user balaur. You will type it to log in, and each time"
 	echo "balaur asks to run a command as root."
-	until passwd balaur; do echo "That did not work; once more."; done
-	passwd -l root > /dev/null
+	b_password balaur
+	echo
+	echo "A password for root: the rescue login, on the console only, for the day the balaur"
+	echo "account is broken. Keep it on paper. balaur never asks for it and never needs it."
+	printf 'Set one now? [Y/n] '
+	read -r answer
+	case $answer in
+	[nN]*)
+		passwd -l root > /dev/null
+		echo "root stays locked: the rescue is then the Alpine USB stick."
+		;;
+	*) b_password root ;;
+	esac
 
-	b_say "The build tools"
-	apk add bash git rust cargo build-base jq
+	b_say "The build tools, tmux and etckeeper"
+	# tmux keeps interactive programs running for the agent (skills/terminals.md); etckeeper
+	# puts /etc under git and commits around every apk run.
+	apk add bash git rust cargo build-base jq tmux etckeeper
 
 	b_say "balaur: its source now, built on the disk the first time it runs"
 	# Only the source is fetched here (half a megabyte). Building it now would compile in the
@@ -175,7 +216,7 @@ b_main() {
 	lbu add /usr/local/bin/balaur /usr/local/bin/balaur-ship /usr/local/share/balaur
 	# A drop-in, not a change to Alpine's own /etc/motd: shown at each login on a terminal.
 	cat > /etc/profile.d/balaur.sh <<-'EOF'
-		if [ -t 1 ]; then
+		if [ -t 1 ] && [ -z "${TMUX:-}" ]; then
 			echo "Balaur OS. Type balaur to talk to the agent. The first time, it builds itself"
 			echo "(a few minutes), then asks for a model server's URL, API key and model."
 			echo "If it ever refuses every command after changing its own extensions: balaur --safe"
@@ -214,6 +255,16 @@ b_main() {
 	# /bin, /sbin and /lib as links into /usr: the layout Alpine is moving every system to.
 	# A new install opts in here; a later move would be a migration.
 	export BOOTSTRAP_USR_MERGED=1
+	# History for /etc (etckeeper), started after every change above, so that the first
+	# commit is the system as installed. The repository
+	# is /etc itself, readable by root alone (it holds /etc/shadow) and never given a remote.
+	# setup-disk still writes a few files on the disk (fstab); etckeeper commits those before
+	# the first apk run.
+	etckeeper init > /dev/null
+	git -C /etc config user.name root
+	git -C /etc config user.email root@balaur
+	etckeeper commit "Balaur OS as installed" > /dev/null
+
 	# ERASE_DISKS must be in the environment and match the disk list exactly to skip the prompt.
 	ERASE_DISKS="$disk" setup-disk -m sys "$disk"
 

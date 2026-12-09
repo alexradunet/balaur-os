@@ -1,4 +1,4 @@
-description: How to upgrade Balaur OS safely: Alpine's packages, the kernel and boot loader, balaur itself and the shipped extensions. Load it before running apk upgrade, git pull in ~/balaur-os, or a rebuild.
+description: How to change the system safely: upgrading Alpine's packages, the kernel and boot loader, editing a file in /etc, updating balaur itself and the shipped extensions. Load it before apk upgrade, an edit in /etc, git pull in ~/balaur-os, or a rebuild.
 
 # Upgrading the system
 
@@ -51,6 +51,22 @@ that release's notes first (alpinelinux.org/releases).
   serial console stay plain Alpine logins and must never be touched.
 - **In the development VM** the person can take a snapshot first (`vm/vm.sh snap` on
   the host). Ask for one before a kernel or boot loader change there.
+
+## A file in `/etc`
+
+`/etc` is a git repository, kept by etckeeper. Only root can read it (it holds
+`/etc/shadow`), and it has no remote: never add one, and never copy it elsewhere.
+
+1. See what the file looked like before: `doas git -C /etc log --oneline -- <file>`.
+2. Change it (with `doas`), then check that the service it belongs to still works.
+3. Record it with the reason: `doas etckeeper commit "why this changed"`.
+4. To undo: `doas git -C /etc revert <commit>`, then restart the service. The
+   repository is `/etc` itself, so the revert changes the running system's file.
+
+etckeeper also commits by itself before and after every apk run, so a package's own
+changes to `/etc` are in the history too. Keep Balaur's own settings in files named
+`balaur*` in drop-in folders (`/etc/profile.d`, `/etc/ssh/sshd_config.d`), not as edits
+to a file a package owns.
 
 ## balaur itself
 
