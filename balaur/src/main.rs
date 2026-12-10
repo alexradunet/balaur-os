@@ -29,7 +29,8 @@ Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl a
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
 Ctrl+D quits; Ctrl+C stops the command that is running. Typed at the prompt, /yolo runs
 every tool call without asking and gives root without a password (doas asks for it once);
-/yolo off and quitting end it.
+/yolo off and quitting end it. $ COMMAND runs COMMAND yourself; its output goes to the model
+with your next message.
 
 --safe starts without the extensions in ~/.balaur/extensions (the ones balaur wrote itself),
 for when one of them is broken and blocks every tool call. The shipped ones still load.
@@ -130,6 +131,10 @@ fn real_main() -> Result<(), String> {
             "" => {}
             "/yolo" => agent.set_yolo(true),
             "/yolo off" => agent.set_yolo(false),
+            t if t.starts_with('$') => match t[1..].trim() {
+                "" => println!("[$ runs a command: $ df -h]"),
+                command => agent.shell(command),
+            },
             _ => report(agent.user(&text)),
         }
     }

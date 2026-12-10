@@ -105,6 +105,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | First-run setup | Asks URL, key and model; tests them | `balaur --setup`; explains a failure by its kind | Built |
 | Agent loop | Model, tool calls, results, repeat | A few hundred lines | Built |
 | `sh` tool | Runs one command | Its own bash process in its own process group; the terminal is lent to it while it runs, so doas can ask for the password and Ctrl+C stops the command, not balaur; a timeout kills the group; only the end of long output is kept | Built |
+| `$` at the prompt | Runs a command the person types | `$ df -h` runs through the `sh` tool's runner, without hooks; the output is printed and goes to the model with the next message. No full-screen programs (output is piped) | Built |
 | Extensions | Tools, hooks, prompt text without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
 | Skills | Task instructions | Markdown files loaded on demand | Built |

@@ -104,6 +104,14 @@ impl Agent {
         println!("{DIM}[yolo {}]{RESET}", if on { "on" } else { "off" });
     }
 
+    /// Runs a command the person typed after `$`, prints what it printed, and tells the model
+    /// with the next prompt. No hook is asked: the person typed it.
+    pub fn shell(&mut self, command: &str) {
+        let (shown, context) = run_for_person(command, &self.cwd);
+        println!("{}", clean(shown.trim_end()));
+        self.pending.push(context);
+    }
+
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-turn: its last
     /// message is a prompt or a tool result the model never answered. balaur does not go on by
     /// itself (the person may have stopped it on purpose); the next prompt picks it up.
@@ -300,6 +308,15 @@ impl Agent {
     }
 }
 
+/// Runs a `$` command the way the `sh` tool runs one (the terminal lent, output captured, its
+/// end kept), and returns what to print and the context for the model's next prompt.
+fn run_for_person(command: &str, cwd: &std::path::Path) -> (String, String) {
+    let (text, failed) = tools::sh(&json!({"command": command, "timeout": 1800}), cwd);
+    let ended = if failed { "it failed" } else { "exit 0" };
+    let context = format!("The person ran this command themselves, at the prompt ({ended}):\n$ {command}\n{text}");
+    (text, context)
+}
+
 /// Whether a doas rule lets this user be root without a password: what the yolo rule does.
 /// /etc/doas.d can be read only by root, so ask doas itself; -n fails at once instead of
 /// asking for a password.
@@ -408,6 +425,19 @@ fn ask(why: &str) -> bool {
 mod tests {
     use super::*;
     use crate::provider::test_profile;
+
+    #[test]
+    fn a_command_the_person_runs_reaches_the_model() {
+        let here = Path::new("/");
+        let (shown, context) = run_for_person("echo hi; echo oops >&2; exit 3", here);
+        assert!(shown.contains("hi") && shown.contains("oops") && shown.contains("[exit 3]"));
+        assert!(context.contains("$ echo hi; echo oops >&2; exit 3"));
+        assert!(context.contains("it failed") && context.contains("[exit 3]"));
+
+        let (_, context) = run_for_person("seq 1 100000", here);
+        assert!(context.contains("exit 0") && context.contains("100000"));
+        assert!(!context.contains("\n1\n"), "only the end of a long output is kept");
+    }
     use std::io::{BufRead, BufReader, Read};
     use std::net::TcpListener;
     use std::path::Path;
