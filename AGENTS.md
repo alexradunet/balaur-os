@@ -86,7 +86,7 @@ What holds on an installed system, and what you must do because nothing enforces
 - Ask the person, in words, before installing packages or crates, changing balaur's core, the kernel, firmware or boot loader, or deleting outside the home directory. The permission gate asks about the usual spellings of these, but it matches text and is not a boundary (`extensions/permission-gate/cases` lists the known gaps). Don't describe it as one, and don't lengthen its pattern list to chase a spelling.
 - The shipped extensions are root's copy in `/usr/local/share/balaur`. A change to them reaches the device only through `doas balaur-ship`.
 - A new balaur binary never overwrites the running one: `balaur --rebuild` builds beside it, checks it starts, and keeps the previous build. Change one program per step.
-- No kernel pin: an exact pin breaks a reinstall once mirrors drop that build. A kernel, firmware or boot loader upgrade is deliberate, needs a human yes and is tried in the VM first, with the Alpine USB stick as the rescue boot. Never touch the tty2 getty or the serial console.
+- No kernel pin: an exact pin breaks a reinstall once mirrors drop that build. A kernel, firmware or boot loader upgrade is deliberate, needs a human yes and is tried in the VM first, with the Alpine USB stick as the rescue boot. Never touch the getties or the serial console. The login on tty1 and the serial console starts balaur (`/etc/profile.d/balaur.sh`); tty2 and root's logins stay plain shells, the way in when balaur cannot start: keep them that way.
 - Secrets (Wi-Fi passwords, API keys) never go in a repository, and you never type, read or print one.
 
 ## Commits

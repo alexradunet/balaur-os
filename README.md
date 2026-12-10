@@ -32,7 +32,7 @@ Log in as `root` (no password) and type one line:
     setup-alpine -f https://raw.githubusercontent.com/alexradunet/balaur-os/main/install/install.sh
 
 It asks which disk to **erase**, a password for the user `balaur`, and a rescue
-password for root (keep that one on paper), then installs and tells you to reboot. Then log in as `balaur` and type `balaur`. The first start builds
+password for root (keep that one on paper), then installs and tells you to reboot. Then log in as `balaur`: on the main console and the serial console, balaur starts by itself, and quitting it logs you out (tty2 gives a plain shell). The first start builds
 the agent (about a minute on four cores) and asks for your model server.
 
 The script is short; read [install/install.sh](install/install.sh) before running it.

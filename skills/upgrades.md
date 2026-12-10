@@ -47,8 +47,9 @@ that release's notes first (alpinelinux.org/releases).
   person. If a new kernel fails, the old package in `/var/cache/apk` is the way back.
 - **A machine that does not boot or log in:** boot the Alpine USB stick, mount the
   disk and repair it from there; or reinstall with the one-line installer (the home
-  folder is worth a backup before any kernel or boot loader change). tty2 and the
-  serial console stay plain Alpine logins and must never be touched.
+  folder is worth a backup before any kernel or boot loader change). The getties are
+  never touched. The user `balaur` gets a plain shell on tty2 (on tty1 and the serial
+  console its login starts balaur), and root gets one on every console.
 - **In the development VM** the person can take a snapshot first (`vm/vm.sh snap` on
   the host). Ask for one before a kernel or boot loader change there.
 

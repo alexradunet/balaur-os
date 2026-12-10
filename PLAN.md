@@ -57,7 +57,7 @@ tool, and keeps its conversation in a log that survives restarts.
 6. **Device manager (mdev)** creates the files in `/dev` and loads drivers.
 7. **Network**: wired interfaces get an address by DHCP; BusyBox ntpd sets the clock.
 8. **Login**: Alpine's getty asks for the user `balaur` and the password you chose.
-9. **`balaur`**: you type it. The first time, it builds the agent (about a minute) and asks for a model server.
+9. **`balaur`**: on tty1 and the serial console, `/etc/profile.d/balaur.sh` replaces the login shell with it, so quitting it (Ctrl+D) logs out. The first time, it builds the agent (about a minute) and asks for a model server. tty2, SSH, tmux and root get a plain shell.
 10. **The agent** answers on that same console.
 
 ### What the installer puts on the disk
@@ -183,7 +183,7 @@ its source does and its documentation does not promise. We don't build our own I
 
 - A change to balaur's core, a new package, a new crate, and a kernel, firmware or boot loader upgrade each need a human yes.
 - Change one thing per step, and never balaur together with another program it depends on.
-- The getty on tty2 and the serial console are plain Alpine logins and are never touched.
+- The getties are as Alpine ships them and are never touched. tty2 gives the user `balaur` a plain shell, and root gets a plain shell on every console: the ways in when balaur cannot start.
 - Secrets (passwords, API keys) live outside every repository.
 
 ## Language

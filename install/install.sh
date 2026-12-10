@@ -19,8 +19,9 @@
 # build-base jq tmux etckeeper, one admin user balaur (wheel; doas asks for the password every
 # time), root with the rescue password (console only) or locked, /etc under git (etckeeper),
 # balaur's source in ~balaur/balaur-os, its extensions and skills in
-# /usr/local/share/balaur (root's copy: see install/balaur-ship), and a `balaur` command
-# that builds the agent the first time it runs (install/balaur).
+# /usr/local/share/balaur (root's copy: see install/balaur-ship), a `balaur` command
+# that builds the agent the first time it runs (install/balaur), and /etc/profile.d/balaur.sh,
+# which starts balaur at the balaur user's login on tty1 and the serial console.
 #
 # Settings, from the environment: BALAUR_DISK (/dev/...), BALAUR_TZ (Europe/Bucharest),
 # BALAUR_KEYMAP ("us us"; default: the kernel's), BALAUR_SSH_KEY (installs openssh with that
@@ -214,11 +215,23 @@ b_main() {
 	install -D -m 755 /home/balaur/balaur-os/install/balaur-ship /usr/local/bin/balaur-ship
 	/usr/local/bin/balaur-ship /home/balaur/balaur-os > /dev/null
 	lbu add /usr/local/bin/balaur /usr/local/bin/balaur-ship /usr/local/share/balaur
-	# A drop-in, not a change to Alpine's own /etc/motd: shown at each login on a terminal.
+	# A drop-in, not a change to /etc/passwd or /etc/shells: /etc/profile reads it at each
+	# login. On the main console (tty1) and the serial console, it replaces the login shell
+	# with balaur, so quitting balaur logs out. The getties stay as Alpine ships them, and
+	# tty2, SSH, tmux and root keep a plain shell: the ways in when balaur cannot start.
 	cat > /etc/profile.d/balaur.sh <<-'EOF'
-		if [ -t 1 ] && [ -z "${TMUX:-}" ]; then
-			echo "Balaur OS. Type balaur to talk to the agent. The first time, it builds itself"
-			echo "(a few minutes), then asks for a model server's URL, API key and model."
+		if [ -t 1 ] && [ -z "${TMUX:-}" ] && [ "$(id -u)" != 0 ]; then
+			case $(tty) in
+			/dev/tty1 | /dev/ttyS0)
+				echo "Balaur OS. balaur starts now; quitting it (Ctrl+D) logs you out. The first time,"
+				echo "it builds itself (a few minutes), then asks for a model server's URL, API key and model."
+				echo "For a plain shell, log in on tty2 (Ctrl+Alt+F2). If balaur ever refuses every"
+				echo "command after changing its own extensions, run balaur --safe there."
+				echo
+				exec balaur
+				;;
+			esac
+			echo "Balaur OS. Type balaur to talk to the agent."
 			echo "If it ever refuses every command after changing its own extensions: balaur --safe"
 			echo
 		fi
@@ -270,7 +283,7 @@ b_main() {
 
 	b_say "Done"
 	echo "Balaur OS is on $disk. Remove the USB stick (or the ISO) and reboot."
-	echo "Log in as balaur with the password you chose, then type balaur."
+	echo "Log in as balaur with the password you chose: balaur starts by itself."
 	if [ "${BALAUR_REBOOT:-}" = 1 ]; then reboot; fi
 }
 

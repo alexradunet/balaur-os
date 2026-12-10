@@ -4,6 +4,12 @@ Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, n
 first. An *(unverified)* marker in those files is removed only when its source is listed
 here. "Development VM" means the claim was tried on the installed system, not only read.
 
+## balaur at login, and Mistral's stream, Dec 10, 2026
+
+- Development VM (Alpine 3.25.0, BusyBox ash): the new `/etc/profile.d/balaur.sh`, with fake `id`, `tty` and `balaur` on the PATH, started balaur in place of the shell for the user on `/dev/tty1` and `/dev/ttyS0`; printed the hint and went on to a shell on `/dev/tty2` and `/dev/pts/0`; and printed nothing for root and inside tmux. Then, installed with `doas`, a login as `balaur` on the serial console printed the message and started balaur with the resumed session
+- Development VM, with `https://api.mistral.ai/v1`: the first turn answered, and every later turn got 422 `extra_forbidden` at `messages[2].assistant.index`. The stored reply had a top-level `"index":0`, which only a field inside the stream's `delta` can put there. After balaur dropped `index` from the delta (a new test; 32 tests pass) and the field was removed from the session log, later turns answered
+- The serial console of a VM booted with `vm/vm.sh run iso` boots the live ISO again after the installer's reboot (`BdsDxe: loading Boot0002 "UEFI QEMU DVD-ROM"`); `vm/vm.sh run` boots the installed disk
+
 ## Adversarial review and its fixes, Dec 9, 2026
 
 - Development VM (Alpine 3.25.0, rust 1.100.1): before the fix, `doas true` started by the `sh` tool sat stopped (process state T) and no password prompt appeared; after it, the prompt appears and an empty password gives "Authentication failed". Ctrl+C on `sleep 100` stops the command and balaur keeps running. With `yes` running, balaur's memory stayed at 2.6 MB. A key typed before the approval question no longer answers it. A hook returning `updatedInput` with "allow" leads to a question that shows the new command
