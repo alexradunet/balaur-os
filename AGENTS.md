@@ -30,6 +30,7 @@ Four files hold the design. Read the relevant one before proposing or changing a
 - After changing the permission gate, run its table (it needs only `sh` and `jq`, so it runs on the host and on the device): `extensions/permission-gate/test`.
 - The host side stays this small on purpose. This repository prepares Balaur OS, balaur included, as well as we can; after that, development happens inside the VM and balaur takes it over. Don't add host-side tooling (dashboards, editor or terminal-app integrations) beyond what running the VM needs.
 - An agent drives the VM through the terminal that runs `vm/vm.sh run` (its serial console) and through `vm/vm.sh` for everything else.
+- The development VM, and only it, has `/etc/doas.d/balaur-dev.conf`: `permit nopass balaur as root cmd balaur-ship`, added by the person. So an agent ships a change with `vm/vm.sh ssh 'doas -n balaur-ship'` and needs no password. Every other root step in the VM still asks the person, and the agent never types the person's password. The cost: the VM's own balaur can also ship a changed gate without the person. Never add this rule to an installed PC or to the installer.
 
 ## Rules that decide every choice
 
@@ -90,7 +91,7 @@ balaur's chat runs on the Linux kernel console, or over SSH in the person's own 
 
 What holds on an installed system, and what you must do because nothing enforces it:
 
-- balaur runs as the normal user. A system change goes through `doas`, which asks for the person's password every time (the rule is `permit :wheel`, never with `persist` or `nopass`). Never add a doas rule without the person's yes. The one `nopass` rule is `/etc/doas.d/balaur-yolo.conf`, which only the person's `/yolo` adds and which exists only while yolo is on; never add it another way.
+- balaur runs as the normal user. A system change goes through `doas`, which asks for the person's password every time (the rule is `permit :wheel`, never with `persist` or `nopass`). Never add a doas rule without the person's yes. The one `nopass` rule is `/etc/doas.d/balaur-yolo.conf`, which only the person's `/yolo` adds and which exists only while yolo is on; never add it another way. (The development VM also has `balaur-dev.conf`, for `balaur-ship` only: see "Development environment".)
 - Root has its own password, for the person's rescue login on the console. Never ask for it, never use `su`, and never write a design that needs it.
 - `/etc` is a git repository kept by etckeeper. After changing a file there, commit it with a reason (`doas etckeeper commit "why"`). It holds `/etc/shadow`: never give it a remote, and never copy it.
 - Ask the person, in words, before installing packages or crates, changing balaur's core, the kernel, firmware or boot loader, or deleting outside the home directory. The permission gate asks about the usual spellings of these, but it matches text and is not a boundary (`extensions/permission-gate/cases` lists the known gaps). Don't describe it as one, and don't lengthen its pattern list to chase a spelling.
