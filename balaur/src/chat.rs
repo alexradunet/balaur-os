@@ -385,7 +385,9 @@ pub fn parse_stream<R: Read>(reader: BufReader<R>, on: &mut dyn FnMut(Event)) ->
         let choice = &chunk["choices"][0];
         for (k, v) in choice["delta"].as_object().into_iter().flatten() {
             match k.as_str() {
-                "role" => {}
+                // Mistral repeats the choice's `index` inside the delta. It is a place in the
+                // stream, not a field of the message, and Mistral refuses it when it goes back.
+                "role" | "index" => {}
                 "content" => add_content(&mut content, v, on),
                 "tool_calls" => v.as_array().into_iter().flatten().for_each(|tc| add_call(&mut calls, tc)),
                 _ => {
@@ -609,6 +611,18 @@ data: [DONE]
         assert!(r.message.get("reasoning").is_none());
         assert_eq!(r.message["tool_calls"][0]["id"], "call_a");
         assert_eq!(r.message["tool_calls"][0]["function"]["arguments"], r#"{"command": "ls"}"#);
+    }
+
+    #[test]
+    fn index_in_the_delta_is_not_kept() {
+        // A stream with `index` inside the delta: a reply from api.mistral.ai on 2026-12-10 was
+        // stored with a top-level "index":0, and Mistral answered the next turn with 422.
+        let s = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"","index":0}}]}
+data: {"choices":[{"index":0,"delta":{"content":"Hello.","index":0},"finish_reason":"stop"}]}
+data: [DONE]
+"#;
+        let r = parse(s);
+        assert_eq!(r.message, json!({"role": "assistant", "content": "Hello."}));
     }
 
     #[test]
