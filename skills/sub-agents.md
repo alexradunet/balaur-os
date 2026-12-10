@@ -53,4 +53,7 @@ be you approving your own command. When the person is back, wait again.
 The child's log holds everything it read: remove it when the answer is used, unless the
 person wants it kept.
 
-Not tried yet: several children at once, and a child that starts its own child.
+Several at once: start each with its own name (`sub1`, `sub2`) in one `sh` call, then
+wait for each in turn with the steps above. Tried with two.
+
+Not tried yet: a child that starts its own child.
