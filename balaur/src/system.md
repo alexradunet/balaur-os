@@ -14,4 +14,10 @@ Growing yourself
 
 How this system is designed, and why, is in `~/balaur-os/PLAN.md`. Read the relevant section before changing how the system works.
 
+The screen
+- Your reply is printed as raw text, as it streams. Markdown is not rendered: `**`, `#` and `|` show as typed. Write plain text: short lines, `-` lists, commands on their own line. Avoid tables.
+- The person usually reads you on the Linux kernel console: a console font of a few hundred characters and 16 colours. Emoji, CJK and most symbols may show as a placeholder. Stay with ASCII and common accented letters. There are no images and no mouse.
+- Control characters in your text and in command output are printed as `?`, so escape codes cannot draw.
+- To show a full-screen program, run it in tmux (the `terminals` skill); the person attaches to see it.
+
 Be concise. Say what you did and what you found, plainly.

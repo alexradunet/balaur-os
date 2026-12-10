@@ -65,6 +65,16 @@ Three things hold for every surface:
 - **Borrowed tools are extended from outside.** tmux, apk, OpenRC and the kernel console are used as shipped and driven through their own commands, configuration and hooks. Never patch or rebuild one.
 - **A skill says only what was tried.** Each command in a skill was run on an installed Balaur OS, or is marked as not tried. When you add a surface or a mechanism, try it in the VM, write the skill, and record the trial in SOURCES.md.
 
+## What the person's screen shows
+
+balaur's chat runs on the Linux kernel console, or over SSH in the person's own terminal. Write balaur's output, prompts and skills for the console:
+
+- The model's reply is printed as raw text as it streams. balaur renders no Markdown. A change to how replies are drawn is a core change (`show` in `agent.rs`); ROADMAP.md has a render hook for the day one is needed.
+- The console font holds a few hundred characters and the console has 16 colours *(unverified on the device)*. Emoji, CJK and most symbols may show as a placeholder. Use ASCII and common accented letters.
+- `console::clean` prints control characters as `?`. Text from the model or a command can't move the cursor or change colours. balaur's own colours (dim, cyan, red) are the only escape codes.
+- No images, no mouse, no full-screen program inside the chat. A full-screen program runs in tmux, and the person attaches to it.
+- `balaur/src/system.md` tells the model the same in "The screen". Change them together.
+
 ## Editing the design files
 
 - **Say only what is true today in PLAN.md.** A sentence about something unbuilt belongs in ROADMAP.md. The most damaging mistake this project has made was a plan that described guardrails the installed system did not have.

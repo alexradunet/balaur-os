@@ -110,7 +110,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
 | Skills | Task instructions | Markdown files loaded on demand | Built |
 | Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
-| Console | The chat | Line input on the kernel console or over SSH; text from the model and from commands is printed with control characters made harmless | Built |
+| Console | The chat | Line input on the kernel console or over SSH; text from the model and from commands is printed with control characters made harmless; Markdown is not rendered, and the system prompt tells the model so ("The screen") | Built |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill, no code in the core | Built |
 | Compaction, sub-agents | See ROADMAP.md | | Not built |
 
