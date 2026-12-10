@@ -4,6 +4,13 @@ Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, n
 first. An *(unverified)* marker in those files is removed only when its source is listed
 here. "Development VM" means the claim was tried on the installed system, not only read.
 
+## An install on a netcup VPS, Dec 10, 2026
+
+- netcup VPS (KVM, UEFI, a 274 GB virtio disk `/dev/vda`), the Alpine standard ISO uploaded in the SCP and attached as a DVD, then `BALAUR_SSH_KEY=https://github.com/<user>.keys setup-alpine -f <installer URL>` on the VNC console. The installer's `setup-interfaces -a -r` failed twice ("Call to flock failed: Resource temporarily unavailable", "networking stopped by something else") while udhcpc was still sending discovers; the lease came seconds later, after the script had stopped. Nothing was erased. Afterwards `wget` said "bad address" (no DNS) until `/etc/resolv.conf` got a nameserver
+- The same installer with `-r` removed then ran to "Done"; after the reboot the system booted from disk and the first `balaur` built. The installer now restarts the network only when there is no default route (`ip route` in BusyBox prints `default via ...`, checked in the development VM)
+- netcup's media docs (custom ISO upload, attach as DVD, UEFI by default): https://www.netcup.com/en/helpcenter/documentation/server/media , read Dec 10, 2026
+- `setup-user -k` takes a key or a URL to one: https://wiki.alpinelinux.org/wiki/Setting_up_a_new_user , read Dec 10, 2026. Whether the URL reached `authorized_keys` on the VPS is not yet checked
+
 ## Keys on screen: the hints extension and balaur in tmux, Dec 10, 2026
 
 - Research on how to show keys and a spinner on the kernel console, verified against primary sources: `status` takes `on` or 2 to 5 rows and each row is `status-format[N]` (tmux(1), https://man7.org/linux/man-pages/man1/tmux.1.html , read Dec 10, 2026); Zellij is in Alpine 3.25 community and needs `--simplified-ui` when the font lacks its glyphs (https://zellij.dev/documentation/faq , read Dec 10, 2026); the console takes DECSTBM scroll regions (console_codes(4), https://man7.org/linux/man-pages/man4/console_codes.4.html , read Dec 10, 2026)

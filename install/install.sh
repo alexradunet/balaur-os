@@ -136,7 +136,14 @@ b_main() {
 	setup-devd -C mdev
 
 	b_say "Network (DHCP on every wired interface)"
-	setup-interfaces -a -r
+	# setup-alpine -f brought the network up to fetch this file. Restarting it then failed on a
+	# netcup VPS, whose DHCP server answers slowly ("Call to flock failed", then no DNS). So the
+	# network restarts only when it has no default route; the file is written either way.
+	if ip route | grep -q '^default '; then
+		setup-interfaces -a
+	else
+		setup-interfaces -a -r
+	fi
 	rc-update --quiet add networking boot
 	# The same line setup-alpine writes.
 	sed -i "s/^127\.0\.0\.1.*/127.0.0.1\tbalaur.localdomain balaur localhost.localdomain localhost/" /etc/hosts
