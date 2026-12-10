@@ -4,8 +4,13 @@
 
 Two things in tmux, where the head balaur runs (the session `balaur`):
 
-- A second status row that always shows the keys to know: balaur's `/compact`, `/yolo`,
-  `$ cmd` and Ctrl+D, and tmux's detach, window list, scroll and key list.
+- A second status row with the keys to know, which follows tmux's state as a key bar
+  does. Most of the time it shows balaur's `/compact`, `/yolo`, `$ cmd` and Ctrl+D, and
+  tmux's detach and scroll. After Ctrl+B it shows the keys that can come next (new
+  window, windows, sessions, detach, scroll, split, zoom, close, all keys). In scroll
+  (copy) mode it shows the scroll, search and copy keys, for tmux's emacs or vi keys. In
+  a window or session list (Ctrl+B then W or S) it shows the list keys. The format reads
+  the tmux flags `client_prefix` and `pane_mode`; nothing runs.
 - A spinner (`- \ | /`) and the word "working" at the right of that row while balaur
   is answering. The `UserPromptSubmit` hook runs `./state busy`, which sets the tmux pane
   option `@balaur_busy` on balaur's own pane; the `Stop` hook runs `./state`, which
@@ -14,14 +19,17 @@ Two things in tmux, where the head balaur runs (the session `balaur`):
   session shows its own spinner.
 
 Outside tmux (`TMUX_PANE` unset) the hook does nothing. In a status format, write
-modulus as `#{e|m:a,b}`: tmux runs strftime on the line first, and it eats `%:`.
+modulus as `#{e|m:a,b}`: tmux runs strftime on the line first, and it eats `%:`. For
+the same reason a `%` in hint text is `#{a:37}`, and a comma in hint text would end a
+branch of `#{?...}`.
 
 ## Test
 
     ./check
 
-It starts a throwaway tmux server, marks a pane busy and idle, and loads and unloads
-`tmux.conf`. It prints `ok`.
+It starts a throwaway tmux server, marks a pane busy and idle, loads and unloads
+`tmux.conf`, and checks the row in scroll mode (emacs and vi keys) and in a window list.
+It prints `ok`. The row after Ctrl+B needs an attached client, so the check can't test it.
 
 ## Needs
 

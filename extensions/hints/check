@@ -1,5 +1,7 @@
 #!/bin/sh
-# Exits 0 when the hook marks a pane busy and idle, and tmux.conf loads and unloads.
+# Exits 0 when the hook marks a pane busy and idle, tmux.conf loads and unloads, and the
+# row shows the scroll keys in copy mode and the list keys in a window list. The keys after
+# C-b need an attached client, so this file can't test them (SOURCES.md has the trial).
 # It uses a throwaway tmux server, so the person's sessions do not change.
 set -e
 cd "$(dirname "$0")"
@@ -14,6 +16,16 @@ echo '{}' | ./state
 [ -z "$(tmux show-options -pv -t "$pane" @balaur_busy 2>/dev/null)" ]
 tmux source-file tmux.conf
 [ "$(tmux show-options -gv status)" = 2 ]
+row() { tmux display-message -p -t check "$(tmux show-options -gv 'status-format[1]')"; }
+row | grep -q 'press C-b for more'
+tmux copy-mode -t check
+row | grep -q 'SCROLL .*M-w copy'
+tmux set-option -g mode-keys vi
+row | grep -q 'SCROLL .*Enter copy'
+tmux send-keys -t check -X cancel
+tmux choose-tree -t check
+row | grep -q 'LIST .*Enter choose'
+tmux send-keys -t check q
 tmux source-file tmux.off.conf
 [ "$(tmux show-options -gv status)" = on ]
 echo '{}' | env -u TMUX_PANE ./state busy
