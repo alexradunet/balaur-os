@@ -154,13 +154,26 @@ pub fn tool_message(id: &Value, text: &str) -> Value {
 mod tests {
     use super::*;
 
+    /// Opens a log that an earlier `Session` of the same test has let go of. Tests run side by
+    /// side, and a process that another test is starting holds a copy of every open file until
+    /// it has started: for that moment the log still looks locked.
+    fn open(path: &Path, fresh: bool) -> Session {
+        for _ in 0..200 {
+            match Session::open(path, fresh) {
+                Err(e) if e.contains("in use") => std::thread::sleep(std::time::Duration::from_millis(10)),
+                other => return other.unwrap(),
+            }
+        }
+        panic!("{} stayed locked", path.display());
+    }
+
     #[test]
     fn resumes_and_answers_only_the_open_tool_calls() {
         let dir = std::env::temp_dir().join(format!("balaur-test-{}", std::process::id()));
         let path = dir.join("session.jsonl");
         let _ = fs::remove_dir_all(&dir);
         {
-            let mut s = Session::open(&path, false).unwrap();
+            let mut s = open(&path, false);
             s.push(json!({"role": "user", "content": "list files"})).unwrap();
             s.push_reply(json!({"role": "assistant", "content": "", "tool_calls": [
                 {"id": "c1", "type": "function", "function": {"name": "sh", "arguments": "{\"command\":\"ls\"}"}},
@@ -168,14 +181,14 @@ mod tests {
                 .unwrap();
             s.push(tool_message(&json!("c1"), "a b")).unwrap();
         } // "crash": the second call never ran
-        let s = Session::open(&path, false).unwrap();
+        let s = open(&path, false);
         assert_eq!(s.messages.len(), 4);
         assert_eq!(s.origins, vec![None, Some(json!({"provider": "p", "model": "m"})), None, None]);
         assert_eq!(s.messages[3]["tool_call_id"], "c2");
         assert!(s.messages[3]["content"].as_str().unwrap().starts_with("interrupted"));
         drop(s); // the lock goes with it
-        assert_eq!(Session::open(&path, false).unwrap().messages.len(), 4, "nothing more to answer");
-        let fresh = Session::open(&path, true).unwrap();
+        assert_eq!(open(&path, false).messages.len(), 4, "nothing more to answer");
+        let fresh = open(&path, true);
         assert!(fresh.messages.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -186,14 +199,14 @@ mod tests {
         let path = dir.join("session.jsonl");
         let _ = fs::remove_dir_all(&dir);
         {
-            let mut s = Session::open(&path, false).unwrap();
+            let mut s = open(&path, false);
             s.push(json!({"role": "user", "content": "old question"})).unwrap();
             s.push_reply(json!({"role": "assistant", "content": "old answer"}), json!({"provider": "p", "model": "m"})).unwrap();
             s.compact("the person asked an old question").unwrap();
             assert_eq!(s.messages.len(), 2);
             s.push(json!({"role": "user", "content": "new question"})).unwrap();
         }
-        let s = Session::open(&path, false).unwrap();
+        let s = open(&path, false);
         let said: Vec<&str> = s.messages.iter().map(|m| m["content"].as_str().unwrap()).collect();
         assert_eq!(said.len(), 3, "{said:?}");
         assert!(said[0].starts_with(SUMMARY_HEAD) && said[0].ends_with("the person asked an old question"));
@@ -217,17 +230,17 @@ mod tests {
         bytes.push(0xc3);
         fs::write(&path, bytes).unwrap();
         {
-            let mut s = Session::open(&path, false).unwrap();
+            let mut s = open(&path, false);
             assert_eq!(s.messages.len(), 1, "the torn line is skipped");
             s.push(json!({"role": "user", "content": "two"})).unwrap();
             // The log is one balaur's at a time.
             assert!(Session::open(&path, false).is_err_and(|e| e.contains("in use")));
         }
-        let s = Session::open(&path, false).unwrap();
+        let s = open(&path, false);
         assert_eq!(s.messages.len(), 2, "the message after the torn line is kept");
         assert_eq!(s.messages[1]["content"], "two");
         drop(s);
-        let fresh = Session::open(&path, true).unwrap();
+        let fresh = open(&path, true);
         assert_eq!(fs::metadata(&fresh.path).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = fs::remove_dir_all(&dir);
     }
