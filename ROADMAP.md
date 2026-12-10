@@ -11,7 +11,6 @@ rule, a part is built when something real fails without it, not before. The term
 | Sub-agents | Planned, in tmux sessions | A task worth a second context |
 | `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | Wi-Fi setup (wpa_supplicant, wireless-regdb, firmware) | Planned | The first machine without a wired port; USB tethering covers the install today |
-| Compaction | Planned | A real session that runs out of context |
 | read and write tools | Planned as extensions | Transcripts that show `sh`-based reads or new files failing (`edit` is built: PLAN.md) |
 | A read-only level: every `sh` command under bubblewrap with `/` mounted read-only | Later | The person wants balaur to look without changing anything, for real; a level the gate alone enforces would only be advice. Check first that Alpine's kernel lets a normal user do it *(unverified)* |
 | A render hook: an extension draws the model's reply on the console | Only if needed | A second way to draw replies that the person wants to switch to without a rebuild. Until then, how a reply is drawn is core (`agent.rs`) |

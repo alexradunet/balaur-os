@@ -18,6 +18,12 @@ const RESET: &str = "\x1b[0m";
 /// interrupted turn leaves behind): some servers accept a prompt only after the model's turn.
 const INTERRUPTED: &str = "(no reply: the turn was interrupted)";
 
+/// What the model is asked when the history is compacted.
+const COMPACT: &str = "Write a summary of this conversation so far, for yourself: it will replace the \
+    history, and you will continue from it with nothing else. Keep the person's goals and \
+    preferences; decisions and why; exact paths, commands and names that matter; what was done \
+    and checked; what is open, and the next step. Plain text, at most 600 words. Do not call tools.";
+
 /// The doas rule that gives root without a password while yolo is on. A drop-in, read after
 /// Alpine's own rules in /etc/doas.d, so it wins; it exists only while yolo is on.
 pub const YOLO_RULE: &str = "/etc/doas.d/balaur-yolo.conf";
@@ -104,6 +110,42 @@ impl Agent {
         println!("{DIM}[yolo {}]{RESET}", if on { "on" } else { "off" });
     }
 
+    /// Whether the last request used 80% or more of the context window, when the provider
+    /// profile says how big it is.
+    fn near_full(&self) -> bool {
+        matches!((self.read, self.client.profile.context_window), (Some(r), Some(w)) if r * 5 >= w * 4)
+    }
+
+    /// Asks the model for a summary of the history and puts it in the history's place (typed
+    /// as /compact, or when the context is nearly full). The session file keeps everything.
+    pub fn compact(&mut self) -> Result<(), String> {
+        if self.session.messages.len() < 3 {
+            println!("{DIM}[nothing to compact yet]{RESET}");
+            return Ok(());
+        }
+        let system = system_prompt(self.base, &self.exts);
+        let mut tools = vec![tools::sh_definition()];
+        tools.extend(self.exts.iter().filter_map(|e| e.tool.clone()));
+        let mut history = chat::prepare(&self.session.messages, &self.session.origins, &self.client.profile);
+        if history.last().is_some_and(|m| m["role"] != "assistant") {
+            history.push(json!({"role": "assistant", "content": INTERRUPTED}));
+        }
+        history.push(json!({"role": "user", "content": COMPACT}));
+        println!("{DIM}[compacting: the summary below replaces the history]{RESET}");
+        let mut thinking = false;
+        let reply = self.client.send(&system, &tools, &history, &mut |e| show(e, &mut thinking))?;
+        println!("{RESET}");
+        let summary = chat::text(&reply.message).trim().to_string();
+        if summary.is_empty() {
+            return Err("the model gave no summary; nothing was changed".into());
+        }
+        let before = self.session.messages.len();
+        self.session.compact(&summary)?;
+        (self.read, self.warned) = (None, false);
+        println!("{DIM}[compacted {before} messages into one summary; the whole log stays in {}]{RESET}", self.session.path.display());
+        Ok(())
+    }
+
     /// Runs a command the person typed after `$`, prints what it printed, and tells the model
     /// with the next prompt. No hook is asked: the person typed it.
     pub fn shell(&mut self, command: &str) {
@@ -130,6 +172,12 @@ impl Agent {
         if let Some(why) = o.block {
             println!("{DIM}[not sent: {}]{RESET}", clean(&why));
             return Ok(());
+        }
+        if self.near_full() {
+            println!("{DIM}[the context window is 80% full: compacting before this message]{RESET}");
+            if let Err(e) = self.compact() {
+                println!("{DIM}[not compacted: {}]{RESET}", clean(&e));
+            }
         }
         let mut content = text.to_string();
         for c in self.pending.drain(..).chain(o.context) {
@@ -521,6 +569,33 @@ mod tests {
         assert_eq!(requests[0]["tools"][0]["function"]["name"], "sh");
         let sent = requests[1]["messages"].as_array().unwrap();
         assert_eq!((sent.len(), content(&sent[3])), (4, result), "the second request carries the result");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn compacting_sends_the_history_once_and_keeps_the_summary() {
+        let (url, requests) = server(vec![
+            chunk(json!({"content": "hi"}), "stop"),
+            chunk(json!({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "hm"}]}, {"type": "text", "text": "The person said hi."}]}), "stop"),
+            chunk(json!({"content": "ok"}), "stop"),
+        ]);
+        let (mut agent, base) = agent("compact", url, "exit 0");
+        agent.compact().unwrap();
+        assert!(agent.session.messages.is_empty(), "nothing to compact yet");
+        agent.user("say hi").unwrap();
+        agent.session.push(json!({"role": "user", "content": "interrupted"})).unwrap();
+        agent.compact().unwrap();
+        assert_eq!(agent.session.messages.len(), 2);
+        assert!(content(&agent.session.messages[0]).ends_with("The person said hi."));
+        agent.user("next").unwrap();
+
+        let requests = requests.join().unwrap();
+        let asked = requests[1]["messages"].as_array().unwrap();
+        let roles: Vec<&str> = asked.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["system", "user", "assistant", "user", "assistant", "user"], "roles still alternate");
+        assert_eq!(content(asked.last().unwrap()), COMPACT);
+        let sent = requests[2]["messages"].as_array().unwrap();
+        assert_eq!(sent.len(), 4, "system, summary, its answer, the new message");
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -198,14 +198,20 @@ pub fn prepare(messages: &[Value], origins: &[Option<Value>], profile: &Profile)
         .collect()
 }
 
-/// An assistant message cut down to what every server accepts: text content, and tool calls
-/// with only an id, a type and a function.
-fn plain(m: &Value) -> Value {
-    let text: String = match &m["content"] {
+/// The text of a message: its content as a string, or its text parts joined (some servers send
+/// the reply as a list of parts, thinking among them).
+pub fn text(m: &Value) -> String {
+    match &m["content"] {
         Value::String(s) => s.clone(),
         Value::Array(parts) => parts.iter().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str()).collect(),
         _ => String::new(),
-    };
+    }
+}
+
+/// An assistant message cut down to what every server accepts: text content, and tool calls
+/// with only an id, a type and a function.
+fn plain(m: &Value) -> Value {
+    let text = text(m);
     let calls: Vec<Value> = m["tool_calls"]
         .as_array()
         .into_iter()

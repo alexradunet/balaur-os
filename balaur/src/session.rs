@@ -7,12 +7,20 @@
 //! line cut short is skipped when the file is read, and the next message starts a new line.
 //! The file holds everything the agent read and ran, so only its owner may read it, and one
 //! balaur at a time writes to it (a lock).
+//!
+//! Compaction appends a line without a role, `{"compacted": "<summary>"}`. Reading the file,
+//! everything before that line is let go and the summary takes its place, so the model gets
+//! the summary and what came after it. The file itself still holds the whole history.
 
 use serde_json::{json, Value};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+
+/// Put before a summary, so the model knows the history was cut.
+pub const SUMMARY_HEAD: &str = "The conversation so far was compacted to save context. This is its summary, \
+    written by you. The whole log is still in the session file, if you need an exact detail:";
 
 pub struct Session {
     pub path: PathBuf,
@@ -59,6 +67,10 @@ impl Session {
                     session.messages.push(m);
                 }
                 Ok(m) if m["origin"].is_object() => origin = Some(m["origin"].clone()),
+                Ok(m) if m["compacted"].is_string() => {
+                    session.start_from(m["compacted"].as_str().unwrap_or(""));
+                    origin = None;
+                }
                 _ => {}
             }
         }
@@ -83,6 +95,26 @@ impl Session {
             self.push(tool_message(&id, "interrupted: balaur stopped while this was running or before it ran. Check what it did before running it again."))?;
         }
         Ok(())
+    }
+
+    /// Replaces the history with `summary`: the line goes to the file, and the messages before
+    /// it are no longer sent.
+    pub fn compact(&mut self, summary: &str) -> Result<(), String> {
+        let line = json!({"compacted": summary}).to_string() + "\n";
+        self.file.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+        self.file.sync_data().map_err(|e| e.to_string())?;
+        self.start_from(summary);
+        Ok(())
+    }
+
+    /// The history a summary stands for: the summary as the person's message and a short
+    /// answer, so the person's next message follows a reply, as servers expect.
+    fn start_from(&mut self, summary: &str) {
+        self.messages = vec![
+            json!({"role": "user", "content": format!("{SUMMARY_HEAD}\n\n{summary}")}),
+            json!({"role": "assistant", "content": "I have the summary and continue from it."}),
+        ];
+        self.origins = vec![None, None];
     }
 
     pub fn push(&mut self, message: Value) -> Result<(), String> {
@@ -145,6 +177,31 @@ mod tests {
         assert_eq!(Session::open(&path, false).unwrap().messages.len(), 4, "nothing more to answer");
         let fresh = Session::open(&path, true).unwrap();
         assert!(fresh.messages.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_compacted_log_sends_only_the_summary_and_what_follows() {
+        let dir = std::env::temp_dir().join(format!("balaur-compact-{}", std::process::id()));
+        let path = dir.join("session.jsonl");
+        let _ = fs::remove_dir_all(&dir);
+        {
+            let mut s = Session::open(&path, false).unwrap();
+            s.push(json!({"role": "user", "content": "old question"})).unwrap();
+            s.push_reply(json!({"role": "assistant", "content": "old answer"}), json!({"provider": "p", "model": "m"})).unwrap();
+            s.compact("the person asked an old question").unwrap();
+            assert_eq!(s.messages.len(), 2);
+            s.push(json!({"role": "user", "content": "new question"})).unwrap();
+        }
+        let s = Session::open(&path, false).unwrap();
+        let said: Vec<&str> = s.messages.iter().map(|m| m["content"].as_str().unwrap()).collect();
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(said[0].starts_with(SUMMARY_HEAD) && said[0].ends_with("the person asked an old question"));
+        assert_eq!((s.messages[1]["role"].as_str(), said[2]), (Some("assistant"), "new question"));
+        assert_eq!(s.origins, vec![None, None, None]);
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(log.contains("old answer"), "the file keeps the whole history");
+        drop(s);
         let _ = fs::remove_dir_all(&dir);
     }
 

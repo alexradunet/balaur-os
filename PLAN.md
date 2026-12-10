@@ -110,9 +110,10 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
 | Skills | Task instructions | Markdown files loaded on demand | Built |
 | Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
+| Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary; a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
 | Console | The chat | Line input on the kernel console or over SSH; text from the model and from commands is printed with control characters made harmless; Markdown is not rendered, and the system prompt tells the model so ("The screen") | Built |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill, no code in the core | Built |
-| Compaction, sub-agents | See ROADMAP.md | | Not built |
+| Sub-agents | See ROADMAP.md | | Not built |
 
 | Need | Choice | Why not the alternative |
 | --- | --- | --- |
@@ -227,7 +228,7 @@ three direct dependencies.
 - [ ] **The first release tag.** The installer clones the main branch (`BALAUR_REF` picks another). Tag `v0.1.0`, and point the README and the installer at it, after an install on a real machine and a session with a real model server.
 - [ ] **A firewall.** Worth its package the day a second service listens.
 - [ ] **Manual pages on the device** (`apk add docs`), for the Teaches criterion.
-- [ ] **Compaction:** build it when a real session first runs out of context.
+- [x] **Compaction:** built on the person's request (Dec 10, 2026), before a session ran out of context.
 - [x] **One account**, for now: you and the agent are the same user, and root takes your password each time. A second user for the agent's commands would put a real boundary around your home, but a short doas list is hardly possible (even "may run apk" equals root). The sandbox above is the cheaper next step.
 - [x] **Terminals:** tmux, not our own. It already is the process that holds a terminal and the protocol to reattach, and it fits "one process per call" because the long-lived part is tmux's own server.
 - [x] **Tracking `/etc`:** etckeeper (in Alpine 3.25 main, with a hook that commits around apk runs).
