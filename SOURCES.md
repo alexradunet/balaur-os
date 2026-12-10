@@ -4,6 +4,12 @@ Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, n
 first. An *(unverified)* marker in those files is removed only when its source is listed
 here. "Development VM" means the claim was tried on the installed system, not only read.
 
+## A clean install and manual pages, Dec 10, 2026
+
+- Development VM, a clean install from the Alpine 3.25 ISO with `vm/vm.sh install`: no errors; root left locked; acpid, ntpd, sshd and crond started; `balaur --rebuild` built in 39 s and `cargo test --locked` passed 38 of 38. First run against a llama.cpp server on the host (`http://10.0.2.2:8090/v1`, no key, model `local`): "It works. The model said: OK". Asked which services run, the model first tried `rc-status --running`, which does not exist
+- Development VM, `doas apk add docs`: 50 packages, among them `mandoc`, `man-pages`, `openrc-doc`, `busybox-doc`, `tmux-doc`, `git-doc`; `/` grew by 177 MB (85 MB of it `linux-doc`). `man rc-status` works. Piped, `man` writes bold as overstrike (`N`, backspace, `N`; 27 lines of `rc-status`); `-T markdown` avoids it for mdoc pages (`rc-status`, `tmux`) and fails on man(7) pages (`git-log`: "-Tmarkdown unsupported"); `sed 's/.\x08//g'` in BusyBox leaves 0 backspaces on both. `ls` has no page (BusyBox). `man -k` finds nothing without an index. `mandoc-apropos` (read with `apk fetch`, not installed) holds `makewhatis`, `apropos` and `whatis`, and its trigger on `/usr/share/man/*` runs `makewhatis -T utf8` in the background
+- Development VM, the `manuals` extension: asked "With one rc-status command, list only the services that are in the started state, in every runlevel", the model with the first wording said `rc-status` has no such flag and used `grep`. With "Never say that a command has no option for something until you have read its manual" added, a fresh session ran `rc-status --help` and answered `rc-status -a -i started`. One trial each, on a small local model
+
 ## balaur at login, and Mistral's stream, Dec 10, 2026
 
 - Development VM, `$` at the prompt (scratch `BALAUR_HOME`): `$ uname -a; doas -n true; echo done` printed the output, stdout before stderr, and started no turn; the model then named the command and doas's error. Ctrl+C on `$ sleep 30` gave `[stopped by the person with Ctrl+C]` and balaur kept running

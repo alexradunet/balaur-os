@@ -16,7 +16,7 @@
 # before the disk is touched: the erase is the last step.
 #
 # Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror over https, bash git rust cargo
-# build-base jq tmux etckeeper, one admin user balaur (wheel; doas asks for the password every
+# build-base jq tmux etckeeper docs mandoc-apropos, one admin user balaur (wheel; doas asks for the password every
 # time), root with the rescue password (console only) or locked, /etc under git (etckeeper),
 # balaur's source in ~balaur/balaur-os, its extensions and skills in
 # /usr/local/share/balaur (root's copy: see install/balaur-ship), a `balaur` command
@@ -195,10 +195,12 @@ b_main() {
 	*) b_password root ;;
 	esac
 
-	b_say "The build tools, tmux and etckeeper"
+	b_say "The build tools, tmux, etckeeper and the manual pages"
 	# tmux keeps interactive programs running for the agent (skills/terminals.md); etckeeper
-	# puts /etc under git and commits around every apk run.
-	apk add bash git rust cargo build-base jq tmux etckeeper
+	# puts /etc under git and commits around every apk run; docs brings `man` (mandoc) and the
+	# manual page of every installed package, now and later (extensions/manuals);
+	# mandoc-apropos keeps the index for `man -k` and rebuilds it after every apk run.
+	apk add bash git rust cargo build-base jq tmux etckeeper docs mandoc-apropos
 
 	b_say "balaur: its source now, built on the disk the first time it runs"
 	# Only the source is fetched here (half a megabyte). Building it now would compile in the

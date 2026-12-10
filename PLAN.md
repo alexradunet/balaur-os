@@ -9,8 +9,8 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console; three shipped extensions (`permission-gate`,
-`skills`, `edit`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
+line-based chat on the plain Linux console; four shipped extensions (`permission-gate`,
+`skills`, `edit`, `manuals`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
@@ -69,6 +69,7 @@ tool, and keeps its conversation in a log that survives restarts.
 | `rust`, `cargo`, `build-base` | Compiler, build tool, C compiler | balaur builds itself on the device; its TLS crypto (aws-lc-rs) compiles C |
 | `tmux` | Keeps terminals alive between commands | The agent runs interactive and long-lived programs in it; you can attach and watch |
 | `etckeeper` | Keeps `/etc` in git, committing around every apk run | A change to the system's configuration can be seen and undone |
+| `docs` (`mandoc`, `man-pages`, every package's `-doc`), `mandoc-apropos` | `man`, the manual pages (about 180 MB), and the index for `man -k` | The agent checks a flag before it uses it (the `manuals` extension); you read the same pages |
 | `openssh` | Remote login | Only when the installer is given a key; passwords are off |
 
 ## Base system, init and device manager
@@ -107,6 +108,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | `$` at the prompt | Runs a command the person types | `$ df -h` runs through the `sh` tool's runner, without hooks; the output is printed and goes to the model with the next message. No full-screen programs (output is piped) | Built |
 | Extensions | Tools, hooks, prompt text without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
+| `manuals` | Read the manual before using a flag | A shipped extension with only `prompt.md`; it shows how to read `man` through `sh` (strip the overstrike with `sed`) and sends BusyBox commands to `--help` | Built |
 | Skills | Task instructions | Markdown files loaded on demand | Built |
 | Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
 | Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary; a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
@@ -226,7 +228,7 @@ three direct dependencies.
 - [ ] **Private certificates.** balaur trusts only public certificate authorities, so a home server with its own certificate is reachable over `http://` only.
 - [ ] **The first release tag.** The installer clones the main branch (`BALAUR_REF` picks another). Tag `v0.1.0`, and point the README and the installer at it, after an install on a real machine and a session with a real model server.
 - [ ] **A firewall.** Worth its package the day a second service listens.
-- [ ] **Manual pages on the device** (`apk add docs`), for the Teaches criterion.
+- [x] **Manual pages on the device:** the installer adds `docs` (Dec 10, 2026), after the model guessed a flag in the first session on a clean install.
 - [x] **Compaction:** built on the person's request (Dec 10, 2026), before a session ran out of context.
 - [x] **One account**, for now: you and the agent are the same user, and root takes your password each time. A second user for the agent's commands would put a real boundary around your home, but a short doas list is hardly possible (even "may run apk" equals root). The sandbox above is the cheaper next step.
 - [x] **Terminals:** tmux, not our own. It already is the process that holds a terminal and the protocol to reattach, and it fits "one process per call" because the long-lived part is tmux's own server.
