@@ -73,7 +73,8 @@ balaur's chat runs on the Linux kernel console, or over SSH in the person's own 
 - The model's reply is printed as raw text as it streams. balaur renders no Markdown. A change to how replies are drawn is a core change (`show` in `agent.rs`); ROADMAP.md has a render hook for the day one is needed.
 - Tried in the VM with the kernel's own font (SOURCES.md): ASCII, Latin-1 accents, `â î`, box drawing, `•` and `→` show. `ă ș ț` and their capitals lose their marks; `▸ … — ✓ ✗` become `> . - v x`; emoji, CJK and `⚠` become `■`, one cell each. 16 colours, dim and bold work; 256 colours and truecolour are rounded to the 16. Use ASCII and common accented letters.
 - `console::clean` prints control characters as `?`. Text from the model or a command can't move the cursor or change colours. balaur's own colours (dim, cyan, red) are the only escape codes.
-- No images, no mouse, no full-screen program inside the chat. A full-screen program runs in tmux, and the person attaches to it.
+- On tty1 and the serial console, balaur runs inside tmux (`tmux -u`: without `-u`, tmux draws every non-ASCII character as `_`). The `hints` extension adds a second status row with the keys to know and a spinner while balaur works. Inside tmux, `─` showed as `-`.
+- No images, no mouse, no full-screen program inside the chat. A full-screen program runs in its own tmux session, and the person switches to it (Ctrl+B then S).
 - `balaur/src/system.md` tells the model the same in "The screen". Change them together.
 
 ## Editing the design files
@@ -97,7 +98,7 @@ What holds on an installed system, and what you must do because nothing enforces
 - Ask the person, in words, before installing packages or crates, changing balaur's core, the kernel, firmware or boot loader, or deleting outside the home directory. The permission gate asks about the usual spellings of these, but it matches text and is not a boundary (`extensions/permission-gate/cases` lists the known gaps). Don't describe it as one, and don't lengthen its pattern list to chase a spelling.
 - The shipped extensions are root's copy in `/usr/local/share/balaur`. A change to them reaches the device only through `doas balaur-ship`.
 - A new balaur binary never overwrites the running one: `balaur --rebuild` builds beside it, checks it starts, and keeps the previous build. Change one program per step.
-- No kernel pin: an exact pin breaks a reinstall once mirrors drop that build. A kernel, firmware or boot loader upgrade is deliberate, needs a human yes and is tried in the VM first, with the Alpine USB stick as the rescue boot. Never touch the getties or the serial console. The login on tty1 and the serial console starts balaur (`/etc/profile.d/balaur.sh`); tty2 and root's logins stay plain shells, the way in when balaur cannot start: keep them that way.
+- No kernel pin: an exact pin breaks a reinstall once mirrors drop that build. A kernel, firmware or boot loader upgrade is deliberate, needs a human yes and is tried in the VM first, with the Alpine USB stick as the rescue boot. Never touch the getties or the serial console. The login on tty1 and the serial console starts balaur in the tmux session `balaur` (`/etc/profile.d/balaur.sh`); tty2 and root's logins stay plain shells, the way in when balaur cannot start: keep them that way.
 - Secrets (Wi-Fi passwords, API keys) never go in a repository, and you never type, read or print one.
 
 ## Commits

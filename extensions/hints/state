@@ -1,0 +1,12 @@
+#!/bin/sh
+# Hook: mark balaur's tmux pane busy ("./state busy") or idle ("./state").
+# The status row in tmux.conf shows a spinner while the mark is set.
+cat >/dev/null                       # the event JSON on stdin is not needed
+[ -n "${TMUX_PANE:-}" ] || exit 0    # not inside tmux: nothing to show
+if [ "${1:-}" = busy ]; then
+  tmux set-option -p -t "$TMUX_PANE" @balaur_busy 1
+else
+  tmux set-option -pu -t "$TMUX_PANE" @balaur_busy
+fi
+tmux refresh-client -S 2>/dev/null
+exit 0

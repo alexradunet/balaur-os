@@ -13,6 +13,7 @@ rule, a part is built when something real fails without it, not before. The term
 | Wi-Fi setup (wpa_supplicant, wireless-regdb, firmware) | Planned | The first machine without a wired port; USB tethering covers the install today |
 | read and write tools | Planned as extensions | Transcripts that show `sh`-based reads or new files failing (`edit` is built: PLAN.md) |
 | A read-only level: every `sh` command under bubblewrap with `/` mounted read-only | Later | The person wants balaur to look without changing anything, for real; a level the gate alone enforces would only be advice. Check first that Alpine's kernel lets a normal user do it *(unverified)* |
+| A status line drawn by balaur itself (a scroll region, as APT's progress bar does) | Only if needed | The person wants the `hints` row where tmux is not running, such as in an SSH login. It is a core change to `show`, and the region must be set again after each resize and each full-screen program |
 | A render hook: an extension draws the model's reply on the console | Only if needed | A second way to draw replies that the person wants to switch to without a rebuild. Until then, how a reply is drawn is core (`agent.rs`) |
 | A seed for hands-off VM installs (tiny-cloud `cidata`) | Later | Installing the VM often enough to mind the typing |
 

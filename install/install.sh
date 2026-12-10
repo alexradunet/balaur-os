@@ -21,7 +21,7 @@
 # balaur's source in ~balaur/balaur-os, its extensions and skills in
 # /usr/local/share/balaur (root's copy: see install/balaur-ship), a `balaur` command
 # that builds the agent the first time it runs (install/balaur), and /etc/profile.d/balaur.sh,
-# which starts balaur at the balaur user's login on tty1 and the serial console.
+# which starts balaur in tmux at the balaur user's login on tty1 and the serial console.
 #
 # Settings, from the environment: BALAUR_DISK (/dev/...), BALAUR_TZ (Europe/Bucharest),
 # BALAUR_KEYMAP ("us us"; default: the kernel's), BALAUR_SSH_KEY (installs openssh with that
@@ -179,6 +179,14 @@ b_main() {
 	# paths added with `lbu add`. setup-alpine adds every home folder; without it balaur's
 	# home, and its SSH key, would not reach the disk.
 	lbu add /home/balaur
+	# tmux reads ~/.tmux.conf when its server starts: load the tmux part of each extension,
+	# the shipped ones and the person's (skills/tmux-extensions.md).
+	cat > /home/balaur/.tmux.conf <<-'EOF'
+		# Balaur OS: the tmux.conf of every shipped and every plugged-in extension.
+		source-file -q /usr/local/share/balaur/extensions/*/tmux.conf
+		source-file -q ~/.balaur/extensions/*/tmux.conf
+	EOF
+	chown balaur:"$(id -gn balaur)" /home/balaur/.tmux.conf
 	echo "Choose the password for the user balaur. You will type it to log in, and each time"
 	echo "balaur asks to run a command as root."
 	b_password balaur
@@ -218,19 +226,26 @@ b_main() {
 	/usr/local/bin/balaur-ship /home/balaur/balaur-os > /dev/null
 	lbu add /usr/local/bin/balaur /usr/local/bin/balaur-ship /usr/local/share/balaur
 	# A drop-in, not a change to /etc/passwd or /etc/shells: /etc/profile reads it at each
-	# login. On the main console (tty1) and the serial console, it replaces the login shell
-	# with balaur, so quitting balaur logs out. The getties stay as Alpine ships them, and
-	# tty2, SSH, tmux and root keep a plain shell: the ways in when balaur cannot start.
+	# login. On the main console (tty1) and the serial console, it runs balaur in the tmux
+	# session "balaur" in place of the login shell, so quitting balaur logs out. tmux draws
+	# the status rows of the shipped extensions (the keys to know, a spinner while balaur
+	# works); -u because the console is UTF-8 but no locale says so, and tmux would draw
+	# every other character as _; -A joins the session if it runs, so Ctrl+B then D logs out
+	# and the next login comes back to it. Without tmux, balaur runs alone. The getties stay
+	# as Alpine ships them, and tty2, SSH, tmux's own windows and root keep a plain shell:
+	# the ways in when balaur cannot start.
 	cat > /etc/profile.d/balaur.sh <<-'EOF'
 		if [ -t 1 ] && [ -z "${TMUX:-}" ] && [ "$(id -u)" != 0 ]; then
 			case $(tty) in
 			/dev/tty1 | /dev/ttyS0)
-				echo "Balaur OS. balaur starts now; quitting it (Ctrl+D) logs you out. The first time,"
-				echo "it builds itself (a few minutes), then asks for a model server's URL, API key and model."
-				echo "For a plain shell, log in on tty2 (Ctrl+Alt+F2). If balaur ever refuses every"
-				echo "command after changing its own extensions, run balaur --safe there."
+				echo "Balaur OS. balaur starts now, in the tmux session balaur; quitting it (Ctrl+D)"
+				echo "logs you out. The first time, it builds itself (a few minutes), then asks for a"
+				echo "model server's URL, API key and model. For a plain shell, log in on tty2"
+				echo "(Ctrl+Alt+F2). If balaur ever refuses every command after changing its own"
+				echo "extensions, run balaur --safe there."
 				echo
-				exec balaur
+				tmux -u new-session -A -s balaur balaur || balaur
+				exit
 				;;
 			esac
 			echo "Balaur OS. Type balaur to talk to the agent."

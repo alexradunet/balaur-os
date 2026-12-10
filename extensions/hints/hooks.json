@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "./state busy", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "./state", "timeout": 5 }] }]
+  }
+}

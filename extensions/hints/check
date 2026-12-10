@@ -1,0 +1,20 @@
+#!/bin/sh
+# Exits 0 when the hook marks a pane busy and idle, and tmux.conf loads and unloads.
+# It uses a throwaway tmux server, so the person's sessions do not change.
+set -e
+cd "$(dirname "$0")"
+sock="${TMPDIR:-/tmp}/hints-check.$$"
+tmux -S "$sock" -f /dev/null new-session -d -s check
+trap 'tmux -S "$sock" kill-server 2>/dev/null' EXIT
+pane=$(tmux -S "$sock" display-message -p -t check '#{pane_id}')
+export TMUX="$sock,0,0" TMUX_PANE="$pane"
+echo '{}' | ./state busy
+[ "$(tmux show-options -pv -t "$pane" @balaur_busy)" = 1 ]
+echo '{}' | ./state
+[ -z "$(tmux show-options -pv -t "$pane" @balaur_busy 2>/dev/null)" ]
+tmux source-file tmux.conf
+[ "$(tmux show-options -gv status)" = 2 ]
+tmux source-file tmux.off.conf
+[ "$(tmux show-options -gv status)" = on ]
+echo '{}' | env -u TMUX_PANE ./state busy
+echo ok

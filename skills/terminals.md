@@ -50,10 +50,21 @@ A terminal has no exit code to wait for. Two ways that work:
 To keep a finished program's screen and read its exit status, or to have tmux tell
 you when a program ends or goes quiet, load the `tmux-extensions` skill.
 
+## You run inside tmux yourself
+
+On tty1 and the serial console, the login starts you in the tmux session `balaur`
+(`/etc/profile.d/balaur.sh`). Your sessions are on the same tmux server. So:
+
+- Never run `tmux kill-server`, and never kill the session `balaur`: either ends you
+  and logs the person out.
+- Options you set with `-g` change the person's screen too (the `tmux-extensions`
+  skill).
+
 ## The person can watch, and take over
 
-Tell the person the session's name when you start one. From another console (Alt+F2 on
-the machine, or SSH), they can:
+Tell the person the session's name when you start one. Inside the session `balaur`,
+they switch to it with Ctrl+B then S (pick it from the list), and come back the same
+way. From another console (Alt+F2 on the machine, or SSH), they can:
 
     tmux attach -t build        # join it; Ctrl+B then D leaves it running
     tmux attach -r -t build     # watch only

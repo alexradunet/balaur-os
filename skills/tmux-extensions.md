@@ -16,10 +16,14 @@ Everything below marked "tried" was run on an installed Balaur OS (tmux 3.8).
       tmux.off.conf    the commands that undo every one of them
       README.md        What / Test / Needs / Remove (the `extensions` skill)
 
-Set it up once: one line in `~/.tmux.conf` loads the `tmux.conf` of every plugged-in
-extension (`-q`: no complaint when there is none):
+The installer wrote `~/.tmux.conf` with two lines that load the `tmux.conf` of every
+shipped and every plugged-in extension (`-q`: no complaint when there is none):
 
-    echo 'source-file -q ~/.balaur/extensions/*/tmux.conf' >> ~/.tmux.conf
+    source-file -q /usr/local/share/balaur/extensions/*/tmux.conf
+    source-file -q ~/.balaur/extensions/*/tmux.conf
+
+If the second line is missing (an older install), add it once:
+`echo 'source-file -q ~/.balaur/extensions/*/tmux.conf' >> ~/.tmux.conf`.
 
 tmux reads `~/.tmux.conf` only when its server starts, so tell a running server:
 
@@ -58,8 +62,17 @@ the same time as `tmux.conf`, one undo line for each line.
   on stdin, and answers come back between `%begin` and `%end` lines. It is the way for
   a tool you write to hold a conversation with tmux.
 
-Not tried here yet, so try them in a throwaway session first: `#(command)` in the
-status line, `display-popup` and `display-menu` (they need an attached person).
+- **Status rows.** `set-option -g status 2` (up to 5) gives more rows; each one is
+  `status-format[N]`. A pane option you set from a script (`set-option -p -t
+  "$TMUX_PANE" @name 1`) can be read in a format (`#{?@name,shown,}`), so a balaur hook
+  can show your state there. The shipped `hints` extension does both: read it.
+- **Formats run strftime first.** `%S` in a status row is the second, so a frame can be
+  `#{e|m:%S,4}`. Write modulus as `m`: `#{e|%:...}` loses its `%:` to strftime, and the
+  whole row comes out empty.
+
+Not tried here yet, so try them in a throwaway server first (`tmux -L try ...`):
+`#(command)` in the status line, `display-popup` and `display-menu` (they need an
+attached person).
 
 ## Example: know how every program ended (tried)
 
