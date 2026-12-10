@@ -61,7 +61,7 @@ Work in `~/.balaur/extensions.off/<name>/` (not scanned). `B` below stands for
 | Build | `cargo build --release --offline` |
 | Test | `cargo test --offline`, then `cp B run.next && ./check ./run.next` |
 | Install the binary | `mv run.next run` |
-| Plug in | `mv ~/.balaur/extensions.off/<name> ~/.balaur/extensions/`, then commit in `~/.balaur` |
+| Plug in | `mkdir -p ~/.balaur/extensions && mv ~/.balaur/extensions.off/<name> ~/.balaur/extensions/`, then commit in `~/.balaur` |
 | Switch off | `mv` it back to `extensions.off/` |
 | Upgrade | Switch off, edit, build, `cp B run.next`, `./check ./run.next`, `cp -p run run.prev`, `mv run.next run`, plug in, commit |
 | Roll back | `mv run.prev run`; or `git revert` the source change and build again |

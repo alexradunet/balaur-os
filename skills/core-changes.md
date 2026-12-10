@@ -50,6 +50,9 @@ then `sed -n` that range. Each file starts with a `//!` comment that says what i
        cd ~/balaur-os/balaur && cargo test --locked 2>&1 | tail -20
 
 5. **Commit** one logical change, with a message as AGENTS.md's "Commits" section says.
+   If git answers `Author identity unknown`, ask the person for a name and email and set
+   them with `git config --global` (the `extensions` skill shows how). Never copy them
+   from earlier commits.
 6. **Rebuild:** `balaur --rebuild`. It builds beside the running binary and switches
    only if the new one starts. The old one stays as `balaur --previous`.
 7. **Restart.** You keep running the old build until the person restarts you: they quit

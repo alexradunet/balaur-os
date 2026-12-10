@@ -21,7 +21,7 @@ scan. Moving a finished folder is one step, so balaur never sees a half-written 
 | --- | --- |
 | Write | `mkdir -p ~/.balaur/extensions.off/<name>` and work there |
 | Try | Run it by hand with a sample input, then `./check` (below) |
-| Plug in | `mv ~/.balaur/extensions.off/<name> ~/.balaur/extensions/` |
+| Plug in | `mkdir -p ~/.balaur/extensions && mv ~/.balaur/extensions.off/<name> ~/.balaur/extensions/` (without the folder, `mv` would rename yours to `extensions`) |
 | Switch off | `mv ~/.balaur/extensions/<name> ~/.balaur/extensions.off/` |
 | Change | Switch it off, change it, try it, plug it in again |
 | Plug out | Do what its README says under "Remove", then `rm -r` the folder |
@@ -41,6 +41,10 @@ Keep three small files in every extension besides its parts:
 printf 'session*.jsonl\nbin/\n' > .gitignore`). Commit after each plug in
 and plug out: the history is the record of what you added to yourself, and `git revert`
 brings an older version back.
+
+If git answers `Author identity unknown`, ask the person which name and email to commit
+with, then set them once for every repository: `git config --global user.name "<name>"`
+and `git config --global user.email "<email>"`. Never copy them from earlier commits.
 
 ## A tool: `tool.json` and an executable `run`
 
