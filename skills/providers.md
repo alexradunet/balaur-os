@@ -56,7 +56,7 @@ with its address.)
 | `extra` | Optional: fields added to every request, such as `{"max_tokens": 8192}` or a server's own switches |
 | `headers` | Optional: HTTP headers added to every request, such as `{"x-org": "7"}` |
 | `idle_timeout` | Optional: seconds the server may stay silent before balaur gives up (default 300) |
-| `context_window` | Optional: how many tokens the model can read at once; shown next to the token counts |
+| `context_window` | Optional: how many tokens to let a request grow to; shown next to the token counts. At 80% of it, balaur compacts the history before the next message. It may be lower than the model's maximum, to keep requests fast and cheap: the development VM uses 200000 for a model that reads 1048576 |
 | `usage` | Optional: `false` stops balaur asking for token counts, for a server that rejects `stream_options` |
 | `reasoning` | Optional: `"drop"` or a field name; see Reasoning below |
 | `about` | Optional: a note shown by `balaur --providers` |
