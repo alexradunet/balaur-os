@@ -13,15 +13,26 @@ is set", "check every skill for Y". Do the task yourself when it takes a few `sh
 
     mkdir -p ~/.balaur/agents
     tmux new-session -d -s sub1 "balaur --session ~/.balaur/agents/sub1.jsonl --task 'How many entries does /etc/apk hold? Answer with the number only.'; echo \$? > ~/.balaur/agents/sub1.exit; tmux wait-for -S sub1-done"
-    tmux wait-for sub1-done; cat ~/.balaur/agents/sub1.exit ~/.balaur/agents/sub1.answer
+
+Then wait in steps of at most two minutes, so you notice a question:
+
+    timeout 120 tmux wait-for sub1-done; a=~/.balaur/agents/sub1
+    if [ -e $a.exit ]; then cat $a.exit $a.answer
+    elif tmux capture-pane -p -J -t sub1 | grep -q '\[y/N\]'; then echo asking
+    else echo working; fi
 
 - `--session FILE` gives the child its own log; `--task TEXT` runs one task and exits.
   The answer is `sub1.answer` beside `sub1.jsonl`. The exit code is 0 when the model
   finished, 1 on an error (the server could not be reached, say).
+- `working`: run the wait again. `asking`: see below. The `.exit` file is the sign that
+  the child is done: `timeout` ends the wait with exit 0 either way.
+- Keep `-J`: it joins lines the pane wrapped. Without it, `[y/N]` can be split across two
+  lines and the check misses the question.
 - Write the task so it stands alone: the child knows nothing of your conversation. Say
   what to look at, what to leave unchanged, and the form of the answer.
-- `tmux wait-for` blocks until the child is done. Give the `sh` call a long `timeout`
-  (up to 1800); if it runs out, the child goes on, and you can wait again.
+- The gate reads your `tmux new-session` line too. If the task names a command it asks
+  about (`apk add nmap`), the person is asked once for your call and once for the
+  child's. Describe such a command in words in the task to spare the first question.
 - Read the child's work in `sub1.jsonl` only when the answer is not enough.
 - A second task for the same child: run `balaur --session` with the same file again. It
   resumes that log. Use a new name for a new task.
@@ -29,10 +40,10 @@ is set", "check every skill for Y". Do the task yourself when it takes a few `sh
 ## The child's questions are the person's
 
 The child asks the person before a command the gate does not allow, on its own screen,
-the tmux session. While it waits, `tmux wait-for` does not return. Tell the person in
-words: "sub1 is asking you something: `tmux attach -t sub1`, then Ctrl+B D to come back."
-Never answer the child's question with `send-keys`: that would be you approving your own
-command. To see whether it waits, without blocking: `tmux capture-pane -p -t sub1`.
+the tmux session. When the check says `asking`, end your turn and tell the person in
+words: "sub1 is asking you something: `tmux attach -t sub1`, answer it, then Ctrl+B D to
+come back and tell me." Never answer the child's question with `send-keys`: that would
+be you approving your own command. When the person is back, wait again.
 
 ## Stop one, clean up
 
