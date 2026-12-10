@@ -233,12 +233,11 @@ b_main() {
 	/usr/local/bin/balaur-ship /home/balaur/balaur-os > /dev/null
 	lbu add /usr/local/bin/balaur /usr/local/bin/balaur-ship /usr/local/share/balaur
 	# A drop-in, not a change to /etc/passwd or /etc/shells: /etc/profile reads it at each
-	# login. On the main console (tty1) and the serial console, it runs balaur in the tmux
-	# session "balaur" in place of the login shell, so quitting balaur logs out. tmux draws
-	# the status rows of the shipped extensions (the keys to know, a spinner while balaur
-	# works); -u because the console is UTF-8 but no locale says so, and tmux would draw
-	# every other character as _; -A joins the session if it runs, so Ctrl+B then D logs out
-	# and the next login comes back to it. Without tmux, balaur runs alone. The getties stay
+	# login. On the main console (tty1) and the serial console, it runs balaur in place of the
+	# login shell, so quitting balaur logs out. The balaur command joins the head balaur in
+	# the tmux session "balaur", or starts it (install/balaur): Ctrl+B then D logs out and the
+	# next login comes back to it. tmux draws the status rows of the shipped extensions (the
+	# keys to know, a spinner while balaur works). Without tmux, balaur runs alone. The getties stay
 	# as Alpine ships them, and tty2, SSH, tmux's own windows and root keep a plain shell:
 	# the ways in when balaur cannot start.
 	cat > /etc/profile.d/balaur.sh <<-'EOF'
@@ -251,7 +250,7 @@ b_main() {
 				echo "(Ctrl+Alt+F2). If balaur ever refuses every command after changing its own"
 				echo "extensions, run balaur --safe there."
 				echo
-				tmux -u new-session -A -s balaur balaur || balaur
+				balaur
 				exit
 				;;
 			esac

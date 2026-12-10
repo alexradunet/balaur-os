@@ -47,6 +47,7 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **Reasoning** — text some models write before they answer ("thinking"). Each server streams it in its own field, and several want it sent back with the reply so the model can carry on a tool loop.
 - **Prefill** — the model reading the whole prompt before it writes the first word. On a CPU it can take minutes for a long conversation, which is why balaur waits through long silences and why the prompt cache matters.
 - **Skill** — a markdown file of instructions the agent loads when a task calls for it.
+- **Head balaur** — the one balaur the person talks to, in the tmux session `balaur`. Typing `balaur` on any terminal joins it. The sub-agents it starts each run in their own tmux session with their own log.
 - **Fail open** — the opposite of fail closed: when the check itself breaks, the call goes through.
 - **Process group** — a set of processes the terminal treats as one job. balaur starts each command in its own, so one signal reaches the command and everything it started.
 - **Foreground and job control** — a terminal has one foreground process group. Only that group may read the keyboard or change the terminal's settings (the kernel stops any other that tries), and Ctrl+C goes to it alone. Handing that role to a command and taking it back is job control: shells do it for every command, and so does balaur.

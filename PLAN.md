@@ -56,7 +56,7 @@ tool, and keeps its conversation in a log that survives restarts.
 6. **Device manager (mdev)** creates the files in `/dev` and loads drivers.
 7. **Network**: wired interfaces get an address by DHCP; BusyBox ntpd sets the clock.
 8. **Login**: Alpine's getty asks for the user `balaur` and the password you chose.
-9. **`balaur`**: on tty1 and the serial console, `/etc/profile.d/balaur.sh` runs it in the tmux session `balaur` (`tmux -u new-session -A -s balaur balaur`) in place of the login shell, so quitting it (Ctrl+D) logs out. Ctrl+B then D also logs out and leaves balaur running; the next login joins it again. Without tmux, balaur runs alone. The first time, it builds the agent (about a minute) and asks for a model server. tty2, SSH, tmux's other windows and root get a plain shell.
+9. **`balaur`**: on tty1 and the serial console, `/etc/profile.d/balaur.sh` runs it in place of the login shell, so quitting it (Ctrl+D) logs out. There is one head balaur, in the tmux session `balaur`: a bare `balaur` typed on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`; inside tmux, `switch-client`). Ctrl+B then D leaves it running; the next `balaur` joins it again. Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. Without tmux, balaur runs alone. The first time, it builds the agent (about a minute) and asks for a model server. tty2, SSH, tmux's other windows and root get a plain shell, where `balaur` joins the head.
 10. **The agent** answers on that same console.
 
 ### What the installer puts on the disk

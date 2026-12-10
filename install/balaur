@@ -7,7 +7,26 @@
 #   balaur --rebuild    build from ~/balaur-os, check that the new binary starts, switch to it
 #   balaur --previous   run the build from before the last switch, if the new one misbehaves
 # Every other argument goes to balaur itself: see balaur --help.
+#
+# There is one head balaur, in the tmux session "balaur". A bare `balaur` typed on a terminal
+# goes to it: it joins the session, or starts it. Sub-agents (balaur --session FILE), any other
+# argument, a call without a terminal (the agent's own sh) and a BALAUR_HOME of its own run a
+# balaur of their own, as before. Without tmux, balaur runs alone.
 set -eu
+
+if [ $# -eq 0 ] && [ -z "${BALAUR_HEAD:-}" ] && [ -z "${BALAUR_HOME:-}" ] && [ -t 0 ] && [ -t 1 ] \
+	&& command -v tmux > /dev/null; then
+	if [ -n "${TMUX:-}" ]; then
+		# Already inside tmux: start the head if needed, then show it in this client.
+		tmux has-session -t =balaur 2> /dev/null || tmux new-session -d -s balaur env BALAUR_HEAD=1 "$0"
+		exec tmux switch-client -t =balaur
+	fi
+	# -u: the console is UTF-8 but no locale says so, and tmux would draw every other
+	# character as _. -A joins the session if it runs. A tmux that cannot start falls through.
+	if tmux -u new-session -A -s balaur env BALAUR_HEAD=1 "$0"; then exit 0; fi
+fi
+# The head's own sh calls must not think they are the head.
+unset BALAUR_HEAD
 repo=${BALAUR_REPO:-$HOME/balaur-os}
 bin=${BALAUR_HOME:-$HOME/.balaur}/bin
 built=$repo/balaur/target/x86_64-alpine-linux-musl/release/balaur

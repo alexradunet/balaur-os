@@ -4,6 +4,11 @@ Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, n
 first. An *(unverified)* marker in those files is removed only when its source is listed
 here. "Development VM" means the claim was tried on the installed system, not only read.
 
+## One head balaur, Dec 10, 2026
+
+- On the netcup VPS: a `balaur` typed over SSH while balaur ran on the console stopped with "session.jsonl is in use by another balaur", and `tmux attach -t balaur` found no session (that install predates balaur in tmux)
+- Development VM, `install/balaur` run from a copy with its own HOME, its own tmux server (`TMUX_TMPDIR`) and a stand-in binary that logged how it was started: a bare `balaur` on a terminal outside tmux started one balaur in the session `balaur`; a second terminal joined it (2 clients, still one balaur); `balaur` inside another tmux session started none; `balaur --session FILE --task x` and a `balaur` without a terminal each ran their own, with no tmux. The real head on tty1, SSH and a real sub-agent with this wrapper are not yet tried
+
 ## An install on a netcup VPS, Dec 10, 2026
 
 - netcup VPS (KVM, UEFI, a 274 GB virtio disk `/dev/vda`), the Alpine standard ISO uploaded in the SCP and attached as a DVD, then `BALAUR_SSH_KEY=https://github.com/<user>.keys setup-alpine -f <installer URL>` on the VNC console. The installer's `setup-interfaces -a -r` failed twice ("Call to flock failed: Resource temporarily unavailable", "networking stopped by something else") while udhcpc was still sending discovers; the lease came seconds later, after the script had stopped. Nothing was erased. Afterwards `wget` said "bad address" (no DNS) until `/etc/resolv.conf` got a nameserver

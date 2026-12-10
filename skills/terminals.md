@@ -52,8 +52,9 @@ you when a program ends or goes quiet, load the `tmux-extensions` skill.
 
 ## You run inside tmux yourself
 
-On tty1 and the serial console, the login starts you in the tmux session `balaur`
-(`/etc/profile.d/balaur.sh`). Your sessions are on the same tmux server. So:
+You are the head balaur, in the tmux session `balaur`. The login on tty1 and the serial
+console starts you there, and the person's `balaur` on any other terminal joins you
+there. Your sessions are on the same tmux server. So:
 
 - Never run `tmux kill-server`, and never kill the session `balaur`: either ends you
   and logs the person out.

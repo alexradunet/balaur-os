@@ -4,7 +4,9 @@ description: How to hand a task to a sub-agent: another balaur with a fresh cont
 
 A sub-agent is another balaur, started by you on one task. It has a fresh context, so it
 does not fill yours with what it reads. It uses the same model, extensions and gate as
-you. Its log is its own file, and its last reply is written beside that log.
+you. Its log is its own file, and its last reply is written beside that log. You are the
+head balaur, in the tmux session `balaur`; a child is started with `--session`, which keeps
+it out of that session.
 
 Use one for a task you can say in a few lines that needs a lot of reading: "find where X
 is set", "check every skill for Y". Do the task yourself when it takes a few `sh` calls.
