@@ -12,7 +12,8 @@ rule, a part is built when something real fails without it, not before. The term
 | `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | Wi-Fi setup (wpa_supplicant, wireless-regdb, firmware) | Planned | The first machine without a wired port; USB tethering covers the install today |
 | Compaction | Planned | A real session that runs out of context |
-| read, write and edit tools | Planned as extensions | Transcripts that show `sh`-based file edits failing |
+| read and write tools | Planned as extensions | Transcripts that show `sh`-based reads or new files failing (`edit` is built: PLAN.md) |
+| A render hook: an extension draws the model's reply on the console | Only if needed | A second way to draw replies that the person wants to switch to without a rebuild. Until then, how a reply is drawn is core (`agent.rs`) |
 | A seed for hands-off VM installs (tiny-cloud `cidata`) | Later | Installing the VM often enough to mind the typing |
 
 ## Why `screen` waits

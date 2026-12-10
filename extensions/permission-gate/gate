@@ -25,6 +25,18 @@ repo=${BALAUR_REPO:-$HOME/balaur-os}
 shipped=$(dirname "${BALAUR_EXT_DIR:-$PWD}")
 tool=$(field '.tool_name')
 
+# The shipped edit tool writes a file: the same question as for sh, below, when the file is
+# part of balaur's core or a shipped extension. A relative path starts at the session's folder.
+if [ "$tool" = edit ]; then
+	path=$(field '.tool_input.path // ""')
+	case $path in /*) ;; *) path="$(field '.cwd // ""')/$path" ;; esac
+	case $path in
+	*balaur/src* | *permission-gate* | "$repo"/extensions* | "$shipped"*)
+		answer ask "It changes balaur's core or a shipped extension."
+		;;
+	esac
+fi
+
 # Tools from extensions: the shipped ones were reviewed; one balaur wrote itself (in
 # ~/.balaur/extensions) is asked about every time.
 if [ "$tool" != sh ]; then

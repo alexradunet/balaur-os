@@ -1,0 +1,14 @@
+{
+  "name": "edit",
+  "description": "Change a file by replacing one exact piece of its text with new text. Call it to change part of an existing file, instead of writing a diff for patch or rebuilding the file with sed: copy old_text from the file exactly, with its indentation and enough lines around it that it appears only once. The call fails, and changes nothing, when old_text is not in the file or is there more than once. It returns the line where the change starts. To create a new file, use sh with cat and a here-document.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "description": "The file to change: absolute, or relative to the session's working folder." },
+      "old_text": { "type": "string", "description": "The exact text to replace, copied from the file. It must appear in the file exactly once." },
+      "new_text": { "type": "string", "description": "The text that takes its place. An empty string deletes old_text." }
+    },
+    "required": ["path", "old_text", "new_text"]
+  },
+  "timeout": 30
+}

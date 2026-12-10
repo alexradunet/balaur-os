@@ -9,8 +9,8 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console; two shipped extensions (`permission-gate`,
-`skills`) and six skills; a `balaur` command that builds the agent on the device and
+line-based chat on the plain Linux console; three shipped extensions (`permission-gate`,
+`skills`, `edit`) and seven skills; a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), sub-agents, Wi-Fi setup,
 compaction. Balaur OS follows no proven
@@ -106,6 +106,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | Agent loop | Model, tool calls, results, repeat | A few hundred lines | Built |
 | `sh` tool | Runs one command | Its own bash process in its own process group; the terminal is lent to it while it runs, so doas can ask for the password and Ctrl+C stops the command, not balaur; a timeout kills the group; only the end of long output is kept | Built |
 | Extensions | Tools, hooks, prompt text without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
+| `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
 | Skills | Task instructions | Markdown files loaded on demand | Built |
 | Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
 | Console | The chat | Line input on the kernel console or over SSH; text from the model and from commands is printed with control characters made harmless | Built |

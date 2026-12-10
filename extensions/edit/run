@@ -1,0 +1,34 @@
+#!/bin/sh
+# edit: replaces one exact piece of a file's text. jq does the matching, on the file read as
+# one string, so no shell quoting, regular expression or diff format can change what is
+# matched. The file is rewritten in place (its mode, owner and links stay), and only when
+# old_text is in it exactly once.
+set -eu
+input=$(cat)
+fail() { echo "edit: $*" >&2; exit 1; }
+
+path=$(printf '%s' "$input" | jq -r '.path // ""')
+[ -n "$path" ] || fail "give path, the file to change"
+[ -f "$path" ] || fail "$path is not a file; to create one, use sh with cat and a here-document"
+[ -r "$path" ] && [ -w "$path" ] || fail "$path cannot be read and written by $(id -un)"
+printf '%s' "$input" | jq -e '(.old_text | type) == "string" and (.old_text | length) > 0 and (.new_text | type) == "string"' > /dev/null ||
+	fail "give old_text (not empty) and new_text (a string; empty deletes old_text)"
+
+# jq reads text, and would turn bytes that are not UTF-8 into replacement characters: refuse
+# a file whose size changes when jq reads it.
+set -- $(printf '%s' "$input" | jq -r --rawfile f "$path" '
+	.old_text as $o
+	| [($f | utf8bytelength), ($f | indices($o) | length), ($f | split($o)[0] | split("\n") | length)]
+	| @sh')
+[ "$1" = "$(wc -c < "$path" | tr -d ' ')" ] || fail "$path is not UTF-8 text; change it with sh"
+case $2 in
+0) fail "old_text is not in $path. Read the file again and copy the text exactly, with its indentation" ;;
+1) ;;
+*) fail "old_text is in $path $2 times. Add lines around it, so that it is there once" ;;
+esac
+
+new=$(mktemp)
+trap 'rm -f "$new"' EXIT
+printf '%s' "$input" | jq -j --rawfile f "$path" '.old_text as $o | .new_text as $n | $f | split($o) | join($n)' > "$new"
+cat "$new" > "$path"
+echo "edited $path at line $3"

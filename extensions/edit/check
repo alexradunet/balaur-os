@@ -1,0 +1,54 @@
+#!/bin/sh
+# Checks the edit tool: each case runs ./run on a sample file and compares the file and the
+# exit code with what they must be. Needs only sh and jq:  ~/balaur-os/extensions/edit/check
+set -eu
+cd "$(dirname "$0")"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+f=$dir/file
+wrong=0 total=0
+
+# <name> <exit wanted> <file before> <old_text> <new_text> <file wanted>
+case_() {
+	total=$((total + 1))
+	printf '%s' "$3" > "$f"
+	code=0
+	jq -n --arg p "$f" --arg o "$4" --arg n "$5" '{path: $p, old_text: $o, new_text: $n}' | ./run > "$dir/out" 2>&1 || code=$?
+	if [ "$code" != "$2" ] || [ "$(cat "$f"; echo .)" != "$6." ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1 (exit $code): $(cat "$dir/out")"
+	fi
+}
+
+nl='
+'
+case_ "one place" 0 "a${nl}b${nl}c${nl}" "b" "B" "a${nl}B${nl}c${nl}"
+case_ "several lines, kept indentation" 0 "fn x() {${nl}	old();${nl}}${nl}" "	old();${nl}}" "	new();${nl}	more();${nl}}" "fn x() {${nl}	new();${nl}	more();${nl}}${nl}"
+case_ "shell and regex characters are plain text" 0 'echo "$HOME" \n *.rs [a] &' '"$HOME" \n *.rs [a]' "'\$x' \\\\ |" "echo '\$x' \\\\ | &"
+case_ "empty new_text deletes" 0 "keep drop keep" " drop" "" "keep keep"
+case_ "no final newline stays so" 0 "x = 1" "1" "2" "x = 2"
+case_ "UTF-8 text" 0 "titlu: ăîșț" "ăîșț" "balaur" "titlu: balaur"
+case_ "missing text changes nothing" 1 "abc" "zzz" "y" "abc"
+case_ "text there twice changes nothing" 1 "ab ab" "ab" "y" "ab ab"
+case_ "empty old_text changes nothing" 1 "abc" "" "y" "abc"
+
+# A file that is not UTF-8 is refused, byte for byte unchanged.
+total=$((total + 1))
+printf 'a\377b' > "$f"
+if jq -n --arg p "$f" '{path: $p, old_text: "a", new_text: "c"}' | ./run > /dev/null 2>&1 || [ "$(od -An -c "$f" | tr -d ' ')" != 'a377b' ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: a file that is not UTF-8 was changed or accepted"
+fi
+
+# The file keeps its mode, and the line of the change is reported.
+total=$((total + 1))
+printf 'one\ntwo\nthree\n' > "$f"
+chmod 750 "$f"
+out=$(jq -n --arg p "$f" '{path: $p, old_text: "three", new_text: "3"}' | ./run)
+if [ "$(stat -c %a "$f")" != 750 ] || [ "$out" != "edited $f at line 3" ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: mode $(stat -c %a "$f") or report \"$out\""
+fi
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]
