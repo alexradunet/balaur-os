@@ -146,6 +146,14 @@ impl Agent {
         Ok(())
     }
 
+    /// Runs one task as a sub-agent (`--task`): the task is the person's message, and the
+    /// text of the last reply is the answer.
+    pub fn task(&mut self, text: &str) -> Result<String, String> {
+        self.user(text)?;
+        let last = self.session.messages.iter().rev().find(|m| m["role"] == "assistant");
+        Ok(last.map(chat::text).unwrap_or_default().trim().to_string())
+    }
+
     /// Runs a command the person typed after `$`, prints what it printed, and tells the model
     /// with the next prompt. No hook is asked: the person typed it.
     pub fn shell(&mut self, command: &str) {
@@ -596,6 +604,18 @@ mod tests {
         assert_eq!(content(asked.last().unwrap()), COMPACT);
         let sent = requests[2]["messages"].as_array().unwrap();
         assert_eq!(sent.len(), 4, "system, summary, its answer, the new message");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_task_answers_with_the_last_reply() {
+        let first = chunk(json!({"tool_calls": [call(0, "sh", r#"{"command":"echo 42"}"#)]}), "tool_calls");
+        let last = chunk(json!({"content": [{"type": "text", "text": "The answer is 42."}]}), "stop");
+        let (url, requests) = server(vec![first, last]);
+        let allow = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'"#;
+        let (mut agent, base) = agent("task", url, allow);
+        assert_eq!(agent.task("find the answer").unwrap(), "The answer is 42.");
+        requests.join().unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
 

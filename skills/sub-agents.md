@@ -1,0 +1,45 @@
+description: How to hand a task to a sub-agent: another balaur with a fresh context and its own session log, run in a tmux session, whose final answer you read from a file. Load it when a task is worth a second context, or the person asks for a sub-agent.
+
+# Sub-agents
+
+A sub-agent is another balaur, started by you on one task. It has a fresh context, so it
+does not fill yours with what it reads. It uses the same model, extensions and gate as
+you. Its log is its own file, and its last reply is written beside that log.
+
+Use one for a task you can say in a few lines that needs a lot of reading: "find where X
+is set", "check every skill for Y". Do the task yourself when it takes a few `sh` calls.
+
+## Start one, wait, read the answer
+
+    mkdir -p ~/.balaur/agents
+    tmux new-session -d -s sub1 "balaur --session ~/.balaur/agents/sub1.jsonl --task 'How many entries does /etc/apk hold? Answer with the number only.'; echo \$? > ~/.balaur/agents/sub1.exit; tmux wait-for -S sub1-done"
+    tmux wait-for sub1-done; cat ~/.balaur/agents/sub1.exit ~/.balaur/agents/sub1.answer
+
+- `--session FILE` gives the child its own log; `--task TEXT` runs one task and exits.
+  The answer is `sub1.answer` beside `sub1.jsonl`. The exit code is 0 when the model
+  finished, 1 on an error (the server could not be reached, say).
+- Write the task so it stands alone: the child knows nothing of your conversation. Say
+  what to look at, what to leave unchanged, and the form of the answer.
+- `tmux wait-for` blocks until the child is done. Give the `sh` call a long `timeout`
+  (up to 1800); if it runs out, the child goes on, and you can wait again.
+- Read the child's work in `sub1.jsonl` only when the answer is not enough.
+- A second task for the same child: run `balaur --session` with the same file again. It
+  resumes that log. Use a new name for a new task.
+
+## The child's questions are the person's
+
+The child asks the person before a command the gate does not allow, on its own screen,
+the tmux session. While it waits, `tmux wait-for` does not return. Tell the person in
+words: "sub1 is asking you something: `tmux attach -t sub1`, then Ctrl+B D to come back."
+Never answer the child's question with `send-keys`: that would be you approving your own
+command. To see whether it waits, without blocking: `tmux capture-pane -p -t sub1`.
+
+## Stop one, clean up
+
+    tmux kill-session -t sub1                        # stops the child
+    rm ~/.balaur/agents/sub1.*                       # its log, answer and exit code
+
+The child's log holds everything it read: remove it when the answer is used, unless the
+person wants it kept.
+
+Not tried yet: several children at once, and a child that starts its own child.

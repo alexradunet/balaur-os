@@ -33,6 +33,11 @@ every tool call without asking and gives root without a password (doas asks for 
 with your next message. /compact replaces the history with a summary the model writes; it
 also runs by itself at 80% of the provider's context_window, when that is set.
 
+--session FILE keeps the session in FILE instead of ~/.balaur/session.jsonl. --task TEXT
+runs one task with no prompt and exits: 0 when the model finished, 1 on an error. The final
+reply is also written beside the session file (sub1.jsonl: sub1.answer). Together they start
+a sub-agent; see skills/sub-agents.md.
+
 --safe starts without the extensions in ~/.balaur/extensions (the ones balaur wrote itself),
 for when one of them is broken and blocks every tool call. The shipped ones still load.
 
@@ -85,7 +90,8 @@ fn real_main() -> Result<(), String> {
     // The folder may already be gone (deleted under a running shell): commands then run at home.
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(&home));
 
-    let arg = args.iter().position(|a| a == "--provider").and_then(|i| args.get(i + 1).cloned());
+    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
+    let arg = value("--provider");
     // A first run on the console asks how to reach a model instead of stopping with a message.
     let all = provider::profiles(&config);
     let first_run = arg.is_none() && all.is_empty() && io::stdin().is_terminal();
@@ -99,7 +105,8 @@ fn real_main() -> Result<(), String> {
         let _ = tools::HIDDEN_ENV.set(key_env.clone());
     }
     let client = chat::Client::new(profile);
-    let session = session::Session::open(&state.join("session.jsonl"), fresh)?;
+    let log = value("--session").map(PathBuf::from).unwrap_or_else(|| state.join("session.jsonl"));
+    let session = session::Session::open(&log, fresh)?;
     let resumed = !session.messages.is_empty();
     let mut agent = agent::Agent::new(client, session, SYSTEM, ext_dirs, cwd);
     let names: Vec<&str> = agent.exts.iter().map(|e| e.name.as_str()).collect();
@@ -114,6 +121,20 @@ fn real_main() -> Result<(), String> {
     // Said, not removed: the rule may belong to another balaur that is running in yolo.
     if agent::yolo_rule_present() {
         println!("[a yolo rule is in place: root needs no password. /yolo off removes it]");
+    }
+    // A sub-agent: one task, no prompt. The final reply also goes to a file beside the log.
+    if let Some(task) = value("--task") {
+        agent.start();
+        let answer = agent.task(&task)?;
+        let file = log.with_extension("answer");
+        // Only its owner may read it, like the session log it comes from.
+        let write = |f: &Path| {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(f)?.write_all((answer + "\n").as_bytes())
+        };
+        write(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        return Ok(());
     }
     if agent.start() {
         println!("[the last turn was interrupted before the model answered; your next message continues from there]");

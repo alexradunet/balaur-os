@@ -10,10 +10,9 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
 line-based chat on the plain Linux console; three shipped extensions (`permission-gate`,
-`skills`, `edit`) and seven skills; a `balaur` command that builds the agent on the device and
+`skills`, `edit`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
-(etckeeper). **Not built:** `screen` (our own terminal), sub-agents, Wi-Fi setup,
-compaction. Balaur OS follows no proven
+(etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
 found, so treat every claim here as tried only as far as SOURCES.md says.
 
@@ -113,7 +112,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary; a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
 | Console | The chat | Line input on the kernel console or over SSH; text from the model and from commands is printed with control characters made harmless; Markdown is not rendered, and the system prompt tells the model so ("The screen") | Built |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill, no code in the core | Built |
-| Sub-agents | See ROADMAP.md | | Not built |
+| Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), and `tmux wait-for` tells the parent it is done. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
 
 | Need | Choice | Why not the alternative |
 | --- | --- | --- |

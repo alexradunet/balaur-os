@@ -8,7 +8,7 @@ rule, a part is built when something real fails without it, not before. The term
 | Part | Status | What would start it |
 | --- | --- | --- |
 | `screen`, our own terminal (5 pieces: display, keyboard, emulator, text, images) | Postponed | A named program the person needs, and the exact thing that fails when it runs on the kernel console. Written here as a failing test before any code |
-| Sub-agents | Planned, in tmux sessions | A task worth a second context |
+| Sub-agents: several at once, and a check for a child that waits | Later | A task that wants children in parallel, or a child that sat at a question unnoticed (`sub-agents` skill: built) |
 | `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | Wi-Fi setup (wpa_supplicant, wireless-regdb, firmware) | Planned | The first machine without a wired port; USB tethering covers the install today |
 | read and write tools | Planned as extensions | Transcripts that show `sh`-based reads or new files failing (`edit` is built: PLAN.md) |
@@ -123,22 +123,14 @@ Character cell widths come from the terminal emulator, not the font code, so bal
 Not in v0. Once graphics become a real need: libghostty-vt stores images and their placements; screen draws them. libghostty-vt needs a PNG decoder installed before it accepts images (docs): use the `png` crate rather than the whole `image` crate. Alpha-blend each placement over the cells after text is drawn.
 
 
-## Sub-agents (planned)
+## Sub-agents: what is left (planned)
 
-Terminals are decided and built: tmux, driven through `sh` (PLAN.md, the `terminals`
-skill). The earlier design, with PTY holder processes, `term` tools, a client API over a
-unix socket and a terminal emulator inside balaur, is dropped: tmux already is the
-holder and the reattach protocol, and writing our own would rebuild it.
-
-What remains planned is the sub-agent: another balaur process, with its own session
-log and a fresh context, started in a tmux session the parent owns. The parent reads
-its screen with `capture-pane` and the person can attach to it. Two things are open.
-The child needs its own session file (`BALAUR_HOME`), since a session log takes one
-balaur at a time. And the parent needs to know when the child is done or stuck: `tmux
-wait-for` and the `pane-died` hook cover "done", and watching for silence
-(`monitor-silence`, or the `window_activity` format) covers "probably waiting for an
-answer"; both are in the `tmux-extensions` skill and were tried, but not yet with a
-balaur as the child.
+A sub-agent is built: `balaur --session FILE --task TEXT` in a tmux session, and the
+`sub-agents` skill (PLAN.md). Not tried: several children at once, and a child that
+starts its own child. A parent also cannot yet tell "still working" from "waiting for the
+person": `tmux wait-for` covers "done", and watching for silence (`monitor-silence`, or
+the `window_activity` format) would cover "probably waiting". Both are in the
+`tmux-extensions` skill and were tried, but not with a balaur as the child.
 
 If plain `tmux` commands prove error-prone in transcripts, wrap the five that matter in
 an extension's tools. Tool names may hold only letters, digits, `_` and `-`, so
