@@ -56,4 +56,8 @@ person wants it kept.
 Several at once: start each with its own name (`sub1`, `sub2`) in one `sh` call, then
 wait for each in turn with the steps above. Tried with two.
 
-Not tried yet: a child that starts its own child.
+Names are shared by every balaur on the machine: tmux sessions and the files in
+`~/.balaur/agents`. Pick a name `tmux has-session -t NAME` says is free. When a child may
+start a sub-agent of its own, give it that name in the task ("use session name sub2 and
+the files ~/.balaur/agents/sub2.*"), and tell it to leave those files for you. Tried with
+one child that started one of its own.

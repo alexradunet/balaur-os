@@ -8,7 +8,6 @@ rule, a part is built when something real fails without it, not before. The term
 | Part | Status | What would start it |
 | --- | --- | --- |
 | `screen`, our own terminal (5 pieces: display, keyboard, emulator, text, images) | Postponed | A named program the person needs, and the exact thing that fails when it runs on the kernel console. Written here as a failing test before any code |
-| Sub-agents: a child that starts its own child | Later | A task that needs one (`sub-agents` skill: built, two children at once tried) |
 | `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | Wi-Fi setup (wpa_supplicant, wireless-regdb, firmware) | Planned | The first machine without a wired port; USB tethering covers the install today |
 | read and write tools | Planned as extensions | Transcripts that show `sh`-based reads or new files failing (`edit` is built: PLAN.md) |
@@ -125,9 +124,7 @@ Not in v0. Once graphics become a real need: libghostty-vt stores images and the
 
 ## Sub-agents: what is left (planned)
 
-A sub-agent is built: `balaur --session FILE --task TEXT` in a tmux session, and the
-`sub-agents` skill (PLAN.md), tried with two children at once and with a child that asks
-the person. Not tried: a child that starts its own child.
+Sub-agents are built and tried (PLAN.md, the `sub-agents` skill).
 
 If plain `tmux` commands prove error-prone in transcripts, wrap the five that matter in
 an extension's tools. Tool names may hold only letters, digits, `_` and `-`, so
