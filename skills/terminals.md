@@ -63,9 +63,10 @@ there. Your sessions are on the same tmux server. So:
 
 ## The person can watch, and take over
 
-Tell the person the session's name when you start one. Inside the session `balaur`,
-they switch to it with Ctrl+B then S (pick it from the list), and come back the same
-way. From another console (Alt+F2 on the machine, or SSH), they can:
+Tell the person the session's name when you start one. It also shows at the right of
+their top status row (`sessions: build`). Inside the session `balaur`, they switch to
+it with Ctrl+B then S (pick it from the list), and come back to you with Ctrl+B then
+B. From another console (Alt+F2 on the machine, or SSH), they can:
 
     tmux attach -t build        # join it; Ctrl+B then D leaves it running
     tmux attach -r -t build     # watch only

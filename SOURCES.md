@@ -4,6 +4,12 @@ Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, n
 first. An *(unverified)* marker in those files is removed only when its source is listed
 here. "Development VM" means the claim was tried on the installed system, not only read.
 
+## Sessions in the status row and a key back to balaur, Dec 10, 2026
+
+- Development VM (tmux 3.8a), a throwaway server: with the agent's job as a window of the session `balaur` (`new-window -d -n build`), balaur's window stayed in front and `wait-for` and `kill-window -t build` worked, but when the first window's program ended the session `balaur` was still there, holding only `build`. Quitting balaur would not end the session, so it would not log out, and `tmux new-session -A -s balaur` would join a session without a balaur. Jobs stay sessions
+- The same server, with a real client (a pane of a second tmux server running `tmux -L in3 attach`): `#{S:#{?session_attached,,#{session_name} }}` in `status-right` drew `sessions: build sub1` in the first row, and `sessions: balaur sub1` after Ctrl+B then S, Down, Enter had moved the client to `build`; with `@balaur_busy` set on `sub1`'s pane, `#{?@balaur_busy,...}` inside the loop applied to that session. Ctrl+B then B (`switch-client -t '=balaur:^'`) brought the client back to `balaur:0`, from the session `build` and from window 1 of `balaur`. After Ctrl+B the second row read `... s sessions  b balaur  d detach ...`. `tmux.off.conf` gave back tmux's own right side and unbound the key. In tmux 3.8a `b` was not bound after the prefix; `g` was
+- Development VM: `extensions/hints/check` prints `ok` with the new lines (a second session is listed; the key is bound, and unbound after `tmux.off.conf`)
+
 ## `$` on the terminal, read back from tmux, Dec 10, 2026
 
 - Development VM (tmux 3.8a), a throwaway server (`tmux -L try -f /dev/null`), a shell function that measured the pane around a command. Counting with `#{history_size}` and `#{cursor_y}` before and after: right while the history was short, wrong in 30 of 30 runs of `seq 1 300` near `history-limit` (2000), because tmux lets go of old history in chunks (the size went from 84 to 1884 across `seq 1 100000`, never to 2000)

@@ -43,8 +43,9 @@ Then wait in steps of at most two minutes, so you notice a question:
 
 The child asks the person before a command the gate does not allow, on its own screen,
 the tmux session. When the check says `asking`, end your turn and tell the person in
-words: "sub1 is asking you something: `tmux attach -t sub1`, answer it, then Ctrl+B D to
-come back and tell me." Never answer the child's question with `send-keys`: that would
+words: "sub1 is asking you something: press Ctrl+B then S, choose sub1 and answer it,
+then Ctrl+B then B to come back and tell me." (From another console it is `tmux attach
+-t sub1`, and Ctrl+B then D to leave.) Never answer the child's question with `send-keys`: that would
 be you approving your own command. When the person is back, wait again.
 
 ## Stop one, clean up

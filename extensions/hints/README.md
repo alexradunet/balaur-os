@@ -2,7 +2,7 @@
 
 ## What
 
-Two things in tmux, where the head balaur runs (the session `balaur`):
+Four things in tmux, where the head balaur runs (the session `balaur`):
 
 - A second status row with the keys to know, which follows tmux's state as a key bar
   does. Most of the time it shows balaur's `/compact`, `/yolo`, `$ cmd`, `$` alone for a
@@ -19,6 +19,13 @@ Two things in tmux, where the head balaur runs (the session `balaur`):
   is the current second modulo 4. Each pane has its own mark, so a sub-agent in its own
   session shows its own spinner.
 
+- The other sessions, at the right of tmux's own first row, before the clock:
+  `sessions: build sub1`. They are the agent's jobs and sub-agents. The format loops over
+  the sessions (`#{S:...}`) and leaves out the one you are looking at; a session whose
+  balaur is working is yellow (the same `@balaur_busy` mark). Ctrl+B then S goes to one.
+- Ctrl+B then B, which comes back to balaur: the first window of the session `balaur`
+  (`switch-client -t '=balaur:^'`), from another session or another window.
+
 Outside tmux (`TMUX_PANE` unset) the hook does nothing. In a status format, write
 modulus as `#{e|m:a,b}`: tmux runs strftime on the line first, and it eats `%:`. For
 the same reason a `%` in hint text is `#{a:37}`, and a comma in hint text would end a
@@ -29,8 +36,9 @@ branch of `#{?...}`.
     ./check
 
 It starts a throwaway tmux server, marks a pane busy and idle, loads and unloads
-`tmux.conf`, and checks the row in scroll mode (emacs and vi keys) and in a window list.
-It prints `ok`. The row after Ctrl+B needs an attached client, so the check can't test it.
+`tmux.conf`, and checks the row in scroll mode (emacs and vi keys) and in a window list,
+that a second session is listed, and that Ctrl+B then B is bound. It prints `ok`. Pressing
+keys after Ctrl+B needs an attached client, so the check can't test that.
 
 ## Needs
 
@@ -43,7 +51,7 @@ It prints `ok`. The row after Ctrl+B needs an attached client, so the check can'
 ## Remove
 
 1. `tmux source-file <this folder>/tmux.off.conf`: the rows and the redraw go back to
-   tmux's defaults.
+   tmux's defaults, and Ctrl+B then B is unbound.
 2. For the shipped copy: delete the folder from `extensions/` in the repository and run
    `doas balaur-ship`. For your own copy: `mv` it to `~/.balaur/extensions.off/`.
 3. A pane that was busy when the hooks went away keeps its mark until it ends, or until

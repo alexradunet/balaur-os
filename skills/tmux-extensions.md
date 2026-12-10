@@ -66,8 +66,9 @@ the same time as `tmux.conf`, one undo line for each line.
   `status-format[N]`. A pane option you set from a script (`set-option -p -t
   "$TMUX_PANE" @name 1`) can be read in a format (`#{?@name,shown,}`), so a balaur hook
   can show your state there. tmux's own state is there too: `#{?client_prefix,...}`
-  after Ctrl+B, `#{pane_mode}` (`copy-mode`, `tree-mode`). The shipped `hints`
-  extension uses all of these: read it.
+  after Ctrl+B, `#{pane_mode}` (`copy-mode`, `tree-mode`). `#{S:...}` repeats a format
+  for every session, and `#{?session_attached,,...}` leaves out the one the person is
+  looking at. The shipped `hints` extension uses all of these: read it.
 - **Formats run strftime first.** `%S` in a status row is the second, so a frame can be
   `#{e|m:%S,4}`. Write modulus as `m`: `#{e|%:...}` loses its `%:` to strftime, and the
   whole row comes out empty. A `%` in text empties its branch: write `#{a:37}`.
