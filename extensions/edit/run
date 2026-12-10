@@ -9,6 +9,8 @@ fail() { echo "edit: $*" >&2; exit 1; }
 
 path=$(printf '%s' "$input" | jq -r '.path // ""')
 [ -n "$path" ] || fail "give path, the file to change"
+# No shell reads the path, so expand ~/ here, as the model writes it in commands.
+case $path in "~/"*) path="$HOME/${path#\~/}" ;; esac
 [ -f "$path" ] || fail "$path is not a file; to create one, use sh with cat and a here-document"
 [ -r "$path" ] && [ -w "$path" ] || fail "$path cannot be read and written by $(id -un)"
 printf '%s' "$input" | jq -e '(.old_text | type) == "string" and (.old_text | length) > 0 and (.new_text | type) == "string"' > /dev/null ||

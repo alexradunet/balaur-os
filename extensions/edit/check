@@ -50,5 +50,14 @@ if [ "$(stat -c %a "$f")" != 750 ] || [ "$out" != "edited $f at line 3" ]; then
 	echo "WRONG: mode $(stat -c %a "$f") or report \"$out\""
 fi
 
+# A path written with ~/ is the home folder's.
+total=$((total + 1))
+printf 'tilde\n' > "$f"
+if ! jq -n --arg p "~/${f#"$dir"/}" '{path: $p, old_text: "tilde", new_text: "home"}' | HOME=$dir ./run > /dev/null ||
+	[ "$(cat "$f")" != home ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: ~/ in the path was not the home folder"
+fi
+
 echo "$total cases: $((total - wrong)) right, $wrong wrong."
 [ "$wrong" -eq 0 ]

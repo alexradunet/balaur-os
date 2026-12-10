@@ -29,7 +29,7 @@ tool=$(field '.tool_name')
 # part of balaur's core or a shipped extension. A relative path starts at the session's folder.
 if [ "$tool" = edit ]; then
 	path=$(field '.tool_input.path // ""')
-	case $path in /*) ;; *) path="$(field '.cwd // ""')/$path" ;; esac
+	case $path in /*) ;; "~/"*) path="$HOME/${path#\~/}" ;; *) path="$(field '.cwd // ""')/$path" ;; esac
 	case $path in
 	*balaur/src* | *permission-gate* | "$repo"/extensions* | "$shipped"*)
 		answer ask "It changes balaur's core or a shipped extension."

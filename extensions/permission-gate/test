@@ -49,7 +49,7 @@ done
 # relative path; allowed elsewhere, like any shipped tool.
 for line in "ask /home/balaur/balaur-os/balaur/src/agent.rs" "ask src/agent.rs" \
 	"ask /home/balaur/balaur-os/extensions/edit/run" "ask /shipped/permission-gate/gate" \
-	"allow /home/balaur/notes.md" "allow README.md"; do
+	"ask ~/balaur-os/extensions/edit/run" "allow /home/balaur/notes.md" "allow README.md"; do
 	total=$((total + 1))
 	got=$(jq -n --arg p "${line#* }" '{tool_name: "edit", cwd: "/home/balaur/balaur-os/balaur",
 		tool_input: {path: $p, old_text: "a", new_text: "b"}, extension: {name: "edit", dir: "/shipped/edit"}}' |
