@@ -71,7 +71,7 @@ Three things hold for every surface:
 balaur's chat runs on the Linux kernel console, or over SSH in the person's own terminal. Write balaur's output, prompts and skills for the console:
 
 - The model's reply is printed as raw text as it streams. balaur renders no Markdown. A change to how replies are drawn is a core change (`show` in `agent.rs`); ROADMAP.md has a render hook for the day one is needed.
-- The console font holds a few hundred characters and the console has 16 colours *(unverified on the device)*. Emoji, CJK and most symbols may show as a placeholder. Use ASCII and common accented letters.
+- Tried in the VM with the kernel's own font (SOURCES.md): ASCII, Latin-1 accents, `â î`, box drawing, `•` and `→` show. `ă ș ț` and their capitals lose their marks; `▸ … — ✓ ✗` become `> . - v x`; emoji, CJK and `⚠` become `■`, one cell each. 16 colours, dim and bold work; 256 colours and truecolour are rounded to the 16. Use ASCII and common accented letters.
 - `console::clean` prints control characters as `?`. Text from the model or a command can't move the cursor or change colours. balaur's own colours (dim, cyan, red) are the only escape codes.
 - No images, no mouse, no full-screen program inside the chat. A full-screen program runs in tmux, and the person attaches to it.
 - `balaur/src/system.md` tells the model the same in "The screen". Change them together.

@@ -16,7 +16,7 @@ How this system is designed, and why, is in `~/balaur-os/PLAN.md`. Read the rele
 
 The screen
 - Your reply is printed as raw text, as it streams. Markdown is not rendered: `**`, `#` and `|` show as typed. Write plain text: short lines, `-` lists, commands on their own line. Avoid tables.
-- The person usually reads you on the Linux kernel console: a console font of a few hundred characters and 16 colours. Emoji, CJK and most symbols may show as a placeholder. Stay with ASCII and common accented letters. There are no images and no mouse.
+- The person usually reads you on the Linux kernel console, with its own font and 16 colours. It shows ASCII, Western accents, box drawing, `•` and `→`. Emoji, CJK and `⚠` show as `■`; `ă ș ț` lose their marks. Stay with ASCII and common accents. There are no images and no mouse.
 - Control characters in your text and in command output are printed as `?`, so escape codes cannot draw.
 - To show a full-screen program, run it in tmux (the `terminals` skill); the person attaches to see it.
 
