@@ -111,9 +111,11 @@ impl Agent {
     }
 
     /// Whether the last request used 80% or more of the context window, when the provider
-    /// profile says how big it is.
+    /// profile says how big it is. A history of a few messages is not compacted again: right
+    /// after a compaction it is the summary itself, and compacting it would repeat forever.
     fn near_full(&self) -> bool {
-        matches!((self.read, self.client.profile.context_window), (Some(r), Some(w)) if r * 5 >= w * 4)
+        self.session.messages.len() > 4
+            && matches!((self.read, self.client.profile.context_window), (Some(r), Some(w)) if r * 5 >= w * 4)
     }
 
     /// Asks the model for a summary of the history and puts it in the history's place (typed
@@ -604,6 +606,26 @@ mod tests {
         assert_eq!(content(asked.last().unwrap()), COMPACT);
         let sent = requests[2]["messages"].as_array().unwrap();
         assert_eq!(sent.len(), 4, "system, summary, its answer, the new message");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_a_long_history_near_the_window_is_compacted_by_itself() {
+        let (mut agent, base) = agent("near-full", "http://127.0.0.1:9".into(), "exit 0");
+        agent.client.profile.context_window = Some(1000);
+        for n in 0..4 {
+            let role = if n % 2 == 0 { "user" } else { "assistant" };
+            agent.session.push(json!({"role": role, "content": "x"})).unwrap();
+        }
+        agent.read = Some(900);
+        assert!(!agent.near_full(), "four messages: the summary and one exchange");
+        agent.session.push(json!({"role": "user", "content": "x"})).unwrap();
+        assert!(agent.near_full());
+        agent.read = Some(799);
+        assert!(!agent.near_full(), "under 80%");
+        agent.client.profile.context_window = None;
+        agent.read = Some(10_000);
+        assert!(!agent.near_full(), "no window known: never by itself");
         let _ = std::fs::remove_dir_all(&base);
     }
 
