@@ -1,9 +1,11 @@
 //! The one built-in tool, `sh`, and the process runner it shares with extensions and hooks.
 //! Every command runs as its own short-lived process in its own process group, so a timeout
 //! kills the command and everything it started. There is no shell kept between calls.
+//! A command the person types (`$`) gets the terminal itself: `run_on_terminal`.
 
 use crate::console;
 use nix::sys::signal::{killpg, Signal};
+use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
 use nix::unistd::Pid;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -60,6 +62,20 @@ pub enum End {
     NotStarted,
 }
 
+impl End {
+    /// How it ended, for the reader of its output; empty when it ended well. `secs` is the
+    /// timeout that applied.
+    pub fn note(&self, secs: u64) -> String {
+        match self {
+            End::Exit(0) | End::NotStarted => String::new(),
+            End::Exit(c) => format!("[exit {c}]"),
+            End::Signal(2) => "[stopped by the person with Ctrl+C]".into(),
+            End::Signal(s) => format!("[killed by signal {s}]"),
+            End::TimedOut => format!("[killed after {secs}s]"),
+        }
+    }
+}
+
 pub struct Outcome {
     pub stdout: String,
     pub stderr: String,
@@ -80,13 +96,7 @@ impl Outcome {
             }
             text.push_str(&self.stderr);
         }
-        let how = match self.end {
-            End::Exit(0) | End::NotStarted => String::new(),
-            End::Exit(c) => format!("[exit {c}]"),
-            End::Signal(2) => "[stopped by the person with Ctrl+C]".into(),
-            End::Signal(s) => format!("[killed by signal {s}]"),
-            End::TimedOut => format!("[killed after {secs}s]"),
-        };
+        let how = self.end.note(secs);
         if !how.is_empty() {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
@@ -207,14 +217,63 @@ fn read_tail(mut pipe: Box<dyn Read + Send>) -> (String, usize) {
     (String::from_utf8_lossy(&kept).into_owned(), dropped)
 }
 
-/// The folder commands run in: the one balaur started in, or the home folder once that one is
-/// gone (a command can't start in a folder that no longer exists).
+/// The folder commands run in: the session's working folder (where balaur started, until the
+/// person's `$ cd` moves it), or the home folder once that one is gone (a command can't start
+/// in a folder that no longer exists).
 pub fn folder(cwd: &Path) -> PathBuf {
     if cwd.is_dir() {
         cwd.to_path_buf()
     } else {
         std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| "/".into())
     }
+}
+
+/// Runs `cmd` on balaur's own terminal, for a command the person typed. Nothing is piped: its
+/// output streams, it reads the keyboard, and a full-screen program works. There is no timeout:
+/// the person is there, and Ctrl+C is theirs. Also returns the folder the command was last
+/// seen in (read from /proc, so an interactive shell's `cd` is known after it has gone).
+pub fn run_on_terminal(mut cmd: Command) -> (End, Option<PathBuf>) {
+    if let Some(key) = HIDDEN_ENV.get() {
+        cmd.env_remove(key);
+    }
+    cmd.process_group(0);
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("could not start: {e}");
+            return (End::NotStarted, None);
+        }
+    };
+    let _terminal = console::lend(child.id());
+    let pid = Pid::from_raw(child.id() as i32);
+    let link = format!("/proc/{}/cwd", child.id());
+    let mut seen = None;
+    loop {
+        // Not std's wait: it does not report a stopped child.
+        match waitpid(pid, Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED)) {
+            Ok(WaitStatus::Exited(_, code)) => return (End::Exit(code), seen),
+            Ok(WaitStatus::Signaled(_, signal, _)) => return (End::Signal(signal as i32), seen),
+            // Ctrl+Z stopped it. balaur keeps no list of stopped jobs to come back to, and a
+            // stopped command would hold the terminal for good: it goes on at once.
+            Ok(WaitStatus::Stopped(..)) => {
+                let _ = killpg(pid, Signal::SIGCONT);
+            }
+            Ok(_) => {
+                if let Ok(dir) = std::fs::read_link(&link) {
+                    seen = Some(dir);
+                }
+            }
+            Err(_) => return (End::NotStarted, seen),
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `command` as a shell would run it, in `dir`: bash, or BusyBox ash where bash is missing.
+pub fn shell_command(command: &str, dir: &Path) -> Command {
+    let mut cmd = Command::new(if Path::new("/bin/bash").exists() { "/bin/bash" } else { "/bin/sh" });
+    cmd.arg("-c").arg(command).current_dir(dir);
+    cmd
 }
 
 /// The `sh` tool: returns the text for the tool message and whether it is an error.
@@ -224,8 +283,7 @@ pub fn sh(input: &Value, cwd: &Path) -> (String, bool) {
     };
     let secs = input["timeout"].as_u64().unwrap_or(120).clamp(1, 1800);
     let dir = folder(cwd);
-    let mut cmd = Command::new(if Path::new("/bin/bash").exists() { "/bin/bash" } else { "/bin/sh" });
-    cmd.arg("-c").arg(command).current_dir(&dir);
+    let cmd = shell_command(command, &dir);
     let (mut text, is_error) = run(cmd, "", Duration::from_secs(secs)).report(secs, true);
     if dir != cwd {
         text = format!("[the working folder {} no longer exists: this ran in {}]\n{text}", cwd.display(), dir.display());
@@ -302,6 +360,19 @@ mod tests {
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c").arg("echo \"[${BALAUR_TEST_KEY:-none}]\"").env("BALAUR_TEST_KEY", "secret");
         assert_eq!(run(cmd, "", Duration::from_secs(5)).stdout, "[none]\n");
+    }
+
+    #[test]
+    fn a_command_on_the_terminal_ends_like_any_other_and_cannot_stay_stopped() {
+        let on_terminal = |command: &str| run_on_terminal(shell_command(command, &std::env::temp_dir()));
+        assert!(matches!(on_terminal("exit 3").0, End::Exit(3)));
+        assert!(matches!(on_terminal("kill -TERM $$").0, End::Signal(15)));
+        // What Ctrl+Z does: the command is continued, and ends by itself.
+        assert!(matches!(on_terminal("kill -STOP $$; exit 5").0, End::Exit(5)));
+        // The folder a command that stays a while was last seen in.
+        let (end, seen) = on_terminal("cd / && sleep 0.3");
+        assert!(matches!(end, End::Exit(0)));
+        assert_eq!(seen.as_deref(), Some(Path::new("/")));
     }
 
     #[test]

@@ -5,10 +5,13 @@ use crate::chat::{self, Client, Event};
 use crate::console::{self, clean};
 use crate::ext::{self, Ext};
 use crate::session::{tool_calls, tool_message, Session};
+use crate::tmux::Pane;
 use crate::tools;
 use serde_json::{json, Value};
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
 const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
@@ -156,12 +159,22 @@ impl Agent {
         Ok(last.map(chat::text).unwrap_or_default().trim().to_string())
     }
 
-    /// Runs a command the person typed after `$`, prints what it printed, and tells the model
-    /// with the next prompt. No hook is asked: the person typed it.
+    /// Runs what the person typed after `$`, on the terminal itself, and tells the model with
+    /// the next prompt what it left on the screen. `$` alone is a shell, until the person
+    /// leaves it. No hook is asked: the person typed it. Where the command ended (`$ cd src`)
+    /// is the session's working folder from then on, for the person and for the model's tools.
     pub fn shell(&mut self, command: &str) {
-        let (shown, context) = run_for_person(command, &self.cwd);
-        println!("{}", clean(shown.trim_end()));
-        self.pending.push(context);
+        let on_terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
+        let Some(ran) = run_for_person(command, &self.cwd, &self.session.path.with_extension("folder"), on_terminal) else { return };
+        self.pending.push(ran.context);
+        if let Some(folder) = ran.folder.filter(|f| f.is_dir() && *f != self.cwd) {
+            println!("{DIM}[working folder: {}]{RESET}", clean(&folder.display().to_string()));
+            self.pending.push(format!(
+                "The person moved the session's working folder to {}: your sh calls and tools run there from now on.",
+                folder.display()
+            ));
+            self.cwd = folder;
+        }
     }
 
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-turn: its last
@@ -366,13 +379,82 @@ impl Agent {
     }
 }
 
-/// Runs a `$` command the way the `sh` tool runs one (the terminal lent, output captured, its
-/// end kept), and returns what to print and the context for the model's next prompt.
-fn run_for_person(command: &str, cwd: &std::path::Path) -> (String, String) {
-    let (text, failed) = tools::sh(&json!({"command": command, "timeout": 1800}), cwd);
+/// What a `$` command left behind: the context for the model's next prompt, and the folder
+/// the command ended in, when that is known.
+struct Ran {
+    context: String,
+    folder: Option<PathBuf>,
+}
+
+/// Runs what the person typed after `$`; an empty `command` is their shell, to stay in.
+///
+/// On a terminal the command gets the terminal itself: its output streams, a full-screen
+/// program works, and nothing passes through balaur. What it printed is then read back from
+/// tmux, which drew it (tmux.rs); outside tmux the model learns only how it ended. Without a
+/// terminal (input from a pipe) the output is captured, as for the `sh` tool.
+///
+/// The folder: a command line ends with the shell writing its folder to `note` (a trap, so
+/// `exit` and a failing command are covered); a shell the person stays in is watched instead.
+fn run_for_person(command: &str, cwd: &Path, note: &Path, on_terminal: bool) -> Option<Ran> {
+    let dir = tools::folder(cwd);
+    let stay = command.is_empty();
+    if stay && !on_terminal {
+        println!("[$ alone opens a shell, which needs a terminal. One command: $ df -h]");
+        return None;
+    }
+    let cmd = if stay {
+        println!("{DIM}[your shell. exit or Ctrl+D returns to balaur, which is told what it showed]{RESET}");
+        // The person's own shell, as in a new tmux window; not a login shell, which would
+        // run /etc/profile again.
+        let mut shell = Command::new(std::env::var("SHELL").ok().filter(|s| Path::new(s).exists()).unwrap_or_else(|| "/bin/sh".into()));
+        shell.arg("-i").current_dir(&dir);
+        shell
+    } else {
+        let _ = std::fs::remove_file(note);
+        let mut line = tools::shell_command(&format!("trap 'pwd -P > \"$BALAUR_FOLDER_NOTE\"' EXIT\n{command}"), &dir);
+        line.env("BALAUR_FOLDER_NOTE", note);
+        line
+    };
+    let _ = io::stdout().flush();
+
+    let (text, failed, seen) = if on_terminal {
+        let pane = Pane::own();
+        let mark = pane.as_ref().and_then(Pane::mark);
+        let (end, seen) = tools::run_on_terminal(cmd);
+        let how = end.note(0);
+        if !how.is_empty() {
+            println!("{DIM}{how}{RESET}");
+        }
+        let shown = match (&pane, &mark) {
+            (Some(pane), Some(mark)) => pane.since(mark),
+            _ => None,
+        };
+        let mut text = match shown {
+            Some(shown) => shown.trim_end().to_string(),
+            None => "[it ran on the terminal, and balaur could not read the screen back (that takes tmux): ask the person what it showed]".into(),
+        };
+        if !how.is_empty() && !text.ends_with(&how) {
+            text.push_str(&format!("\n{how}"));
+        }
+        if text.is_empty() {
+            // A full-screen program draws on a screen of its own, which is gone when it ends.
+            text.push_str("(nothing stayed on the screen)");
+        }
+        (tools::tail(&text, tools::MAX_OUTPUT, 0), !matches!(end, tools::End::Exit(0)), seen)
+    } else {
+        let (text, failed) = tools::run(cmd, "", Duration::from_secs(1800)).report(1800, true);
+        println!("{}", clean(text.trim_end()));
+        (text, failed, None)
+    };
     let ended = if failed { "it failed" } else { "exit 0" };
-    let context = format!("The person ran this command themselves, at the prompt ({ended}):\n$ {command}\n{text}");
-    (text, context)
+    let (context, folder) = if stay {
+        (format!("The person opened a shell at the prompt, worked in it and left it ({ended}). What was on the screen:\n{text}"), seen)
+    } else {
+        let folder = std::fs::read_to_string(note).ok().map(|f| PathBuf::from(f.trim_end_matches('\n')));
+        let _ = std::fs::remove_file(note);
+        (format!("The person ran this command themselves, at the prompt ({ended}):\n$ {command}\n{text}"), folder)
+    };
+    Some(Ran { context, folder })
 }
 
 /// Whether a doas rule lets this user be root without a password: what the yolo rule does.
@@ -484,21 +566,28 @@ mod tests {
     use super::*;
     use crate::provider::test_profile;
 
+    /// Without a terminal, as here: the output is captured, and the folder is still followed.
     #[test]
     fn a_command_the_person_runs_reaches_the_model() {
-        let here = Path::new("/");
-        let (shown, context) = run_for_person("echo hi; echo oops >&2; exit 3", here);
-        assert!(shown.contains("hi") && shown.contains("oops") && shown.contains("[exit 3]"));
-        assert!(context.contains("$ echo hi; echo oops >&2; exit 3"));
-        assert!(context.contains("it failed") && context.contains("[exit 3]"));
+        let note = std::env::temp_dir().join(format!("balaur-folder-{}", std::process::id()));
+        let run = |command: &str| run_for_person(command, Path::new("/"), &note, false);
+        let ran = run("echo hi; echo oops >&2; exit 3").unwrap();
+        assert!(ran.context.contains("$ echo hi; echo oops >&2; exit 3\nhi\noops\n[exit 3]"), "{}", ran.context);
+        assert!(ran.context.contains("it failed"));
+        assert_eq!(ran.folder.as_deref(), Some(Path::new("/")), "exit does not hide the folder");
 
-        let (_, context) = run_for_person("seq 1 100000", here);
-        assert!(context.contains("exit 0") && context.contains("100000"));
-        assert!(!context.contains("\n1\n"), "only the end of a long output is kept");
+        let ran = run("seq 1 100000").unwrap();
+        assert!(ran.context.contains("exit 0") && ran.context.contains("100000"));
+        assert!(!ran.context.contains("\n1\n"), "only the end of a long output is kept");
+
+        // cd is the point: where the command line ends is where the session goes on.
+        assert_eq!(run("cd /etc").unwrap().folder.as_deref(), Some(Path::new("/etc")));
+        assert_eq!(run("cd /nowhere-at-all").unwrap().folder.as_deref(), Some(Path::new("/")));
+        assert!(run("").is_none(), "a shell to stay in needs a terminal");
+        assert!(!note.exists(), "the note is read and removed");
     }
     use std::io::{BufRead, BufReader, Read};
     use std::net::TcpListener;
-    use std::path::Path;
 
     /// A model server for one test. It answers each request with the next of `replies` (a
     /// stream of events) and hands back the request bodies it was sent.

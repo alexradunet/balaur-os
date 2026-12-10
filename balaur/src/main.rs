@@ -11,6 +11,7 @@ mod ext;
 mod provider;
 mod session;
 mod setup;
+mod tmux;
 mod tools;
 
 use std::io::{self, IsTerminal, Write};
@@ -29,8 +30,10 @@ Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl a
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
 Ctrl+D quits; Ctrl+C stops the command that is running. Typed at the prompt, /yolo runs
 every tool call without asking and gives root without a password (doas asks for it once);
-/yolo off and quitting end it. $ COMMAND runs COMMAND yourself; its output goes to the model
-with your next message. /compact replaces the history with a summary the model writes; it
+/yolo off and quitting end it. $ COMMAND runs COMMAND yourself, on the terminal (an editor
+works); $ alone is a shell, until you leave it. Inside tmux, what they left on the screen goes
+to the model with your next message. $ cd DIR moves the working folder, for you and for the
+model's commands. /compact replaces the history with a summary the model writes; it
 also runs by itself at 80% of the provider's context_window, when that is set.
 
 --session FILE keeps the session in FILE instead of ~/.balaur/session.jsonl. --task TEXT
@@ -154,10 +157,7 @@ fn real_main() -> Result<(), String> {
             "/yolo" => agent.set_yolo(true),
             "/yolo off" => agent.set_yolo(false),
             "/compact" => report(agent.compact()),
-            t if t.starts_with('$') => match t[1..].trim() {
-                "" => println!("[$ runs a command: $ df -h]"),
-                command => agent.shell(command),
-            },
+            t if t.starts_with('$') => agent.shell(t[1..].trim()),
             _ => report(agent.user(&text)),
         }
     }

@@ -5,7 +5,8 @@
 Two things in tmux, where the head balaur runs (the session `balaur`):
 
 - A second status row with the keys to know, which follows tmux's state as a key bar
-  does. Most of the time it shows balaur's `/compact`, `/yolo`, `$ cmd` and Ctrl+D, and
+  does. Most of the time it shows balaur's `/compact`, `/yolo`, `$ cmd`, `$` alone for a
+  shell and Ctrl+D, and
   tmux's detach and scroll. After Ctrl+B it shows the keys that can come next (new
   window, windows, sessions, detach, scroll, split, zoom, close, all keys). In scroll
   (copy) mode it shows the scroll, search and copy keys, for tmux's emacs or vi keys. In

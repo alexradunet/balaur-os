@@ -15,6 +15,7 @@ rule, a part is built when something real fails without it, not before. The term
 | A read-only level: every `sh` command under bubblewrap with `/` mounted read-only | Later | The person wants balaur to look without changing anything, for real; a level the gate alone enforces would only be advice. Check first that Alpine's kernel lets a normal user do it *(unverified)* |
 | A status line drawn by balaur itself (a scroll region, as APT's progress bar does) | Only if needed | The person wants the `hints` row where tmux is not running, such as in an SSH login. It is a core change to `show`, and the region must be set again after each resize and each full-screen program |
 | A render hook: an extension draws the model's reply on the console | Only if needed | A second way to draw replies that the person wants to switch to without a rebuild. Until then, how a reply is drawn is core (`agent.rs`) |
+| The agent's jobs and sub-agents as windows of the session `balaur`, not sessions of their own, and a key back to balaur (Ctrl+B then B is free) | Planned | The person's yes (given Dec 10, 2026), after `$` on the terminal. The status row then lists everything that runs. Tried in a throwaway server: `new-window -d -n build` kept balaur's window in front, and `wait-for` and `kill-window -t build` worked. Open: a dead pane's screen came back blank. It rewrites the `terminals`, `tmux-extensions` and `sub-agents` skills |
 | A seed for hands-off VM installs (tiny-cloud `cidata`) | Later | Installing the VM often enough to mind the typing |
 
 ## Why `screen` waits

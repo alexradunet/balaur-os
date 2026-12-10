@@ -18,7 +18,8 @@ whether a small hook in the core would let an extension do the rest next time.
 | `session.rs` | The JSONL session log and resuming it | What is stored, history |
 | `provider.rs` | Provider profiles: URL, model, where the key is | Provider settings |
 | `setup.rs` | The first-run questions | The first-run flow |
-| `tools.rs` | The `sh` tool and the process runner | How commands run, timeouts |
+| `tools.rs` | The `sh` tool, the process runner, and the runner for the person's `$` commands | How commands run, timeouts |
+| `tmux.rs` | Reading back from tmux what a `$` command left on the screen | What you are told about the person's own commands |
 | `ext.rs` | Extensions: scanning, tools, hooks | The extension contract |
 | `system.md` | Your instructions, compiled into the binary | What you are told at start |
 
