@@ -2,7 +2,7 @@
 
 ## What
 
-Two things in tmux, where balaur runs on tty1 and the serial console:
+Two things in tmux, where the head balaur runs (the session `balaur`):
 
 - A second status row that always shows the keys to know: balaur's `/compact`, `/yolo`,
   `$ cmd` and Ctrl+D, and tmux's detach, window list, scroll and key list.

@@ -73,7 +73,7 @@ balaur's chat runs on the Linux kernel console, or over SSH in the person's own 
 - The model's reply is printed as raw text as it streams. balaur renders no Markdown. A change to how replies are drawn is a core change (`show` in `agent.rs`); ROADMAP.md has a render hook for the day one is needed.
 - Tried in the VM with the kernel's own font (SOURCES.md): ASCII, Latin-1 accents, `â î`, box drawing, `•` and `→` show. `ă ș ț` and their capitals lose their marks; `▸ … — ✓ ✗` become `> . - v x`; emoji, CJK and `⚠` become `■`, one cell each. 16 colours, dim and bold work; 256 colours and truecolour are rounded to the 16. Use ASCII and common accented letters.
 - `console::clean` prints control characters as `?`. Text from the model or a command can't move the cursor or change colours. balaur's own colours (dim, cyan, red) are the only escape codes.
-- On tty1 and the serial console, balaur runs inside tmux (`tmux -u`: without `-u`, tmux draws every non-ASCII character as `_`). The `hints` extension adds a second status row with the keys to know and a spinner while balaur works. Inside tmux, `─` showed as `-`.
+- The head balaur runs inside tmux, in the session `balaur` (`tmux -u`: without `-u`, tmux draws every non-ASCII character as `_`). The `hints` extension adds a second status row with the keys to know and a spinner while balaur works. Inside tmux, `─` showed as `-`.
 - No images, no mouse, no full-screen program inside the chat. A full-screen program runs in its own tmux session, and the person switches to it (Ctrl+B then S).
 - `balaur/src/system.md` tells the model the same in "The screen". Change them together.
 
