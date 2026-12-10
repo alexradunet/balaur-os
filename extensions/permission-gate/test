@@ -19,7 +19,7 @@ decide() { # <tool> <command> <extension dir or empty>
 total=0 wrong=0 gaps=0 noise=0
 while IFS="$tab" read -r kind command; do
 	case $kind in
-	ask | allow) want=$kind ;;
+	ask | allow | deny) want=$kind ;;
 	gap) want=allow gaps=$((gaps + 1)) ;;
 	noise) want=ask noise=$((noise + 1)) ;;
 	*) continue ;;

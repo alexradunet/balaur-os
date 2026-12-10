@@ -18,6 +18,10 @@ const RESET: &str = "\x1b[0m";
 /// interrupted turn leaves behind): some servers accept a prompt only after the model's turn.
 const INTERRUPTED: &str = "(no reply: the turn was interrupted)";
 
+/// The doas rule that gives root without a password while yolo is on. A drop-in, read after
+/// Alpine's own rules in /etc/doas.d, so it wins; it exists only while yolo is on.
+pub const YOLO_RULE: &str = "/etc/doas.d/balaur-yolo.conf";
+
 pub struct Agent {
     pub client: Client,
     pub session: Session,
@@ -36,6 +40,8 @@ pub struct Agent {
     /// What was already said about broken extensions: they are rescanned before every request,
     /// and each problem is worth saying once.
     noted: Vec<String>,
+    /// Yolo, switched on by the person with /yolo: no tool call is asked about.
+    pub yolo: bool,
 }
 
 impl Agent {
@@ -52,6 +58,7 @@ impl Agent {
             fixed: 0,
             warned: false,
             noted: Vec::new(),
+            yolo: false,
         };
         agent.rescan();
         agent
@@ -67,6 +74,34 @@ impl Agent {
                 self.noted.push(note);
             }
         }
+    }
+
+    /// Switches yolo on or off for the person, who typed /yolo or /yolo off. On, a doas rule
+    /// gives root without a password: doas asks for the password once, to add it. Off, the rule
+    /// is removed. Each change is committed in /etc, and the model is told with the next prompt.
+    pub fn set_yolo(&mut self, on: bool) {
+        let user = std::env::var("USER").unwrap_or_else(|_| "balaur".into());
+        let command = if on {
+            println!("{DIM}[yolo: every tool call runs without asking, and root needs no password.");
+            println!(" doas asks for your password once, to add {YOLO_RULE}. /yolo off removes it.]{RESET}");
+            format!(
+                "doas sh -c 'umask 077 && echo \"permit nopass {user}\" > {YOLO_RULE} && etckeeper commit \"balaur: yolo on\" > /dev/null'"
+            )
+        } else {
+            format!("doas sh -c 'rm -f {YOLO_RULE} && etckeeper commit \"balaur: yolo off\" > /dev/null'")
+        };
+        let (text, failed) = tools::sh(&json!({ "command": command }), &self.cwd);
+        if failed {
+            println!("{DIM}[yolo not changed: {}]{RESET}", clean(text.trim()));
+            return;
+        }
+        self.yolo = on;
+        self.pending.push(if on {
+            "The person switched yolo on: every tool call runs without asking, and doas needs no password. Do the task without asking first, root included, and say what you did. Never add or remove the yolo rule yourself: only the person switches yolo.".into()
+        } else {
+            "The person switched yolo off: doas asks for the password again, and the usual questions are back. Ask before the changes your instructions name.".into()
+        });
+        println!("{DIM}[yolo {}]{RESET}", if on { "on" } else { "off" });
     }
 
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-turn: its last
@@ -183,6 +218,7 @@ impl Agent {
             let pre = ext::run_hooks(&self.exts, "PreToolUse", Some(name), &payload);
             let (decision, reason) = verdict(&pre);
             let input = pre.updated_input.clone().unwrap_or(input);
+            let decision = settle(decision, self.yolo, pre.updated_input.is_some());
             show_call(name, &input, decision == "ask");
             let allowed = match decision {
                 "allow" => true,
@@ -262,6 +298,26 @@ impl Agent {
         }
         p
     }
+}
+
+/// Whether a doas rule lets this user be root without a password: what the yolo rule does.
+/// /etc/doas.d can be read only by root, so ask doas itself; -n fails at once instead of
+/// asking for a password.
+pub fn yolo_rule_present() -> bool {
+    use std::process::{Command, Stdio};
+    Command::new("doas")
+        .args(["-n", "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// In yolo, a call runs without asking. A hook's "deny" still stands, and a call a hook
+/// rewrote is still asked about: the person sees what an extension changed.
+fn settle(decision: &'static str, yolo: bool, rewritten: bool) -> &'static str {
+    if yolo && decision == "ask" && !rewritten { "allow" } else { decision }
 }
 
 /// What happens to a tool call after its PreToolUse hooks: "allow", "deny" or "ask", and why.
@@ -466,5 +522,14 @@ mod tests {
         assert_eq!(verdict(&hooks(Some("deny"), true)).0, "deny");
         assert_eq!(verdict(&hooks(Some("ask"), false)), ("ask", "the gate said so".to_string()));
         assert_eq!(verdict(&ext::HookOutcome::default()).0, "ask", "no hook decided: the core asks");
+    }
+
+    #[test]
+    fn yolo_asks_nothing_but_a_rewritten_call_and_keeps_a_deny() {
+        assert_eq!(settle("ask", true, false), "allow");
+        assert_eq!(settle("ask", true, true), "ask", "a call a hook rewrote is still shown and asked about");
+        assert_eq!(settle("deny", true, false), "deny");
+        assert_eq!(settle("allow", true, false), "allow");
+        assert_eq!(settle("ask", false, false), "ask", "without yolo nothing changes");
     }
 }

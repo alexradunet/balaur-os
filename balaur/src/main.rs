@@ -27,7 +27,9 @@ const USAGE: &str = "usage: balaur [--new] [--safe] [--provider NAME] [--setup] 
 
 Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl and
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
-Ctrl+D quits; Ctrl+C stops the command that is running.
+Ctrl+D quits; Ctrl+C stops the command that is running. Typed at the prompt, /yolo runs
+every tool call without asking and gives root without a password (doas asks for it once);
+/yolo off and quitting end it.
 
 --safe starts without the extensions in ~/.balaur/extensions (the ones balaur wrote itself),
 for when one of them is broken and blocks every tool call. The shipped ones still load.
@@ -107,18 +109,28 @@ fn real_main() -> Result<(), String> {
         if names.is_empty() { "none".to_string() } else { names.join(", ") }
     );
 
+    // Said, not removed: the rule may belong to another balaur that is running in yolo.
+    if agent::yolo_rule_present() {
+        println!("[a yolo rule is in place: root needs no password. /yolo off removes it]");
+    }
     if agent.start() {
         println!("[the last turn was interrupted before the model answered; your next message continues from there]");
     }
     loop {
-        print!("\n› ");
+        print!("\n{}› ", if agent.yolo { "yolo " } else { "" });
         let _ = io::stdout().flush();
         let Some(text) = console::read_line() else {
             println!();
+            if agent.yolo {
+                agent.set_yolo(false);
+            }
             return Ok(());
         };
-        if !text.is_empty() {
-            report(agent.user(&text));
+        match text.trim() {
+            "" => {}
+            "/yolo" => agent.set_yolo(true),
+            "/yolo off" => agent.set_yolo(false),
+            _ => report(agent.user(&text)),
         }
     }
 }

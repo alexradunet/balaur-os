@@ -80,7 +80,7 @@ Three things hold for every surface:
 
 What holds on an installed system, and what you must do because nothing enforces it:
 
-- balaur runs as the normal user. A system change goes through `doas`, which asks for the person's password every time (the rule is `permit :wheel`, never with `persist` or `nopass`). Never add a doas rule without the person's yes.
+- balaur runs as the normal user. A system change goes through `doas`, which asks for the person's password every time (the rule is `permit :wheel`, never with `persist` or `nopass`). Never add a doas rule without the person's yes. The one `nopass` rule is `/etc/doas.d/balaur-yolo.conf`, which only the person's `/yolo` adds and which exists only while yolo is on; never add it another way.
 - Root has its own password, for the person's rescue login on the console. Never ask for it, never use `su`, and never write a design that needs it.
 - `/etc` is a git repository kept by etckeeper. After changing a file there, commit it with a reason (`doas etckeeper commit "why"`). It holds `/etc/shadow`: never give it a remote, and never copy it.
 - Ask the person, in words, before installing packages or crates, changing balaur's core, the kernel, firmware or boot loader, or deleting outside the home directory. The permission gate asks about the usual spellings of these, but it matches text and is not a boundary (`extensions/permission-gate/cases` lists the known gaps). Don't describe it as one, and don't lengthen its pattern list to chase a spelling.

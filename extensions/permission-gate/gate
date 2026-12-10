@@ -48,6 +48,11 @@ fi
 
 cmd=$(field '.tool_input.command // ""')
 matches() { printf '%s' "$cmd" | grep -Eq "$1"; }
+
+# Only the person switches yolo, by typing /yolo; balaur's core writes the rule itself, without
+# a tool call. A deny holds in yolo too, where every other question is skipped.
+matches 'balaur-yolo' &&
+	answer deny "Only the person switches yolo, by typing /yolo or /yolo off at the prompt."
 # A command word starts the line or follows a separator.
 at='(^|[;&|({`[:space:]])'
 
