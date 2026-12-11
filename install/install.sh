@@ -10,6 +10,9 @@
 # setup-alpine's own questions never come. Once the network is up, `sh install.sh` works too.
 # The network is wired (DHCP) only: on a machine with Wi-Fi alone, share a phone's connection
 # over a USB cable, which shows up as a wired interface.
+# setup-alpine -f brings the network up by itself only when it is not up yet, by picking the
+# first wired interface with a link (`setup-interfaces -ar`). A phone's interface can appear
+# late and lose to another one, so with a phone run `setup-interfaces` first (the README says how).
 #
 # It asks three things: which disk to erase (Enter accepts the one it found), a password for
 # the user balaur, and a rescue password for root. Everything that can fail (network, packages, balaur's source) happens
