@@ -7,6 +7,7 @@ rule, a part is built when something real fails without it, not before. The term
 
 | Part | Status | What would start it |
 | --- | --- | --- |
+| The standing head: balaur starts at boot and stays until the person stops it (6 pieces, below) | Planned, being built | The person's decision of Dec 11, 2026: balaur is a part of the system, not a program the login opens |
 | `screen`, our own terminal (5 pieces: display, keyboard, emulator, text, images) | Postponed | A named program the person needs, and the exact thing that fails when it runs on the kernel console. Written here as a failing test before any code |
 | `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | A console font with the Romanian letters (`font-terminus`, `setfont` at boot) | Planned | The person reads Romanian on the console: the kernel's own font drops the marks of `ă ș ț` (SOURCES.md). Check first which Terminus font has the comma-below `ș ț` *(unverified)* |
@@ -16,6 +17,37 @@ rule, a part is built when something real fails without it, not before. The term
 | A headless mode: balaur's events as JSON lines on stdout and prompts on stdin, for a front end that is its own program | Later | A real second front end (`screen`, or another program that drives balaur). The renderer's events (PLAN.md) are the start of its vocabulary. Open: how the question stays the core's when another program owns the terminal *(unverified)* |
 | Named values from extensions in the tmux status rows, placed and coloured by one settings file | Only if needed | A second extension that wants room in a status row; `hints` does it for itself today with `@balaur_busy` |
 | A seed for hands-off VM installs (tiny-cloud `cidata`) | Later | Installing the VM often enough to mind the typing |
+
+## The standing head (planned)
+
+**Decision:** balaur becomes a standing part of the system and stops being a program the
+login opens. One head balaur starts at boot and runs until the person stops it. Logging
+in attaches to it, and leaving detaches from it. The login prompt, the getties and tty2
+stay as Alpine ships them. Decided with the person on Dec 11, 2026. Nothing below is
+built, and no command below was run.
+
+| Piece | How | Where it lives | Status |
+| --- | --- | --- | --- |
+| Start at boot | `/etc/local.d/balaur.start` starts the tmux session `balaur` as the user `balaur`, and the installer adds OpenRC's `local` service to the default runlevel. Nothing restarts a head that crashed: the next `balaur` typed on any terminal starts it | The installer | Planned |
+| Ctrl+D leaves | A tmux key. In the session `balaur`, while balaur itself has the terminal, Ctrl+D detaches, and so logs out, and balaur keeps running. In a `$` shell or a running command it stays Ctrl+D *(unverified: it rests on tmux's `pane_current_command`)* | A shipped extension, `head`, with `tmux.conf` and `tmux.off.conf` | Planned |
+| Stopping the head | Ctrl+B then a key that sends the real Ctrl+D to balaur, which quits as it does today. Needed after `balaur --rebuild` | The `head` extension | Planned |
+| Leaving ends yolo | A tmux hook (`client-detached`) removes the yolo rule once no terminal is attached to the head *(unverified: that it fires when an SSH connection drops)*. balaur switches yolo off when the rule file is gone | The `head` extension, and a change to the core | Planned; the core change needs the person's yes on its diff |
+| `/new` | Typed at the prompt: a fresh conversation, with the old log kept beside the new one, as `--new` does at the start | The core | Planned; needs the person's yes on its diff |
+| A `health` skill | The commands to run when the person asks how the machine is (services, disk, upgrades, the boot log), each one tried | `skills/health.md` | Planned |
+
+Without this, yolo would outlive the person's visit: today it ends when balaur quits, and
+a head that never quits would keep root without a password while nobody is there.
+
+What was weighed and left out:
+
+| Option | For | Against | Verdict |
+| --- | --- | --- | --- |
+| Autologin on tty1 | No password at boot | It edits `/etc/inittab`, a file a package owns, and breaks the rule that the getties are never touched. Anyone at the keyboard gets the agent and the home folder. With the head already running at boot, it saves one password | No |
+| A supervised OpenRC service (`/etc/init.d/balaur`, `supervise-daemon`) | Listed by `rc-status`; restarted after a crash | The supervisor would watch the tmux server, not balaur inside it *(unverified)* | No, until balaur crashes unseen in use |
+| An OpenRC user service | The agent could change it without root | The newest and least tested of the three ways to start it | No |
+| An inbox: checks run by cron write events (a crashed service, upgrades) to a folder, a status row marks them, and the model gets them with the next message | The system tells balaur what happened | A folder, a cron job, a hook and a row, for events nobody has missed yet | No: dropped by the person. The `health` skill covers asking |
+| `balaur ask` and `balaur tell` from other shells (a piped one-off question, a note for the head) | balaur as a command among commands | A bare `balaur` already joins the head from any terminal | No: dropped by the person |
+| Scheduled runs (a crontab line with `--task`) | Work while the person is away | Between an unwatched run and the home folder and the network stands only the permission gate, which matches text. Root stays behind the password | Only if needed: the person asks for a first scheduled task. Decided for that day: it may act inside the home folder, and a question nobody can answer is a no, which the report says |
 
 ## Why `screen` waits
 
