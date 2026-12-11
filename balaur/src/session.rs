@@ -157,10 +157,24 @@ fn locked(path: &Path) -> Result<File, String> {
     }
 }
 
+/// The name a log set aside now gets: the live log's, with the time in it. A name already
+/// taken is never reused (a rename would replace the log that has it): two logs set aside
+/// within one second get stamps one second apart. Only the balaur that holds the live log's
+/// lock sets its logs aside, so no one else takes the name in between.
+fn aside(path: &Path) -> PathBuf {
+    let mut stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    loop {
+        let kept = path.with_extension(format!("{stamp}.jsonl"));
+        if !kept.exists() {
+            return kept;
+        }
+        stamp += 1;
+    }
+}
+
 /// Moves the log at `path` aside, under a name with the time in it: kept, never deleted.
 fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let kept = path.with_extension(format!("{stamp}.jsonl"));
+    let kept = aside(path);
     fs::rename(path, &kept)?;
     Ok(kept)
 }
@@ -236,6 +250,26 @@ mod tests {
         drop(s);
         let again = open(&path, false);
         assert_eq!(again.messages, vec![json!({"role": "user", "content": "the new talk"})]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_logs_set_aside_in_one_second_are_both_kept() {
+        let dir = std::env::temp_dir().join(format!("balaur-aside-{}", std::process::id()));
+        let path = dir.join("session.jsonl");
+        let _ = fs::remove_dir_all(&dir);
+        let mut s = open(&path, false);
+        let mut kept = Vec::new();
+        // Three in a row: at least two of them fall in the same second.
+        for talk in ["the first talk", "the second talk", "the third talk"] {
+            s.push(json!({"role": "user", "content": talk})).unwrap();
+            kept.push((s.fresh().unwrap().expect("the log is moved aside"), talk));
+        }
+        for (file, talk) in &kept {
+            assert!(fs::read_to_string(file).unwrap().contains(talk), "{} lost {talk}", file.display());
+        }
+        assert!(kept[0].0 != kept[1].0 && kept[1].0 != kept[2].0 && kept[0].0 != kept[2].0, "{kept:?}");
+        drop(s);
         let _ = fs::remove_dir_all(&dir);
     }
 
