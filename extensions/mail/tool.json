@@ -1,0 +1,13 @@
+{
+  "name": "tell",
+  "description": "Send a message to another balaur on this machine: a sub-agent you started, by its name (sub1), or the balaur that started you (to: \"parent\"). Call it to change or add to the task of a sub-agent while it works, to ask it how far it is, or, as a sub-agent, to report to your parent or ask it something. The other balaur gets the message with its next tool result, or when its turn ends; nothing is typed on its screen, and no question of its gate is answered. The call returns once the message is in the inbox, not when it was read, and says when the other balaur is not running.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "to": { "type": "string", "description": "Who gets it: \"parent\", \"head\", or the name of a sub-agent (the name of its session file: sub1 for ~/.balaur/agents/sub1.jsonl)." },
+      "text": { "type": "string", "description": "The message. It must stand alone: say what you want done or what you found." }
+    },
+    "required": ["to", "text"]
+  },
+  "timeout": 10
+}

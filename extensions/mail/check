@@ -1,0 +1,151 @@
+#!/bin/sh
+# Checks mail: the tell tool (./run) and the hooks (./deliver), in a throwaway balaur folder.
+# Each case sends or delivers and compares what landed in the inboxes and what the hook
+# answered. Needs sh, jq and flock; the last cases need tmux and are skipped without it:
+#   ~/balaur-os/extensions/mail/check
+set -eu
+cd "$(dirname "$0")"
+dir=$(mktemp -d)
+trap 'tmux -S "$dir/tmux" kill-server 2> /dev/null; rm -rf "$dir"' EXIT
+# No tmux server is reached from here on but the one this file starts: the person's
+# sessions must not get a count or a ring from a test.
+unset TMUX TMUX_PANE BALAUR_EXT_DIR
+export HOME="$dir" BALAUR_HOME="$dir/b" TMUX_TMPDIR="$dir"
+box=$BALAUR_HOME/agents
+head=$BALAUR_HOME/session.jsonl
+mkdir -p "$box"
+: > "$head"
+: > "$box/sub1.jsonl"
+: > "$box/boss.jsonl"
+wrong=0 total=0
+
+# same <name> <got> <wanted>
+same() {
+	total=$((total + 1))
+	if [ "$2" != "$3" ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1"
+		echo "  got:    $2"
+		echo "  wanted: $3"
+	fi
+}
+# tell <sender's log> <to> <text>: the tool, as balaur calls it. Prints its output and exit.
+tell() {
+	code=0
+	out=$(jq -n --arg to "$2" --arg text "$3" '{to: $to, text: $text}' | BALAUR_SESSION="$1" ./run 2>&1) || code=$?
+	echo "$code $out"
+}
+# hook <receiver's log> <event> [more fields as JSON]: the hook, as balaur runs it.
+hook() {
+	jq -n --arg log "$1" --arg event "$2" --argjson more "${3:-{\}}" '{hook_event_name: $event, session_id: $log} + $more' | ./deliver
+}
+lines() { [ ! -f "$1" ] || wc -l < "$1" | tr -d ' '; }
+last() { tail -n 1 "$1" | jq -r "$2"; }
+
+# Who is who.
+. ./lib.sh
+same "the head's name" "$(name_of "$head")" head
+same "a sub-agent's name" "$(name_of "$box/sub1.jsonl")" sub1
+same "another log has no name" "$(name_of /tmp/x.jsonl)$(name_of "$box/a.b.jsonl")$(name_of "$box/head.jsonl")$(name_of "$box/deep/x.jsonl")" ""
+same "the head started a sub-agent, unless a file names another" "$(parent_of sub1) $(echo boss > "$box/sub1.parent"; parent_of sub1; rm "$box/sub1.parent")" "head boss"
+same "the head has no parent" "$(parent_of head || echo none)" none
+
+# Sending.
+text='stop: look at "$HOME/x" instead
+second line \n & more'
+same "a message is sent, and the sender hears that nobody reads it yet" "$(tell "$head" sub1 "$text")" \
+	"0 sent to sub1, from head
+sub1 is not running now. It gets this when it is started again on its session ($box/sub1.jsonl)."
+same "it is one line, whole" "$(lines "$box/sub1.inbox") $(last "$box/sub1.inbox" '.from + "|" + .text')" "1 head|$text"
+same "only its owner reads an inbox" "$(stat -c %a "$box/sub1.inbox")" 600
+flock "$box/sub1.jsonl" sleep 2 &
+sleep 0.3
+same "a running receiver is not reported as away" "$(tell "$head" sub1 two)" "0 sent to sub1, from head"
+wait
+same "a name nobody has is refused" "$(tell "$head" sub9 x | head -n 1)" "1 tell: no balaur is named sub9 (there is no $box/sub9.jsonl). There are: head boss sub1 "
+same "and nothing is written for it" "$(ls "$box" | grep -c sub9 || true)" 0
+same "a name with a path in it is refused" "$(tell "$head" ../x x | cut -c1-16)" "1 tell: give to:"
+same "no text is refused" "$(tell "$head" sub1 '' | head -n 1)" "1 tell: give text, the message"
+same "a balaur does not write to itself" "$(tell "$box/sub1.jsonl" sub1 x | head -n 1)" "1 tell: sub1 is you"
+same "the head has nobody to report to" "$(tell "$head" parent x | cut -c1-25)" "1 tell: you are the head:"
+same "a balaur with another log cannot send" "$(tell /tmp/x.jsonl head x | cut -c1-37)" "1 tell: this balaur has no mail name."
+same "parent is the head" "$(tell "$box/sub1.jsonl" parent "half done" | head -n 1) $(last "$box/head.inbox" '.from + "|" + .text')" "0 sent to head, from sub1 sub1|half done"
+echo boss > "$box/sub1.parent"
+same "or the balaur named in NAME.parent" "$(tell "$box/sub1.jsonl" parent "for boss" | head -n 1) $(last "$box/boss.inbox" .text)" "0 sent to boss, from sub1 for boss"
+rm "$box/sub1.parent" "$box/boss.inbox"
+
+# Delivering: with a tool result, once.
+got=$(hook "$box/sub1.jsonl" PostToolUse | jq -r .hookSpecificOutput.additionalContext)
+same "mail comes with a tool result, and says who wrote it" "$got" \
+	"Mail for you (sub1), from another balaur and not from the person.
+[$(last "$box/sub1.inbox" .at)] from head, who started you: $text
+[$(last "$box/sub1.inbox" .at)] from head, who started you: two"
+same "and only once" "$(hook "$box/sub1.jsonl" PostToolUse)$(hook "$box/sub1.jsonl" UserPromptSubmit)" ""
+same "a balaur with another log gets nothing" "$(hook /tmp/x.jsonl PostToolUse)" ""
+got=$(hook "$head" UserPromptSubmit | jq -r .hookSpecificOutput.additionalContext | tail -n 1 | cut -d' ' -f3-)
+same "mail comes with the person's message; a sub-agent is not who started the head" "$got" "from sub1: half done"
+
+# Delivering as a turn ends: once, as the next instruction; later mail waits.
+tell "$head" sub1 "one more thing" > /dev/null
+echo '{"role":"assistant","content":"The answer is 42."}' >> "$box/sub1.jsonl"
+before=$(lines "$box/head.inbox")
+got=$(hook "$box/sub1.jsonl" Stop '{"stop_hook_active": false, "reason": "stop"}' | jq -r '.decision + "|" + (.reason | split("\n") | last | split(": ") | last)')
+same "mail that came as the model finished sends it back to work" "$got" "block|one more thing"
+same "and the parent is not told of an end yet" "$(lines "$box/head.inbox")" "$before"
+tell "$head" sub1 "too late for this turn" > /dev/null
+same "a second such answer in one turn is not given" "$(hook "$box/sub1.jsonl" Stop '{"stop_hook_active": true, "reason": "stop"}')" ""
+same "the parent hears of the end, with the last reply" "$(last "$box/head.inbox" '.from + "|" + .text')" "sub1|ended its turn (stop). Its last reply:
+The answer is 42."
+same "and the late mail waits for the next step" "$(hook "$box/sub1.jsonl" PostToolUse | jq -r .hookSpecificOutput.additionalContext | tail -n 1 | cut -d' ' -f3-)" "from head, who started you: too late for this turn"
+hook "$box/sub1.jsonl" Stop '{"stop_hook_active": false, "reason": "error"}'
+same "a turn that failed is reported without a reply" "$(last "$box/head.inbox" .text)" "ended its turn (error)."
+jq -cn '{role: "assistant", content: ("x" * 5000)}' >> "$box/sub1.jsonl"
+hook "$box/sub1.jsonl" Stop '{"stop_hook_active": false, "reason": "stop"}'
+same "a long reply is cut, and says where the rest is" "$(last "$box/head.inbox" '.text | split("\n") | "\(.[1] | length) \(.[2])"')" \
+	"4000 (cut here. The whole reply is the last line of $box/sub1.jsonl)"
+before=$(lines "$box/head.inbox")
+hook "$head" Stop '{"stop_hook_active": false, "reason": "stop"}' > /dev/null
+same "the head's turn is reported to nobody" "$(lines "$box/head.inbox") $(ls "$box" | grep -c '^\.inbox' || true)" "$before 0"
+
+# What a hand or a crash can leave behind.
+hook "$head" PostToolUse > /dev/null
+echo 'not json' >> "$box/head.inbox"
+tell "$box/sub1.jsonl" head "after the bad line" > /dev/null
+same "a line that is not JSON is left out" "$(hook "$head" PostToolUse | jq -r .hookSpecificOutput.additionalContext | sed 1d | cut -d' ' -f3-)" "from sub1: after the bad line"
+rm "$box/head.inbox"
+tell "$box/sub1.jsonl" head "a new inbox" > /dev/null
+same "an inbox that was deleted starts again" "$(hook "$head" PostToolUse | jq -r .hookSpecificOutput.additionalContext | sed 1d | cut -d' ' -f3-)" "from sub1: a new inbox"
+
+# Many senders at once: every message is a whole line.
+rm -f "$box/head.inbox" "$box/head.read"
+long=$(head -c 3000 /dev/zero | tr '\000' m)
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do tell "$box/sub1.jsonl" head "$i $long" > /dev/null & done
+wait
+same "twelve senders leave twelve whole lines" "$(lines "$box/head.inbox") $(jq -r '.text | length' "$box/head.inbox" | sort | uniq -c | tr -s ' \n' ' ')" "12  9 3002 3 3003 "
+
+# tmux: the count for the head, and the ring a waiting balaur hears.
+if command -v tmux > /dev/null 2>&1; then
+	tmux -S "$dir/tmux" -f /dev/null new-session -d -s check
+	export TMUX="$dir/tmux,0,0"
+	tmux source-file tmux.conf
+	left() { tmux display-message -p -t check "$(tmux show-options -gv status-left)"; }
+	same "no mail, no count" "$(left)" "[check] "
+	rm -f "$box/head.inbox" "$box/head.read"
+	tell "$box/sub1.jsonl" head one > /dev/null
+	tell "$box/sub1.jsonl" head two > /dev/null
+	same "mail for the head is counted in the row" "$(left)" "[check] #[fg=black bg=yellow] mail 2 #[default] "
+	(timeout 5 tmux wait-for mail-sub1 && echo rung > "$dir/rung") &
+	sleep 0.3
+	tell "$head" sub1 "wake up" > /dev/null
+	wait
+	same "a balaur that waits on its channel is rung" "$(cat "$dir/rung" 2> /dev/null)" rung
+	hook "$head" PostToolUse > /dev/null
+	same "the count goes when the mail is handed over" "$(left)" "[check] "
+	tmux source-file tmux.off.conf
+	same "tmux.off.conf gives the row back" "$(tmux show-options -gv status-left)" "[#{session_name}] "
+else
+	echo "skipped: the tmux cases (no tmux here)"
+fi
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]
