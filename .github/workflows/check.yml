@@ -1,0 +1,23 @@
+# Runs ./check on every pull request and on every push to main, inside Alpine: the system
+# balaur is built on, with Alpine's own rustc. What reaches main is decided on the
+# repository's host (PLAN.md, "The change loop for the repository itself"): make this check
+# a required one there, and a change that breaks a test cannot be merged.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ./check in Alpine, as a normal user
+        run: |
+          docker run --rm -v "$PWD:/src:ro" alpine:3.25 sh -euc '
+            apk add --no-cache bash git jq tmux rust cargo build-base
+            adduser -D balaur
+            cp -R /src /home/balaur/balaur-os
+            chown -R balaur /home/balaur/balaur-os
+            su balaur -c "cd ~/balaur-os && ./check"
+          '
