@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks mail: the tell tool (./run) and the hooks (./deliver), in a throwaway balaur folder.
+# Checks mail: the tell tool (./run) and the hooks (./deliver, ./parent), in a throwaway balaur folder.
 # Each case sends or delivers and compares what landed in the inboxes and what the hook
 # answered. Needs sh, jq and flock; the last cases need tmux and are skipped without it:
 #   ~/balaur-os/extensions/mail/check
@@ -141,6 +141,17 @@ if command -v tmux > /dev/null 2>&1; then
 	same "a balaur that waits on its channel is rung" "$(cat "$dir/rung" 2> /dev/null)" rung
 	hook "$head" PostToolUse > /dev/null
 	same "the count goes when the mail is handed over" "$(left)" "[check] "
+	# Who started a sub-agent, in its own row.
+	pane=$(tmux display-message -p -t check '#{pane_id}')
+	started() { jq -n --arg log "$1" '{hook_event_name: "SessionStart", session_id: $log}' | TMUX_PANE=${2-$pane} ./parent; }
+	same "a sub-agent's row says who started it, and the hook prints nothing" "$(started "$box/sub1.jsonl")$(left)" "[check] of head "
+	echo boss > "$box/sub1.parent"
+	same "the balaur its file names, when there is one" "$(started "$box/sub1.jsonl")$(left)" "[check] of boss "
+	rm "$box/sub1.parent"
+	same "the head has no parent to show" "$(started "$head")$(left)" "[check] "
+	started "$box/sub1.jsonl"
+	same "nor has a balaur with another log" "$(started /tmp/x.jsonl)$(left)" "[check] "
+	same "outside tmux the hook does nothing" "$(started "$box/sub1.jsonl" ''; echo $?)$(left)" "0[check] "
 	tmux source-file tmux.off.conf
 	same "tmux.off.conf gives the row back" "$(tmux show-options -gv status-left)" "[#{session_name}] "
 else

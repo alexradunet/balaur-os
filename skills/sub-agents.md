@@ -77,6 +77,9 @@ then Ctrl+B then B to come back and tell me." (From another console it is `tmux 
 -t sub1`, and Ctrl+B then D to leave.) Never answer the child's question with `send-keys`: that would
 be you approving your own command. When the person is back, wait again.
 
+The top row of the child's screen says whose child it is: `[sub1] of head`. So the
+person sees who is asking before they answer.
+
 ## Stop one, clean up
 
     tmux kill-session -t sub1                        # stops the child
@@ -97,5 +100,6 @@ one child that started one of its own.
 
 Such a child is the parent of its own child, not you: before it starts `sub2` it runs
 `echo sub1 > ~/.balaur/agents/sub2.parent`, and it rings and waits on `mail-sub1`, its own
-name, where this page says `mail-head`. Tried with the file written by hand and a parent
+name, where this page says `mail-head`. The top row of `sub2` then reads `[sub2] of sub1`;
+without the file it reads `of head`. Tried with the file written by hand and a parent
 that was not the head; not tried with a child that did these steps itself.
