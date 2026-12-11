@@ -38,23 +38,25 @@ impl Session {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(err)?;
         }
-        if fresh && path.exists() {
+        // Two balaurs on one log (the console and an SSH login) would mix their messages.
+        let locked = || {
+            let file = OpenOptions::new().create(true).append(true).mode(0o600).open(path).map_err(err)?;
+            match file.try_lock() {
+                Ok(()) => Ok(file),
+                Err(_) => Err(format!("{} is in use by another balaur; only one at a time can write to a session", path.display())),
+            }
+        };
+        let mut file = locked()?;
+        // The lock comes first: a session another balaur is writing to is never moved aside.
+        if fresh && file.metadata().map_err(err)?.len() > 0 {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             fs::rename(path, path.with_extension(format!("{stamp}.jsonl"))).map_err(err)?;
+            file = locked()?;
         }
-        let mut session = Session {
-            path: path.to_path_buf(),
-            file: OpenOptions::new().create(true).append(true).mode(0o600).open(path).map_err(err)?,
-            messages: Vec::new(),
-            origins: Vec::new(),
-        };
-        // Two balaurs on one log (the console and an SSH login) would mix their messages.
-        if session.file.try_lock().is_err() {
-            return Err(format!("{} is in use by another balaur; only one at a time can write to a session", path.display()));
-        }
+        let mut session = Session { path: path.to_path_buf(), file, messages: Vec::new(), origins: Vec::new() };
         let bytes = fs::read(path).map_err(err)?;
         let mut origin = None;
         for line in bytes.split(|b| *b == b'\n') {
@@ -233,8 +235,11 @@ mod tests {
             let mut s = open(&path, false);
             assert_eq!(s.messages.len(), 1, "the torn line is skipped");
             s.push(json!({"role": "user", "content": "two"})).unwrap();
-            // The log is one balaur's at a time.
+            // The log is one balaur's at a time, and --new does not take it from the one writing.
+            let log = fs::read(&path).unwrap();
             assert!(Session::open(&path, false).is_err_and(|e| e.contains("in use")));
+            assert!(Session::open(&path, true).is_err_and(|e| e.contains("in use")));
+            assert_eq!(fs::read(&path).unwrap(), log, "the log was not moved aside");
         }
         let s = open(&path, false);
         assert_eq!(s.messages.len(), 2, "the message after the torn line is kept");

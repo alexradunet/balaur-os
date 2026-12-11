@@ -33,14 +33,14 @@ Ctrl+D quits; Ctrl+C stops the command that is running. Typed at the prompt, /yo
 every tool call without asking and gives root without a password (doas asks for it once);
 /yolo off and quitting end it. $ COMMAND runs COMMAND yourself, on the terminal (an editor
 works); $ alone is a shell, until you leave it. Inside tmux, what they left on the screen goes
-to the model with your next message. $ cd DIR moves the working folder, for you and for the
-model's commands. /compact replaces the history with a summary the model writes; it
+to the model with your next message. Each starts in the folder balaur was started in: a cd
+ends with its command. /compact replaces the history with a summary the model writes; it
 also runs by itself at 80% of the provider's context_window, when that is set.
 
 --session FILE keeps the session in FILE instead of ~/.balaur/session.jsonl. --task TEXT
-runs one task with no prompt and exits: 0 when the model finished, 1 on an error. The final
-reply is also written beside the session file (sub1.jsonl: sub1.answer). Together they start
-a sub-agent; see skills/sub-agents.md.
+runs one task with no prompt and exits: 0 when the model finished, 1 on an error or a reply
+that stopped early. The final reply is also written beside the session file (sub1.jsonl:
+sub1.answer). Together they start a sub-agent; see skills/sub-agents.md.
 
 --safe starts without the extensions in ~/.balaur/extensions (the ones balaur wrote itself),
 for when one of them is broken and blocks every tool call. The shipped ones still load.
@@ -61,23 +61,57 @@ choose with --provider NAME or write the name in ~/.config/balaur/provider.
 Environment: BALAUR_PROVIDER; BALAUR_MODEL and BALAUR_BASE_URL (override the provider's);
 BALAUR_REPO (~/balaur-os); BALAUR_HOME (~/.balaur).";
 
+/// The command line, read strictly: an argument balaur does not know is an error and never
+/// ignored. A sub-agent started with a misspelt `--session` must not write to another log.
+#[derive(Debug, Default, PartialEq)]
+struct Args {
+    help: bool,
+    new: bool,
+    safe: bool,
+    setup: bool,
+    providers: bool,
+    provider: Option<String>,
+    session: Option<String>,
+    task: Option<String>,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let mut value = || rest.next().cloned().ok_or(format!("{arg} needs a value after it; see balaur --help"));
+        match arg.as_str() {
+            "-h" | "--help" => out.help = true,
+            "--new" => out.new = true,
+            "--safe" => out.safe = true,
+            "--setup" => out.setup = true,
+            "--providers" => out.providers = true,
+            "--provider" => out.provider = Some(value()?),
+            "--session" => out.session = Some(value()?),
+            "--task" => out.task = Some(value()?),
+            _ => return Err(format!("unknown argument {arg}; see balaur --help")),
+        }
+    }
+    Ok(out)
+}
+
 fn main() {
     if let Err(e) = real_main() {
-        eprintln!("balaur: {e}");
+        // The error may quote a server's answer: its control characters are made harmless.
+        eprintln!("balaur: {}", console::clean(&e));
         std::process::exit(1);
     }
 }
 
 fn real_main() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "-h" || a == "--help") {
+    let args = parse(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    if args.help {
         println!("{USAGE}");
         return Ok(());
     }
-    let fresh = args.iter().any(|a| a == "--new");
     let home = std::env::var("HOME").map_err(|_| "HOME is not set")?;
     let config = format!("{home}/.config/balaur");
-    if args.iter().any(|a| a == "--providers") {
+    if args.providers {
         print!("{}", provider::describe(&config));
         return Ok(());
     }
@@ -88,46 +122,45 @@ fn real_main() -> Result<(), String> {
     // installed system they are root's copy; in a development checkout, the repository's.
     let shipped = if Path::new(SHIPPED).is_dir() { PathBuf::from(SHIPPED) } else { repo.join("extensions") };
     let mut ext_dirs = vec![shipped];
-    if !args.iter().any(|a| a == "--safe") {
+    if !args.safe {
         ext_dirs.push(state.join("extensions"));
     }
     // The folder may already be gone (deleted under a running shell): commands then run at home.
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(&home));
 
-    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
-    let arg = value("--provider");
     // A first run on the console asks how to reach a model instead of stopping with a message.
     let all = provider::profiles(&config);
-    let first_run = arg.is_none() && all.is_empty() && io::stdin().is_terminal();
-    let name = if first_run || args.iter().any(|a| a == "--setup") {
-        setup::run(&config)?
+    let first_run = args.provider.is_none() && all.is_empty() && io::stdin().is_terminal();
+    let name = if first_run || args.setup {
+        setup::run(&config, &mut setup::on_console)?
     } else {
-        provider::choose(arg, &config, &all, &provider::real_env)?
+        provider::choose(args.provider, &config, &all, &provider::real_env)?
     };
     let profile = provider::profile(&name, &config, &provider::real_env)?;
     if let Some(key_env) = &profile.key_env {
         let _ = tools::HIDDEN_ENV.set(key_env.clone());
     }
     let client = chat::Client::new(profile);
-    let log = value("--session").map(PathBuf::from).unwrap_or_else(|| state.join("session.jsonl"));
-    let session = session::Session::open(&log, fresh)?;
+    let log = args.session.map(PathBuf::from).unwrap_or_else(|| state.join("session.jsonl"));
+    let session = session::Session::open(&log, args.new)?;
     let resumed = !session.messages.is_empty();
     let mut agent = agent::Agent::new(client, session, SYSTEM, ext_dirs, cwd);
     let names: Vec<&str> = agent.exts.iter().map(|e| e.name.as_str()).collect();
-    println!(
+    let banner = format!(
         "balaur · {} via {} · {} session · extensions: {}",
         agent.client.profile.model,
         agent.client.profile.name,
         if resumed { "resumed" } else { "new" },
         if names.is_empty() { "none".to_string() } else { names.join(", ") }
     );
+    println!("{}", console::clean(&banner));
 
     // Said, not removed: the rule may belong to another balaur that is running in yolo.
     if agent::yolo_rule_present() {
         println!("[a yolo rule is in place: root needs no password. /yolo off removes it]");
     }
     // A sub-agent: one task, no prompt. The final reply also goes to a file beside the log.
-    if let Some(task) = value("--task") {
+    if let Some(task) = args.task {
         agent.start();
         let answer = agent.task(&task)?;
         let file = log.with_extension("answer");
@@ -159,7 +192,7 @@ fn real_main() -> Result<(), String> {
             "/yolo off" => agent.set_yolo(false),
             "/compact" => report(agent.compact()),
             t if t.starts_with('$') => agent.shell(t[1..].trim()),
-            _ => report(agent.user(&text)),
+            _ => report(agent.user(&text).map(drop)),
         }
     }
 }
@@ -167,5 +200,22 @@ fn real_main() -> Result<(), String> {
 fn report(r: Result<(), String>) {
     if let Err(e) = r {
         eprintln!("\x1b[31m[error: {}]\x1b[0m", console::clean(&e));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_is_read_strictly() {
+        let parse = |line: &str| parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(parse("").unwrap(), Args::default());
+        let sub = parse("--session sub1.jsonl --task go --safe --new").unwrap();
+        assert_eq!((sub.session.as_deref(), sub.task.as_deref(), sub.safe, sub.new), (Some("sub1.jsonl"), Some("go"), true, true));
+        // What follows a flag that takes a value is its value, whatever it looks like.
+        assert_eq!(parse("--task --new").unwrap(), Args { task: Some("--new".into()), ..Default::default() });
+        assert!(parse("--sesion sub1.jsonl").is_err_and(|e| e.contains("unknown argument --sesion")));
+        assert!(parse("stray").is_err() && parse("--provider").is_err_and(|e| e.contains("needs a value")));
     }
 }

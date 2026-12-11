@@ -21,7 +21,7 @@ const REASONING: [&str; 2] = ["reasoning_content", "reasoning"];
 
 /// Logged and sent in place of a reply with no text and no tool calls: some servers reject an
 /// empty assistant turn.
-const EMPTY: &str = "(empty reply)";
+pub const EMPTY: &str = "(empty reply)";
 
 /// What the person sees while a reply streams in.
 pub enum Event<'a> {
@@ -115,7 +115,8 @@ impl Client {
             }
         }
         let url = format!("{}/chat/completions", p.base_url);
-        let res = post(&self.http, &url, &headers, &body, p.idle_timeout, self.attempts).map_err(|e| match e {
+        let mut pause = |secs: f64| sleep(Duration::from_secs_f64(secs));
+        let res = post(&self.http, &url, &headers, &body, p.idle_timeout, self.attempts, &mut pause).map_err(|e| match e {
             Error::Status(s @ (401 | 403), e) if p.key.is_none() => {
                 Error::Status(s, format!("{e}\n(no API key was sent: put one in {})", p.key_file))
             }
@@ -258,6 +259,7 @@ pub fn short_id(seed: &str) -> String {
 /// minutes, on a 429 about quota or billing (waiting won't fix those), when a 500 repeats word
 /// for word (a fault in the server, not load), when the server stays silent twice, and when the
 /// address or the server's certificate is wrong (another try would fail the same way).
+/// `pause` waits between two tries (a parameter, so that the tests don't wait).
 fn post(
     http: &ureq::Agent,
     url: &str,
@@ -265,6 +267,7 @@ fn post(
     body: &str,
     idle: u64,
     attempts: u32,
+    pause: &mut dyn FnMut(f64),
 ) -> Result<ureq::http::Response<ureq::Body>, Error> {
     let (mut last_500, mut silences) = (None, 0);
     let attempts = attempts.max(1);
@@ -281,6 +284,11 @@ fn post(
                 // An error page can be long (a proxy's HTML): its start says what went wrong.
                 let said: String = res.into_body().read_to_string().unwrap_or_default().chars().take(2000).collect();
                 (Error::Status(status, format!("{url} answered {status}: {said}")), asked, false)
+            }
+            // Nothing took the connection in time: that is an address to check, not a server
+            // that is slow to answer.
+            Err(ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect)) => {
+                (Error::Unreachable(format!("could not reach {url}: nothing answered at that address")), None, false)
             }
             Err(ureq::Error::Timeout(_)) => {
                 silences += 1;
@@ -311,7 +319,7 @@ fn post(
         }
         let head = if status > 0 { format!("{url} answered {status}") } else { text.clone() };
         eprintln!("\n[{head}; retrying in {wait:.1}s]");
-        sleep(Duration::from_secs_f64(wait));
+        pause(wait);
         if status == 500 {
             last_500 = Some(text);
         }
@@ -579,6 +587,66 @@ fn merge(into: &mut Value, from: &Value) {
     }
 }
 
+/// A model server for one test, shared by the tests of this file, agent.rs and setup.rs.
+#[cfg(test)]
+pub mod fake {
+    use serde_json::{json, Value};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::thread::JoinHandle;
+
+    /// One answer of the server: the status, more header lines (each ending in \r\n), the body.
+    pub struct Answer(pub u16, pub &'static str, pub String);
+
+    /// A server that answers each request with the next of `replies` (a stream of events, with
+    /// status 200) and hands back the request bodies it was sent.
+    pub fn server(replies: Vec<String>) -> (String, JoinHandle<Vec<Value>>) {
+        answering(replies.into_iter().map(|r| Answer(200, "", r)).collect())
+    }
+
+    /// The same, with the status and headers of each answer chosen. It takes one connection
+    /// for each answer and then closes: a request too many finds nobody.
+    pub fn answering(answers: Vec<Answer>) -> (String, JoinHandle<Vec<Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let requests = std::thread::spawn(move || {
+            let answer = |Answer(status, headers, body): Answer| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                }
+                let mut sent = vec![0; length];
+                reader.read_exact(&mut sent).unwrap();
+                let head = format!("HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\nconnection: close\r\n{headers}");
+                write!(stream, "{head}content-length: {}\r\n\r\n{body}", body.len()).unwrap();
+                // A request without a body (GET /models) is kept as null.
+                serde_json::from_slice(&sent).unwrap_or(Value::Null)
+            };
+            answers.into_iter().map(answer).collect()
+        });
+        (url, requests)
+    }
+
+    /// One event of a streamed reply.
+    pub fn chunk(delta: Value, finish: &str) -> String {
+        format!("data: {}\n\n", json!({"choices": [{"delta": delta, "finish_reason": finish}]}))
+    }
+
+    /// One tool call, whole, for a `chunk`.
+    pub fn call(index: u64, name: &str, arguments: &str) -> Value {
+        json!({"index": index, "id": format!("call{index}"), "function": {"name": name, "arguments": arguments}})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,5 +845,77 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"
         assert!(context_full("the request exceeds the available context size"));
         assert!(context_full("This model's maximum context length is 32768 tokens"));
         assert!(!context_full("invalid tool schema"));
+    }
+
+    /// Posts to a server that gives `answers` in turn. How it ended (the status of an error,
+    /// 0 for one without a status) and how long each wait between two tries was.
+    fn tried(answers: Vec<fake::Answer>, attempts: u32) -> (Result<(), Error>, Vec<f64>) {
+        let (url, _) = fake::answering(answers);
+        let client = Client::new(test_profile("t", "m"));
+        let mut waits = Vec::new();
+        let end = post(&client.http, &format!("{url}/chat/completions"), &[], "{}", 300, attempts, &mut |secs| waits.push(secs));
+        (end.map(drop), waits)
+    }
+
+    #[test]
+    fn what_is_tried_again_how_long_it_waits_and_when_it_gives_up() {
+        use fake::Answer;
+        let busy = || Answer(503, "", "busy".into());
+        let whole = |waits: &[f64]| waits.iter().map(|w| w.floor()).collect::<Vec<_>>();
+
+        // The server says how long to wait, and the next try works.
+        let (end, waits) = tried(vec![Answer(429, "retry-after: 1.5\r\n", "slow down".into()), Answer(200, "", String::new())], 5);
+        assert!(end.is_ok() && waits == [1.5], "{waits:?}");
+        // It says nothing: 2, 4, 8, 16 s, each with under a second more, then the last answer stands.
+        let (end, waits) = tried(vec![busy(), busy(), busy(), busy(), busy()], 5);
+        assert!(matches!(end, Err(Error::Status(503, _))) && whole(&waits) == [2.0, 4.0, 8.0, 16.0], "{waits:?}");
+        // A request the server refuses is not sent again.
+        let (end, waits) = tried(vec![Answer(400, "", "no such tool".into())], 5);
+        assert!(matches!(end, Err(Error::Status(400, said)) if said.contains("no such tool")) && waits.is_empty());
+        // Nor is a 429 about money, which waiting does not fix.
+        let (end, waits) = tried(vec![Answer(429, "", "You exceeded your current quota".into())], 5);
+        assert!(matches!(end, Err(Error::Status(429, _))) && waits.is_empty());
+        // A 500 that repeats word for word is a fault, not load; one that changes is tried on.
+        let (end, waits) = tried(vec![Answer(500, "", "boom".into()), Answer(500, "", "boom".into())], 5);
+        assert!(matches!(end, Err(Error::Status(500, _))) && waits.len() == 1);
+        let (end, waits) = tried(vec![Answer(500, "", "a".into()), Answer(500, "", "b".into()), Answer(200, "", String::new())], 5);
+        assert!(end.is_ok() && waits.len() == 2);
+        // A server that asks for an hour is not waited for.
+        let (end, waits) = tried(vec![Answer(429, "retry-after: 3600\r\n", "later".into())], 5);
+        assert!(matches!(end, Err(Error::Status(429, said)) if said.contains("wait 3600 s")) && waits.is_empty());
+        // Nobody at the address: tried again, then said as it is.
+        let (end, waits) = tried(vec![], 2);
+        assert!(matches!(end, Err(Error::Unreachable(_))) && waits.len() == 1, "{waits:?}");
+    }
+
+    #[test]
+    fn a_server_that_stays_silent_twice_is_given_up_on() {
+        // It takes each connection and never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let held: Vec<_> = listener.incoming().take(2).collect();
+            std::thread::sleep(Duration::from_secs(5));
+            drop(held);
+        });
+        let mut profile = test_profile("t", "m");
+        profile.idle_timeout = 1;
+        let mut waits = Vec::new();
+        let end = post(&Client::new(profile).http, &url, &[], "{}", 1, 5, &mut |secs| waits.push(secs));
+        assert!(matches!(end, Err(Error::Silent(said)) if said.contains("idle_timeout")) && waits.len() == 1, "{waits:?}");
+    }
+
+    #[test]
+    fn a_refusal_says_what_is_missing() {
+        let send = |answer: fake::Answer| {
+            let (url, _) = fake::answering(vec![answer]);
+            let mut profile = test_profile("t", "m");
+            profile.base_url = url;
+            Client::new(profile).send("S", &[], &[], &mut |_| {}).err().unwrap().to_string()
+        };
+        let said = send(fake::Answer(401, "", "unauthorized".into()));
+        assert!(said.contains("answered 401: unauthorized") && said.contains("no API key was sent"), "{said}");
+        let said = send(fake::Answer(400, "", "This model's maximum context length is 4096 tokens".into()));
+        assert!(said.contains("balaur --new"), "{said}");
     }
 }

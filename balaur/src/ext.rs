@@ -11,8 +11,12 @@
 //! on stdin; exit 0 is success, with an optional JSON object on stdout; exit 2 blocks, with the
 //! reason on stderr; any other exit is a non-blocking error. One rule is stricter (from pi):
 //! a PreToolUse hook that crashes or times out blocks the call. Safety fails closed.
+//! Stop runs at every end of a turn, and says how it ended in `reason`: "stop" when the model
+//! finished (only then can a block send it back to work), "error", "not_sent", or the reason a
+//! reply stopped early.
 //! skills/extensions.md is the contract as an extension's author reads it; keep the two in step.
 
+use crate::console::clean;
 use crate::tools::{self, run, End};
 use serde_json::Value;
 use std::fs;
@@ -197,7 +201,7 @@ pub fn run_hooks(exts: &[Ext], event: &str, tool: Option<&str>, payload: &Value)
                         if fail_closed {
                             decide(&mut out, "deny", format!("{who} {what} (a failing permission hook blocks the call; if one blocks every call, quit and start `balaur --safe`)"));
                         } else {
-                            eprintln!("[{who} {what}]");
+                            eprintln!("[{}]", clean(&format!("{who} {what}")));
                         }
                     }
                 }
@@ -325,6 +329,11 @@ mod tests {
         assert!(one("text2", "PostToolUse", "echo ignored").context.is_empty());
         // Outside PreToolUse a failing hook is reported and ignored.
         assert!(one("fail", "Stop", "exit 1").block.is_none());
+        // A PreToolUse hook that does not end in time refuses the call, like one that crashes.
+        let slow = base.join("slow");
+        ext_with(&slow, "x", &[("hooks.json", r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"sleep 5","timeout":1}]}]}}"#)]);
+        let o = run_hooks(&scan(&[slow], &mut Vec::new()), "PreToolUse", Some("sh"), &json!({}));
+        assert!(o.decision.as_deref() == Some("deny") && o.reason.contains("timed out"), "{o:?}");
         let _ = fs::remove_dir_all(&base);
     }
 
