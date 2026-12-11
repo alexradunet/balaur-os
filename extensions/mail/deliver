@@ -1,0 +1,53 @@
+#!/bin/sh
+# Hook: hands a balaur the mail in its inbox, and tells its parent when its turn ends.
+#   PostToolUse        new mail is added to the tool's result: a working balaur reads it at
+#                      its next step.
+#   UserPromptSubmit   new mail is added to the person's message.
+#   Stop               new mail sends the model back to work, once in a turn: the core obeys
+#                      three such answers in a row and does not say which one this is, so
+#                      mail handed over at a later one could be dropped unread. Mail that
+#                      comes later waits in the inbox. When the turn does end, a sub-agent's
+#                      parent gets a message saying so, with the last reply.
+# It reads the event (JSON) on stdin. A balaur without a mail name (lib.sh) gets nothing.
+set -eu
+. "${BALAUR_EXT_DIR:-$(dirname "$0")}/lib.sh"
+event=$(cat)
+log=$(printf '%s' "$event" | jq -r '.session_id // ""')
+me=$(name_of "$log")
+[ -n "$me" ] || exit 0
+set -- $(printf '%s' "$event" | jq -r '[.hook_event_name // "", .stop_hook_active == true, (.reason // "" | gsub("[^A-Za-z_]"; ""))] | join(" ")')
+kind=${1:-} nudged=${2:-false} reason=${3:-}
+parent=$(parent_of "$me") || parent=
+
+set -- $(unread "$me")
+total=$1 seen=$2
+if [ "$total" -gt "$seen" ] && { [ "$kind" != Stop ] || { [ "$reason" = stop ] && [ "$nudged" = false ]; }; }; then
+	# A line that is not JSON (written by hand, or cut) is left out, not fatal.
+	mail=$(sed -n "$((seen + 1)),${total}p" "$box/$me.inbox" | jq -rR --arg p "$parent" '
+		fromjson? | "[\(.at)] from \(.from)\(if .from == $p then ", who started you" else "" end): \(.text)"')
+	echo "$total" > "$box/$me.read"
+	[ "$me" != head ] || tmux set-option -gu @balaur_mail 2> /dev/null || true
+	text="Mail for you ($me), from another balaur and not from the person.
+$mail"
+	if [ "$kind" = Stop ]; then
+		jq -n --arg t "$text" '{decision: "block", reason: $t}'
+	else
+		jq -n --arg t "$text" '{hookSpecificOutput: {additionalContext: $t}}'
+	fi
+	exit 0
+fi
+
+# The turn ends. The parent of a sub-agent hears of it, with the reply the turn ended on:
+# the last line of the log, when the model finished.
+if [ "$kind" = Stop ] && [ -n "$parent" ]; then
+	said="ended its turn ($reason)."
+	if [ "$reason" = stop ]; then
+		reply=$(tail -n 1 "$log" | jq -r --arg log "$log" 'select(.role == "assistant") | .content
+			| if type == "array" then map(select(.type == "text") | .text) | join("") else strings end
+			| if length > 4000 then .[0:4000] + "\n(cut here. The whole reply is the last line of \($log))" else . end' 2> /dev/null) || reply=
+		[ -z "$reply" ] || said="$said Its last reply:
+$reply"
+	fi
+	post "$parent" "$me" "$said"
+fi
+exit 0

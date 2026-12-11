@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "./deliver", "timeout": 5 }] }],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "./deliver", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "./deliver", "timeout": 5 }] }]
+  }
+}

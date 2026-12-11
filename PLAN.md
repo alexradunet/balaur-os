@@ -9,8 +9,8 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console, inside tmux, started at boot; nine shipped extensions (`permission-gate`,
-`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`, `head`) and ten skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
+line-based chat on the plain Linux console, inside tmux, started at boot; ten shipped extensions (`permission-gate`,
+`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`, `head`, `mail`) and ten skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
@@ -121,7 +121,8 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | `look` | Markdown, colours and marks in the chat | The shipped renderer, in shell, jq and awk: headings, bold, code, lists and quotes are styled line by line; a table stays as typed. Settings in `look.conf`; a copy under another name in `~/.balaur/extensions` draws in its place | Built |
 | Sending a change out | A change of the repository reaches its git host: a pull request the person opens, or a push straight to `main`, as they choose each time | The `git` skill, and plain git over ssh through `sh`: no tool of its own, no token, no provider. The branch is pushed and the person opens and merges the request by hand; or the commits go to `main`, never forced, and the gate asks about a push that names `main`. The skill also covers the ssh key and bringing `main` even afterwards | Built (a skill) |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill; the core's only tmux code reads back what a `$` command printed (`tmux.rs`) | Built |
-| Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), a task that did not finish exits 1, and `tmux wait-for` tells the parent it is done. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
+| Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), a task that did not finish exits 1, and the parent waits on a tmux channel. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
+| `mail` | A parent steers a working sub-agent and hears from it | A shipped extension in shell and jq. `tell` adds a line to the receiver's inbox, a file; hooks hand it over with the next tool result, the person's next message, or once as a turn ends. A parent gets a sub-agent's last reply when its turn ends. Nothing wakes a balaur at its prompt: tmux's first row counts the head's waiting mail | Built |
 
 | Need | Choice | Why not the alternative |
 | --- | --- | --- |
@@ -267,9 +268,7 @@ three direct dependencies.
 - [ ] **A firewall.** Worth its package the day a second service listens.
 - [x] **balaur as a part of the system** (Dec 11, 2026): a head that starts at boot and stays. What was left out is in ROADMAP.md.
 - [x] **One account**, for now: you and the agent are the same user, and root takes your password each time. A second user for the agent's commands would put a real boundary around your home, but a short doas list is hardly possible (even "may run apk" equals root). The sandbox above is the cheaper next step.
-- [x] **Terminals:** tmux, not our own. It already is the process that holds a terminal and the protocol to reattach, and it fits "one process per call" because the long-lived part is tmux's own server.
 - [x] **Licence:** MIT.
-- [x] **`screen`:** postponed. The kernel console carries v0; ROADMAP.md says what would start it.
 
 ## Reviews
 
@@ -277,6 +276,4 @@ An adversarial review of the whole repository (Dec 9, 2026) found the code bette
 this document: the earlier plan described a narrow doas list, enforced asking, a pinned
 kernel and A/B binaries, and none of them was true of the installed system. This
 rewrite states what holds, and the same change set made the missing parts true where
-that was cheap (no `persist`, no preset password, root-owned shipped extensions, a kept
-previous build, job control in the `sh` tool, a prompt that shows what runs). Earlier
-review notes are in the git history.
+that was cheap. That list and earlier review notes are in the git history.

@@ -1,0 +1,32 @@
+#!/bin/sh
+# tell: puts a message in another balaur's inbox and rings its tmux channel (mail-NAME), for
+# a balaur that waits there (skills/sub-agents.md). The receiver's hooks (./deliver) hand the
+# message to its model. Nothing is typed into the receiver's terminal.
+set -eu
+. "${BALAUR_EXT_DIR:-$(dirname "$0")}/lib.sh"
+input=$(cat)
+fail() { echo "tell: $*" >&2; exit 1; }
+
+me=$(name_of "${BALAUR_SESSION:-}")
+[ -n "$me" ] || fail "this balaur has no mail name. Its session log must be $home/session.jsonl (the head) or $box/NAME.jsonl (a sub-agent; NAME of letters, digits, _ and -)"
+to=$(printf '%s' "$input" | jq -r '.to | strings')
+text=$(printf '%s' "$input" | jq -r '.text | strings')
+[ -n "$text" ] || fail "give text, the message"
+if [ "$to" = parent ]; then
+	to=$(parent_of "$me") || fail "you are the head: no balaur started you. Name a sub-agent in to"
+fi
+known() { echo head; ls "$box" 2> /dev/null | sed -n 's/^\([A-Za-z0-9_-]*\)\.jsonl$/\1/p' | grep -vx head; }
+valid "$to" || fail "give to: parent, or one of: $(known | tr '\n' ' ')"
+[ "$to" != "$me" ] || fail "$to is you"
+[ "$to" = head ] || [ -f "$box/$to.jsonl" ] ||
+	fail "no balaur is named $to (there is no $box/$to.jsonl). There are: $(known | tr '\n' ' ')"
+
+post "$to" "$me" "$text"
+tmux wait-for -S "mail-$to" 2> /dev/null || true
+echo "sent to $to, from $me"
+# A running balaur holds a lock on its session log. Nobody on the log: nobody reads the mail.
+log=$box/$to.jsonl
+[ "$to" != head ] || log=$home/session.jsonl
+if [ ! -f "$log" ] || flock -n "$log" true 2> /dev/null; then
+	echo "$to is not running now. It gets this when it is started again on its session ($log)."
+fi

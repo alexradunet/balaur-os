@@ -16,7 +16,7 @@ rule, a part is built when something real fails without it, not before. The term
 | A read-only level: every `sh` command under bubblewrap with `/` mounted read-only | Later | The person wants balaur to look without changing anything, for real; a level the gate alone enforces would only be advice. Check first that Alpine's kernel lets a normal user do it *(unverified)* |
 | A status line drawn by balaur itself (a scroll region, as APT's progress bar does) | Only if needed | The person wants the `hints` row where tmux is not running, such as in an SSH login. It is a core change to `show`, and the region must be set again after each resize and each full-screen program |
 | A headless mode: balaur's events as JSON lines on stdout and prompts on stdin, for a front end that is its own program | Later | A real second front end (`screen`, or another program that drives balaur). The renderer's events (PLAN.md) are the start of its vocabulary. Open: how the question stays the core's when another program owns the terminal *(unverified)* |
-| Named values from extensions in the tmux status rows, placed and coloured by one settings file | Only if needed | A second extension that wants room in a status row; `hints` does it for itself today with `@balaur_busy`, `@balaur_model` and `@balaur_ctx` |
+| Named values from extensions in the tmux status rows, placed and coloured by one settings file | Only if needed | A third extension that wants room in a status row. Two share the rows today, each with its own options: `hints` has the second row and the right of the first (`@balaur_busy`, `@balaur_model`, `@balaur_ctx`), `mail` the left of the first (`@balaur_mail`) |
 | A line editor at balaur's prompt: earlier prompts with the up arrow, a message of several lines, lists picked with the arrow keys | Only if needed | The person misses one of them in use. The prompt is the terminal's own line input today, and `/resume` and `/model` take a number. It means the core reads keys one by one and moves the cursor on its input line |
 | The model chosen with `/model` kept after balaur is quit, or with the conversation it was chosen in | Only if needed | The person changes to the same model after every start. Today the provider files decide at the start; `echo NAME > ~/.config/balaur/provider` makes one the default |
 | A seed for hands-off VM installs (tiny-cloud `cidata`) | Later | Installing the VM often enough to mind the typing |
@@ -145,7 +145,15 @@ Not in v0. Once graphics become a real need: libghostty-vt stores images and the
 
 ## Sub-agents: what is left (planned)
 
-Sub-agents are built and tried (PLAN.md, the `sub-agents` skill).
+Sub-agents are built and tried (PLAN.md, the `sub-agents` skill), and so is mail between
+a parent and its children (the `mail` extension). How a parent that waits at its prompt
+hears from a child was put to the person on Dec 11, 2026:
+
+| Option | For | Against | Verdict |
+| --- | --- | --- | --- |
+| Mail waits: the parent gets it with its next tool result or the person's next message, and a row counts it | An extension alone. A parent that wants to hear at once stays in its turn and waits on a tmux channel | A parent at its prompt never speaks up by itself | **Chosen**, and built |
+| The core's prompt also listens to the inbox, and mail starts a turn | The parent acts on a child's end while the person does something else or is away | A core change. Turns start with nobody watching, behind the gate alone, and two balaurs can wake each other without end, so it needs a cap | Only if needed: mail sat unread while the person needed the parent to act on it |
+| The child types into the parent's prompt (`tmux send-keys`) | An extension alone, and the parent wakes at once | The text counts as the person's: it mixes with a line they are typing, lands in a `$` program, and can answer a question | No |
 
 If plain `tmux` commands prove error-prone in transcripts, wrap the five that matter in
 an extension's tools. Tool names may hold only letters, digits, `_` and `-`, so
