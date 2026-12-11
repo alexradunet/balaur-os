@@ -8,20 +8,20 @@
 # setup-alpine brings the network up, downloads this file and runs it as an answer file
 # (answer files are shell scripts). This script does the whole install and exits, so
 # setup-alpine's own questions never come. Once the network is up, `sh install.sh` works too.
-# The network is wired (DHCP) only: on a machine with Wi-Fi alone, share a phone's connection
-# over a USB cable, which shows up as a wired interface.
 # setup-alpine -f brings the network up by itself only when it is not up yet, by picking the
-# first wired interface with a link (`setup-interfaces -ar`). A phone's interface can appear
-# late and lose to another one, so with a phone run `setup-interfaces` first (the README says how).
+# first interface with a link (`setup-interfaces -ar`). For Wi-Fi, or a phone's USB tethering
+# (its interface can appear late and lose to another one), run `setup-interfaces` first and
+# pick the interface (the README says how): the installer keeps the network it finds set up.
 #
 # It asks three things: which disk to erase (Enter accepts the one it found), a password for
 # the user balaur, and a rescue password for root. Everything that can fail (network, packages, balaur's source) happens
 # before the disk is touched: the erase is the last step.
 #
 # Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror over https, bash git rust cargo
-# build-base jq tmux etckeeper docs mandoc-apropos, one admin user balaur (wheel; doas asks for the password every
+# build-base jq tmux etckeeper docs mandoc-apropos (and iw wpa_supplicant on a machine with
+# Wi-Fi), one admin user balaur (wheel; doas asks for the password every
 # time), root with the rescue password (console only) or locked, /etc under git (etckeeper),
-# balaur's source in ~balaur/balaur-os, its extensions and skills in
+# balaur's source in ~balaur/balaur-os and its crates in ~balaur/.cargo, its extensions and skills in
 # /usr/local/share/balaur (root's copy: see install/balaur-ship), a `balaur` command
 # that builds the agent the first time it runs (install/balaur), and /etc/profile.d/balaur.sh,
 # which starts balaur in tmux at the balaur user's login on tty1 and the serial console.
@@ -138,13 +138,20 @@ b_main() {
 	rc-service --quiet hostname restart || true
 	setup-devd -C mdev
 
-	b_say "Network (DHCP on every wired interface)"
+	b_say "Network (DHCP)"
 	# setup-alpine -f brought the network up to fetch this file, and its DHCP client may still
 	# be waiting for a lease (a netcup VPS, a laptop on USB tethering). Restarting the network
 	# then fails ("Call to flock failed") and, under set -e, stopped the install while the lease
 	# arrived seconds later. So the network is never restarted here: the config is written, and
 	# the script waits for the lease that is already coming.
-	setup-interfaces -a || true
+	# A config that names an interface is kept: the person chose it with setup-interfaces (a
+	# Wi-Fi network, a phone), or setup-alpine -f did. `setup-interfaces -a` would replace it
+	# with the first interface that has a link. It is the one written here otherwise.
+	if grep -v '^iface lo ' /etc/network/interfaces 2> /dev/null | grep -q '^iface '; then
+		echo "Keeping /etc/network/interfaces as it is set up."
+	else
+		setup-interfaces -a || true
+	fi
 	b_waited=0
 	while [ "$b_waited" -lt 120 ]; do
 		if ip route | grep -q '^default ' && wget -q -T 5 -O /dev/null "$BALAUR_SOURCE" 2>/dev/null; then break; fi
@@ -225,6 +232,13 @@ b_main() {
 	# manual page of every installed package, now and later (extensions/manuals);
 	# mandoc-apropos keeps the index for `man -k` and rebuilds it after every apk run.
 	apk add bash git rust cargo build-base jq tmux etckeeper docs mandoc-apropos
+	# With Wi-Fi, the two tools Alpine's setup-interfaces installs when it is asked for a Wi-Fi
+	# network, here while the network is up: on the installed system, `doas setup-interfaces`
+	# then connects to Wi-Fi with no network to fetch them from. setup-disk adds the chip's
+	# firmware and wireless-regdb by itself.
+	if [ -n "$(ls -d /sys/class/net/*/phy80211 2> /dev/null)" ]; then
+		apk add iw wpa_supplicant
+	fi
 
 	b_say "balaur: its source now, built on the disk the first time it runs"
 	# Only the source is fetched here (half a megabyte). Building it now would compile in the
@@ -233,7 +247,15 @@ b_main() {
 	rm -rf /home/balaur/balaur-os
 	git clone --quiet ${BALAUR_REF:+--branch "$BALAUR_REF"} "$BALAUR_SOURCE" /home/balaur/balaur-os \
 		|| b_die "could not fetch balaur's source from $BALAUR_SOURCE (nothing was erased)"
-	chown -R balaur:"$(id -gn balaur)" /home/balaur/balaur-os
+	# The crates it builds from, fetched now, so that the first build on the disk needs no
+	# network: after a reboot the network may not be up yet (a phone's tethering is off
+	# again, Wi-Fi not set up). For its one target only, and without the unpacked copies
+	# (registry/src), which cargo makes again from the downloaded files: about 20 MB, not 200.
+	CARGO_HOME=/home/balaur/.cargo cargo fetch --locked --target x86_64-alpine-linux-musl \
+		--manifest-path /home/balaur/balaur-os/balaur/Cargo.toml \
+		|| b_die "could not fetch the crates balaur is built from (nothing was erased)"
+	rm -rf /home/balaur/.cargo/registry/src
+	chown -R balaur:"$(id -gn balaur)" /home/balaur/balaur-os /home/balaur/.cargo
 	# The command, and root's copy of the extensions and skills (the permission gate among
 	# them), which the agent can read but not change. Like the home folder, files outside
 	# /etc reach the disk only through `lbu add`.

@@ -20,8 +20,8 @@ a shell on your machine: read "What to know before you install" first.
 
 ## Install
 
-On a PC or a virtual machine with a wired network (or a phone sharing its connection
-over USB), boot the Alpine **standard** x86_64 ISO from
+On a PC or a virtual machine with a wired network, Wi-Fi, or a phone sharing its
+connection over USB, boot the Alpine **standard** x86_64 ISO from
 [alpinelinux.org/downloads](https://alpinelinux.org/downloads/). Check the download
 first against the `.sha256` file published beside it:
 
@@ -31,15 +31,22 @@ Log in as `root` (no password) and type one line:
 
     setup-alpine -f https://raw.githubusercontent.com/alexradunet/balaur-os/main/install/install.sh
 
-**Sharing a phone's connection over USB?** Plug the phone in and turn on USB tethering
-first, then run `ip link` and check that its interface is listed (`usb0` or `enx...`; wait
-a few seconds and run it again if not). Run `setup-interfaces`, pick that interface and
-answer `dhcp`. With the network up, the line above skips its own automatic network step,
-which picks the first interface it sees and can pick one that is not the phone.
+**On Wi-Fi, or sharing a phone's connection over USB?** Run `setup-interfaces` first.
+For Wi-Fi, pick `wlan0`: it lists the networks and asks for the password. For a phone,
+plug it in and turn on USB tethering, then run `ip link` and check that its interface is
+listed (`usb0` or `enx...`; wait a few seconds and run it again if not), and pick that.
+Answer `dhcp` for the address. With the network up, the line above skips its own
+automatic network step, which picks the first interface it sees, and the installer keeps
+what you chose.
 
 It asks which disk to **erase**, a password for the user `balaur`, and a rescue
 password for root (keep that one on paper), then installs and tells you to reboot. Then log in as `balaur`: balaur runs since boot, and on the main console and the serial console your login joins it. Ctrl+D logs you out and leaves it running (tty2 gives a plain shell). The first start builds
-the agent (about a minute on four cores) and asks for your model server.
+the agent (about a minute on four cores, with no network: the installer fetched what it
+needs) and asks for your model server.
+
+**No network after the reboot?** (A phone's tethering is off again, or Wi-Fi was not set
+up.) balaur says so and offers `n`, which runs `doas setup-interfaces -r` to connect, and
+`s`, a shell. A plain shell is always on tty2 (Ctrl+Alt+F2).
 
 The script is short; read [install/install.sh](install/install.sh) before running it.
 It was tried on a 4 GB virtual machine; less memory is untested.
@@ -59,7 +66,7 @@ It was tried on a 4 GB virtual machine; less memory is untested.
 - **There is no undo for the whole machine.** The previous build of balaur is kept,
   older packages stay in a cache, and `/etc` is under git, but if the system breaks badly, the way back is the
   Alpine USB stick and a reinstall. Keep a copy of what matters in your home folder.
-- It is wired network only for now, and nothing is tested on real hardware beyond what
+- Nothing is tested on real hardware beyond what
   [SOURCES.md](SOURCES.md) records.
 
 ## Develop

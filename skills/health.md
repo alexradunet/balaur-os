@@ -45,6 +45,14 @@ unless the person asked for the whole picture.
 - `ip addr show` and `ip route` show the addresses and the default route. This is
   BusyBox `ip`: it has no `-br`.
 - `rc-service ntpd status` says whether the clock is being kept.
+- To connect, the person runs `doas setup-interfaces -r`, Alpine's own tool: it asks
+  which interface (`ip link` lists them; `wlan0` is Wi-Fi, a phone's USB tethering is
+  often `usb0`), and for Wi-Fi it scans and asks for the network and its password, which
+  it keeps in `/etc/wpa_supplicant/wpa_supplicant.conf`. It is interactive: the person
+  types the password there, never you. Answer `dhcp` for the address. (Joining Wi-Fi this
+  way was done by the person on a laptop, through `setup-alpine`; `-r` alone is not tried.)
+- An interface that appeared after boot (a phone's tethering turned on later) and is in
+  `/etc/network/interfaces` comes up with `doas ifup usb0`. Not tried on a phone yet.
 
 ## Packages
 

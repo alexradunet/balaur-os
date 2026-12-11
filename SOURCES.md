@@ -4,6 +4,13 @@ Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, n
 first. An *(unverified)* marker in those files is removed only when its source is listed
 here. "Development VM" means the claim was tried on the installed system, not only read.
 
+## Wi-Fi, and a first boot with no network, Dec 11, 2026
+
+- The person's laptop, Wi-Fi only, installed over a phone's USB tethering: after the reboot the head's first build stopped with "Could not resolve host: index.crates.io (Could not contact DNS servers)", the head ended, and tty1 went back to the login prompt. On tty2 the person ran `setup-alpine` and joined Wi-Fi with it
+- alpine-conf source (https://github.com/alpinelinux/alpine-conf , mirror of gitlab.alpinelinux.org, read Dec 11, 2026, commit 88e9859): `setup-interfaces` joins Wi-Fi when the chosen interface has `phy80211`: it runs `apk add iw wpa_supplicant`, scans with `iw dev <if> scan`, asks the network and its key, writes `/etc/wpa_supplicant/wpa_supplicant.conf` (umask 077) and adds `wpa_supplicant` to the boot runlevel. `setup-interfaces -a` writes only the first interface with a link. `setup-disk` installs `linux-firmware-*` for every loaded module that names firmware, and `wireless-regdb` when a wireless interface exists. `setup-alpine -f <URL>` runs `setup-interfaces -ar` only when `networking` is not started
+- This container (rustup's cargo, not Alpine's): `cargo fetch --locked --target x86_64-unknown-linux-musl` downloaded 39 crates, 15 MB in `registry/cache` and 101 MB unpacked in `registry/src`; without a target, 208 MB in all (windows-sys among them). With `registry/src` deleted and every proxy pointed at a closed port, `cargo build --release --locked` built balaur without touching the network. The installer's `cargo fetch` with Alpine's cargo and target is not yet tried in the VM
+- `install/check`, stand-ins for `ip`, `doas`, the shell and cargo: the head's questions after a failed build and before the first model server with no network (Enter, `n`, `s`, `q`, the end of the input)
+
 ## Who started a sub-agent, in its own row, Dec 11, 2026
 
 - The person asked for a sub-agent's screen to show its parent. `mail` already works out the parent (`parent_of` in `lib.sh`) and owns the left of the first row, so a `SessionStart` hook of `mail` notes it on the pane (`@balaur_parent`) and the row shows it. The core did not change. The other way considered was a window name given in the skill's start line (`-n 'of head'`): no code, and only as right as what the model types each time
