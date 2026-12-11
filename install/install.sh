@@ -136,14 +136,20 @@ b_main() {
 	setup-devd -C mdev
 
 	b_say "Network (DHCP on every wired interface)"
-	# setup-alpine -f brought the network up to fetch this file. Restarting it then failed on a
-	# netcup VPS, whose DHCP server answers slowly ("Call to flock failed", then no DNS). So the
-	# network restarts only when it has no default route; the file is written either way.
-	if ip route | grep -q '^default '; then
-		setup-interfaces -a
-	else
-		setup-interfaces -a -r
-	fi
+	# setup-alpine -f brought the network up to fetch this file, and its DHCP client may still
+	# be waiting for a lease (a netcup VPS, a laptop on USB tethering). Restarting the network
+	# then fails ("Call to flock failed") and, under set -e, stopped the install while the lease
+	# arrived seconds later. So the network is never restarted here: the config is written, and
+	# the script waits for the lease that is already coming.
+	setup-interfaces -a || true
+	b_waited=0
+	while [ "$b_waited" -lt 120 ]; do
+		if ip route | grep -q '^default ' && wget -q -T 5 -O /dev/null "$BALAUR_SOURCE" 2>/dev/null; then break; fi
+		[ "$b_waited" = 0 ] && echo "Waiting for the network (a phone's USB tethering can take a minute)..."
+		sleep 3
+		b_waited=$((b_waited + 3))
+	done
+	ip route | grep -q '^default ' || b_die "no network after 2 minutes: check the cable or the phone's USB tethering and run the line again (nothing was erased)"
 	rc-update --quiet add networking boot
 	# The same line setup-alpine writes.
 	sed -i "s/^127\.0\.0\.1.*/127.0.0.1\tbalaur.localdomain balaur localhost.localdomain localhost/" /etc/hosts
