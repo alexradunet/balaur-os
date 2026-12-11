@@ -103,6 +103,7 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 ## Terminals
 
 - **Sub-agent** — another agent the main one delegates to. Here, usually another balaur process with its own task and a fresh context; Claude Code or Codex only if balaur has installed them.
+- **Inbox (mail between balaurs)** — a file that holds the messages for one balaur, one on each line. Another balaur adds a line with the `tell` tool; the receiver's hooks hand the new lines to its model with its next tool result. Nothing is typed into a terminal, so a message can never answer a question meant for the person.
 - **PTY and holder** — a PTY is the kernel's fake terminal a program runs in; a holder is a tiny process that keeps it open, so terminals survive a balaur restart.
 - **tmux** — a terminal multiplexer: a small server that owns terminals (PTYs) and keeps the programs in them running whether or not anyone is looking. Short commands talk to the server: start a session, type keys into it, print its screen. You can attach to a session to watch or type, and detach again (Ctrl+B, then D) without stopping it.
 - **Subprocess vs PTY** — a subprocess runs one command and ends, so its output and exit code are exact. A PTY keeps an interactive program running (a shell, an editor, another agent); knowing when a command inside it has finished takes guesswork, which is why balaur's `sh` tool uses subprocesses.
