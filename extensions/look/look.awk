@@ -70,6 +70,19 @@ function bolds(s, base,    out) {
 	return out s
 }
 
+# The first n characters of s. BusyBox awk counts bytes, so a cut can land inside a UTF-8
+# character: the bytes of it already taken are let go, and no half character is printed.
+function cut(s, n,    t, c) {
+	t = substr(s, 1, n)
+	c = substr(s, n + 1, 1)
+	if (c >= "\200" && c < "\300") {
+		while ((c = substr(t, length(t))) >= "\200" && c < "\300")
+			t = substr(t, 1, length(t) - 1)
+		t = substr(t, 1, length(t) - 1)
+	}
+	return t
+}
+
 function say(line) {
 	print line
 	fflush()
@@ -80,7 +93,7 @@ function finish(    i, mark) {
 	if (kind == "call") {
 		mark = in_style("call", text["call_mark"] " " tool, "")
 		if (lines == 1)
-			say(mark " " (length(held[1]) > 160 ? substr(held[1], 1, 160) " …" : held[1]))
+			say(mark " " (length(held[1]) > 160 ? cut(held[1], 160) " …" : held[1]))
 		else {
 			say(mark)
 			for (i = 1; i <= lines; i++)
@@ -111,7 +124,7 @@ kind == "call" { held[++lines] = $0; next }
 
 kind == "result" {
 	if (++lines <= text["result_lines"] + 0)
-		say(in_style(paint, "  " substr($0, 1, 160), ""))
+		say(in_style(paint, "  " cut($0, 160), ""))
 	next
 }
 

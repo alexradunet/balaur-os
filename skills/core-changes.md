@@ -51,7 +51,7 @@ then `sed -n` that range. Each file starts with a `//!` comment that says what i
 4. **Test.** Add a test for the new behaviour in the file's `#[cfg(test)] mod tests`,
    then run them all:
 
-       cd ~/balaur-os/balaur && cargo test --locked 2>&1 | tail -20
+       cd ~/balaur-os && ./check 2>&1 | tail -30
 
 5. **Commit** one logical change, with a message as AGENTS.md's "Commits" section says.
    If git answers `Author identity unknown`, ask the person for a name and email and set

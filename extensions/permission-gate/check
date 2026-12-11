@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks the permission gate against ./cases: every line there is run through ./gate and the
 # answer compared with what the line says it must be. Run it after changing a pattern:
-#   ~/balaur-os/extensions/permission-gate/test
+#   ~/balaur-os/extensions/permission-gate/check
 # It needs only sh and jq, so it runs on the device. The home folder and the repository are
 # fixed here, so the table means the same wherever it runs.
 set -eu

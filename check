@@ -1,0 +1,69 @@
+#!/bin/sh
+# Runs every check of this repository, and exits 0 only when all of them pass:
+#   ./check
+# It is the one command to run after any change, on the development host, in the VM and on
+# an installed system. A part that cannot run where it is called is said and skipped: the
+# Rust tests need cargo (the VM and the device have it; the host does not), the tmux ones
+# need tmux, and install/verify needs an installed system.
+set -u
+cd "$(dirname "$0")"
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+failed=0
+# run <name> <command...>: one check; its output is shown only when it fails.
+run() {
+	name=$1
+	shift
+	if "$@" > "$log" 2>&1; then
+		echo "ok     $name: $(grep -v '^$' "$log" | tail -n 1)"
+	else
+		echo "FAIL   $name"
+		tail -n 40 "$log" | sed 's/^/       /'
+		failed=$((failed + 1))
+	fi
+}
+skip() { echo "skip   $1"; }
+have() { command -v "$1" > /dev/null 2>&1; }
+
+# Every shell script parses, in the shell that runs it on the device (BusyBox ash, as sh).
+syntax() {
+	for f in check install/install.sh install/balaur install/balaur-ship install/check install/verify \
+		extensions/*/run extensions/*/check extensions/*/render extensions/permission-gate/gate extensions/hints/state; do
+		[ -f "$f" ] || continue
+		sh -n "$f" || return 1
+	done
+	# vm/vm.sh is the one bash script: it runs on the development host only.
+	! have bash || bash -n vm/vm.sh || return 1
+	echo "every script parses"
+}
+run "shell syntax" syntax
+
+# PLAN.md is read by balaur with one sh call, which returns 30,000 characters at most.
+plan() {
+	n=$(wc -m < PLAN.md)
+	echo "PLAN.md has $n of 30000 characters"
+	[ "$n" -lt 30000 ]
+}
+run "PLAN.md fits one read" plan
+
+if have cargo; then
+	run "balaur (cargo test)" sh -c 'cd balaur && cargo test --locked'
+else
+	skip "balaur (cargo test): no cargo here. In the VM: vm/vm.sh ssh 'cd ~/balaur-os && ./check'"
+fi
+
+for c in install/check extensions/*/check; do
+	case $c in
+	extensions/hints/check) have tmux || { skip "$c: no tmux here"; continue; } ;;
+	esac
+	run "$c" "$c"
+done
+
+if [ -d /usr/local/share/balaur ]; then
+	run "install/verify (this installed system against PLAN.md)" install/verify
+else
+	skip "install/verify: this is not an installed Balaur OS"
+fi
+
+[ "$failed" -eq 0 ] || { echo "$failed failed."; exit 1; }
+echo "All of it passes."

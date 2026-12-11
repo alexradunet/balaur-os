@@ -27,11 +27,11 @@ use nix::unistd::Pid;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// How long a renderer has to exit after its input ended.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -39,14 +39,6 @@ pub const PATIENCE: Duration = Duration::from_secs(10);
 /// The extension that draws: the last one with a `render`.
 pub fn pick(exts: &[Ext]) -> Option<&Ext> {
     exts.iter().rev().find(|e| e.render)
-}
-
-/// The folder of a renderer and when a file in it last changed: a renderer that failed is left
-/// out until this differs, so a broken one is reported once and a mended one is tried again.
-pub fn stamp(dir: &Path) -> (PathBuf, Option<SystemTime>) {
-    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    let changed = files.filter_map(|f| f.metadata().and_then(|m| m.modified()).ok()).max();
-    (dir.to_path_buf(), changed)
 }
 
 /// A renderer that is running: events go in, and what it prints goes to `screen`.

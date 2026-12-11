@@ -217,9 +217,8 @@ fn read_tail(mut pipe: Box<dyn Read + Send>) -> (String, usize) {
     (String::from_utf8_lossy(&kept).into_owned(), dropped)
 }
 
-/// The folder commands run in: the session's working folder (where balaur started, until the
-/// person's `$ cd` moves it), or the home folder once that one is gone (a command can't start
-/// in a folder that no longer exists).
+/// The folder commands run in: the session's working folder (where balaur started), or the
+/// home folder once that one is gone (a command can't start in a folder that no longer exists).
 pub fn folder(cwd: &Path) -> PathBuf {
     if cwd.is_dir() {
         cwd.to_path_buf()
@@ -230,9 +229,8 @@ pub fn folder(cwd: &Path) -> PathBuf {
 
 /// Runs `cmd` on balaur's own terminal, for a command the person typed. Nothing is piped: its
 /// output streams, it reads the keyboard, and a full-screen program works. There is no timeout:
-/// the person is there, and Ctrl+C is theirs. Also returns the folder the command was last
-/// seen in (read from /proc, so an interactive shell's `cd` is known after it has gone).
-pub fn run_on_terminal(mut cmd: Command) -> (End, Option<PathBuf>) {
+/// the person is there, and Ctrl+C is theirs.
+pub fn run_on_terminal(mut cmd: Command) -> End {
     if let Some(key) = HIDDEN_ENV.get() {
         cmd.env_remove(key);
     }
@@ -241,31 +239,24 @@ pub fn run_on_terminal(mut cmd: Command) -> (End, Option<PathBuf>) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("could not start: {e}");
-            return (End::NotStarted, None);
+            return End::NotStarted;
         }
     };
     let _terminal = console::lend(child.id());
     let pid = Pid::from_raw(child.id() as i32);
-    let link = format!("/proc/{}/cwd", child.id());
-    let mut seen = None;
     loop {
         // Not std's wait: it does not report a stopped child.
-        match waitpid(pid, Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED)) {
-            Ok(WaitStatus::Exited(_, code)) => return (End::Exit(code), seen),
-            Ok(WaitStatus::Signaled(_, signal, _)) => return (End::Signal(signal as i32), seen),
+        match waitpid(pid, Some(WaitPidFlag::WUNTRACED)) {
+            Ok(WaitStatus::Exited(_, code)) => return End::Exit(code),
+            Ok(WaitStatus::Signaled(_, signal, _)) => return End::Signal(signal as i32),
             // Ctrl+Z stopped it. balaur keeps no list of stopped jobs to come back to, and a
             // stopped command would hold the terminal for good: it goes on at once.
             Ok(WaitStatus::Stopped(..)) => {
                 let _ = killpg(pid, Signal::SIGCONT);
             }
-            Ok(_) => {
-                if let Ok(dir) = std::fs::read_link(&link) {
-                    seen = Some(dir);
-                }
-            }
-            Err(_) => return (End::NotStarted, seen),
+            Ok(_) => {}
+            Err(_) => return End::NotStarted,
         }
-        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -365,14 +356,23 @@ mod tests {
     #[test]
     fn a_command_on_the_terminal_ends_like_any_other_and_cannot_stay_stopped() {
         let on_terminal = |command: &str| run_on_terminal(shell_command(command, &std::env::temp_dir()));
-        assert!(matches!(on_terminal("exit 3").0, End::Exit(3)));
-        assert!(matches!(on_terminal("kill -TERM $$").0, End::Signal(15)));
+        assert!(matches!(on_terminal("exit 3"), End::Exit(3)));
+        assert!(matches!(on_terminal("kill -TERM $$"), End::Signal(15)));
         // What Ctrl+Z does: the command is continued, and ends by itself.
-        assert!(matches!(on_terminal("kill -STOP $$; exit 5").0, End::Exit(5)));
-        // The folder a command that stays a while was last seen in.
-        let (end, seen) = on_terminal("cd / && sleep 0.3");
-        assert!(matches!(end, End::Exit(0)));
-        assert_eq!(seen.as_deref(), Some(Path::new("/")));
+        assert!(matches!(on_terminal("kill -STOP $$; exit 5"), End::Exit(5)));
+    }
+
+    #[test]
+    fn what_a_command_left_running_is_stopped_and_said() {
+        // The command ends at once, but what it started still holds its output.
+        let started = Instant::now();
+        let (out, err) = sh(&json!({"command": "sleep 30 & echo started"}), &std::env::temp_dir());
+        assert!(!err && out.starts_with("started\n") && out.contains("background processes it started were stopped"), "{out}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // With its output sent elsewhere, it is left alone and nothing is waited for.
+        let started = Instant::now();
+        let (out, _) = sh(&json!({"command": "sleep 2 > /dev/null 2>&1 & echo started"}), &std::env::temp_dir());
+        assert!(out == "started\n" && started.elapsed() < Duration::from_secs(1), "{out}");
     }
 
     #[test]

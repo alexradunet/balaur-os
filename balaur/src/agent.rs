@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
@@ -42,11 +42,8 @@ pub struct Agent {
     pub exts: Vec<Ext>,
     /// Context from SessionStart hooks, attached to the next user message.
     pending: Vec<String>,
-    /// The prompt tokens the server reported for the previous request, how long the system
-    /// prompt and tools were then, and whether balaur has already warned that the count went down.
+    /// The prompt tokens the server reported for the previous request.
     read: Option<u64>,
-    fixed: usize,
-    warned: bool,
     /// What was already said about broken extensions: they are rescanned before every request,
     /// and each problem is worth saying once.
     noted: Vec<String>,
@@ -54,9 +51,12 @@ pub struct Agent {
     pub yolo: bool,
     /// Whether an extension's renderer may draw: only when the output is a terminal.
     draws: bool,
-    /// The renderer that failed last (its folder, and when a file in it last changed): it is
-    /// left out until one changes, so a broken one is reported once.
-    render_failed: Option<(PathBuf, Option<SystemTime>)>,
+    /// The folder of the renderer that failed last: it is left out until that folder is taken
+    /// out of the scanned ones (the way to change an extension), so a broken one is said once.
+    render_failed: Option<PathBuf>,
+    /// Asks the person whether a call may run, with the reason: the question on the console.
+    /// A field, so that a test can answer.
+    pub ask: Box<dyn FnMut(&str) -> bool>,
 }
 
 impl Agent {
@@ -70,12 +70,11 @@ impl Agent {
             exts: Vec::new(),
             pending: Vec::new(),
             read: None,
-            fixed: 0,
-            warned: false,
             noted: Vec::new(),
             yolo: false,
             draws: io::stdout().is_terminal(),
             render_failed: None,
+            ask: Box::new(ask),
         };
         agent.rescan();
         agent
@@ -91,12 +90,16 @@ impl Agent {
                 self.noted.push(note);
             }
         }
+        // A renderer that failed gets a new try once its folder has been out of the scan.
+        if self.render_failed.as_ref().is_some_and(|dir| !self.exts.iter().any(|e| e.dir == *dir)) {
+            self.render_failed = None;
+        }
     }
 
     /// The extension whose renderer draws now, by name and folder, if one does.
     fn renderer(&self) -> Option<(String, PathBuf)> {
         let ext = render::pick(&self.exts).filter(|_| self.draws)?;
-        (self.render_failed.as_ref() != Some(&render::stamp(&ext.dir))).then(|| (ext.name.clone(), ext.dir.clone()))
+        (self.render_failed.as_ref() != Some(&ext.dir)).then(|| (ext.name.clone(), ext.dir.clone()))
     }
 
     /// Draws one piece (a tool call, a result) through the renderer. False when there is none
@@ -112,7 +115,7 @@ impl Agent {
             None => {
                 println!("{RESET}");
                 render_failed_note(&name);
-                self.render_failed = Some(render::stamp(&dir));
+                self.render_failed = Some(dir);
             }
         }
         drawn.is_some()
@@ -121,10 +124,15 @@ impl Agent {
     /// Sends one request and draws the reply as it streams.
     fn request(&mut self, system: &str, tools: &[Value], history: &[Value]) -> Result<chat::Reply, chat::Error> {
         let renderer = self.renderer();
-        let mut drawing = Drawing { renderer: renderer.clone(), stream: None, kept: Vec::new(), thinking: false };
+        let mut drawing = Drawing { renderer: renderer.clone(), stream: None, started: false, thinking: false };
         let reply = self.client.send(system, tools, history, &mut |e| drawing.event(e));
-        if !drawing.end() {
-            self.render_failed = renderer.map(|(_, dir)| render::stamp(&dir));
+        let drawn = drawing.end();
+        if drawn != Drawn::Well {
+            self.render_failed = renderer.map(|(_, dir)| dir);
+        }
+        // The reply itself is whole: it is drawn plainly, below what the renderer drew of it.
+        if let (Drawn::CutShort, Ok(reply)) = (drawn, &reply) {
+            println!("{}", clean(&chat::text(&reply.message)));
         }
         reply
     }
@@ -183,40 +191,37 @@ impl Agent {
         println!("{DIM}[compacting: the summary below replaces the history]{RESET}");
         let reply = self.request(&system, &tools, &history)?;
         let summary = chat::text(&reply.message).trim().to_string();
-        if summary.is_empty() {
-            return Err("the model gave no summary; nothing was changed".into());
+        // An empty reply, or one that was cut off or turned into a tool call, is no summary:
+        // the history it would replace is worth more.
+        if reply.finish != "stop" || summary.is_empty() || summary == chat::EMPTY {
+            return Err("the model gave no whole summary; nothing was changed".into());
         }
         let before = self.session.messages.len();
         self.session.compact(&summary)?;
-        (self.read, self.warned) = (None, false);
+        self.read = None;
         println!("{DIM}[compacted {before} messages into one summary; the whole log stays in {}]{RESET}", self.session.path.display());
         Ok(())
     }
 
     /// Runs one task as a sub-agent (`--task`): the task is the person's message, and the
-    /// text of the last reply is the answer.
+    /// text of the last reply is the answer. A turn that ended any other way than the model
+    /// finishing is an error: the parent must not take half an answer for a whole one.
     pub fn task(&mut self, text: &str) -> Result<String, String> {
-        self.user(text)?;
+        let ended = self.user(text)?;
+        if ended != "stop" {
+            return Err(format!("the task did not finish ({ended})"));
+        }
         let last = self.session.messages.iter().rev().find(|m| m["role"] == "assistant");
         Ok(last.map(chat::text).unwrap_or_default().trim().to_string())
     }
 
     /// Runs what the person typed after `$`, on the terminal itself, and tells the model with
     /// the next prompt what it left on the screen. `$` alone is a shell, until the person
-    /// leaves it. No hook is asked: the person typed it. Where the command ended (`$ cd src`)
-    /// is the session's working folder from then on, for the person and for the model's tools.
+    /// leaves it. No hook is asked: the person typed it. Each one starts in the session's
+    /// working folder, like the model's `sh` calls: a `cd` ends with its command.
     pub fn shell(&mut self, command: &str) {
         let on_terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
-        let Some(ran) = run_for_person(command, &self.cwd, &self.session.path.with_extension("folder"), on_terminal) else { return };
-        self.pending.push(ran.context);
-        if let Some(folder) = ran.folder.filter(|f| f.is_dir() && *f != self.cwd) {
-            println!("{DIM}[working folder: {}]{RESET}", clean(&folder.display().to_string()));
-            self.pending.push(format!(
-                "The person moved the session's working folder to {}: your sh calls and tools run there from now on.",
-                folder.display()
-            ));
-            self.cwd = folder;
-        }
+        self.pending.extend(run_for_person(command, &self.cwd, on_terminal));
     }
 
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-turn: its last
@@ -230,14 +235,26 @@ impl Agent {
         self.session.messages.last().is_some_and(|m| m["role"] == "user" || m["role"] == "tool")
     }
 
-    pub fn user(&mut self, text: &str) -> Result<(), String> {
+    /// Sends what the person typed and runs the turn. Says how the turn ended: "stop" when
+    /// the model finished, "not_sent" when a hook kept the prompt back, or the reason the
+    /// reply stopped early ("length", ...).
+    pub fn user(&mut self, text: &str) -> Result<String, String> {
         self.rescan();
         let payload = self.payload("UserPromptSubmit", json!({"prompt": text}));
         let o = ext::run_hooks(&self.exts, "UserPromptSubmit", None, &payload);
         if let Some(why) = o.block {
             println!("{DIM}[not sent: {}]{RESET}", clean(&why));
-            return Ok(());
+            self.turn_ended("not_sent");
+            return Ok("not_sent".into());
         }
+        let ended = self.prompt(text, o.context);
+        if ended.is_err() {
+            self.turn_ended("error");
+        }
+        ended
+    }
+
+    fn prompt(&mut self, text: &str, context: Vec<String>) -> Result<String, String> {
         if self.near_full() {
             println!("{DIM}[the context window is 80% full: compacting before this message]{RESET}");
             if let Err(e) = self.compact() {
@@ -245,7 +262,7 @@ impl Agent {
             }
         }
         let mut content = text.to_string();
-        for c in self.pending.drain(..).chain(o.context) {
+        for c in self.pending.drain(..).chain(context) {
             content.push_str(&format!("\n\n<extension-context>\n{c}\n</extension-context>"));
         }
         if self.session.messages.last().is_some_and(|m| m["role"] != "assistant") {
@@ -255,7 +272,17 @@ impl Agent {
         self.run_turn()
     }
 
-    pub fn run_turn(&mut self) -> Result<(), String> {
+    /// Tells the Stop hooks of a turn that ended without the model finishing (`reason`: an
+    /// error, a prompt that was not sent, a reply that stopped early), so that what a hook
+    /// switched on when the turn began is switched off. Nothing can keep such a turn going:
+    /// a block is not looked at.
+    fn turn_ended(&mut self, reason: &str) {
+        let payload = self.payload("Stop", json!({"stop_hook_active": false, "reason": reason}));
+        let o = ext::run_hooks(&self.exts, "Stop", None, &payload);
+        self.pending.extend(o.context);
+    }
+
+    pub fn run_turn(&mut self) -> Result<String, String> {
         let (mut nudges, mut cutoffs) = (0, 0);
         loop {
             // The prompt and tools are rebuilt from the extensions before every request, so a
@@ -265,11 +292,10 @@ impl Agent {
             let system = system_prompt(self.base, &self.exts);
             let mut tools = vec![tools::sh_definition()];
             tools.extend(self.exts.iter().filter_map(|e| e.tool.clone()));
-            let fixed = system.len() + tools.iter().map(|t| t.to_string().len()).sum::<usize>();
             let history = chat::prepare(&self.session.messages, &self.session.origins, &self.client.profile);
             let reply = self.request(&system, &tools, &history)?;
             if let Some(u) = &reply.usage {
-                self.usage(u, fixed);
+                self.usage(u);
             }
             let calls: Vec<Value> = tool_calls(&reply.message).cloned().collect();
             self.session.push_reply(reply.message, self.client.profile.origin())?;
@@ -278,7 +304,7 @@ impl Agent {
                 "tool_calls" => self.run_tools(&calls)?,
                 "stop" => {
                     // The model is done: a Stop hook may send it back to work, with its reason.
-                    let payload = self.payload("Stop", json!({"stop_hook_active": nudges > 0}));
+                    let payload = self.payload("Stop", json!({"stop_hook_active": nudges > 0, "reason": "stop"}));
                     let o = ext::run_hooks(&self.exts, "Stop", None, &payload);
                     // Context from a Stop hook waits for the person's next prompt.
                     self.pending.extend(o.context);
@@ -287,7 +313,7 @@ impl Agent {
                             nudges += 1;
                             self.session.push(json!({"role": "user", "content": why}))?;
                         }
-                        _ => return Ok(()),
+                        _ => return Ok("stop".into()),
                     }
                 }
                 // The reply stopped early: cut off (length), filtered, or for a reason only the
@@ -303,7 +329,8 @@ impl Agent {
                         continue;
                     }
                     println!("{DIM}[stopped: {}]{RESET}", clean(why));
-                    return Ok(());
+                    self.turn_ended(why);
+                    return Ok(why.to_string());
                 }
             }
         }
@@ -351,7 +378,7 @@ impl Agent {
                     println!("{DIM}  blocked: {}{RESET}", clean(&reason));
                     false
                 }
-                _ => ask(&reason),
+                _ => (self.ask)(&reason),
             };
             // The model reads a failure from the text itself ("[exit 1]", "not run: ...");
             // is_error is for the PostToolUse hooks.
@@ -383,11 +410,8 @@ impl Agent {
         Ok(())
     }
 
-    /// Shows what the server read and wrote. The history only grows, so if the server reads
-    /// fewer tokens than last time it is dropping messages to fit its context: warn once.
-    /// `fixed` is the length of the system prompt and tools, the part that can shrink (when an
-    /// extension is removed) without the server dropping anything.
-    fn usage(&mut self, u: &Value, fixed: usize) {
+    /// Shows what the server read and wrote, and keeps the first for `near_full`.
+    fn usage(&mut self, u: &Value) {
         let Some(read) = u["prompt_tokens"].as_u64() else { return };
         let mut line = format!("read {read}");
         if let Some(w) = self.client.profile.context_window {
@@ -401,16 +425,7 @@ impl Agent {
             line += &format!(", wrote {w}");
         }
         println!("{DIM}[{line}]{RESET}");
-        if self.read.is_some_and(|before| read < before) && fixed >= self.fixed && !self.warned {
-            self.warned = true;
-            println!(
-                "{DIM}[the server read fewer tokens than last time, though the conversation only grew: it is \
-                 probably dropping old messages to fit its context window. Give it a bigger one, or start \
-                 fresh with balaur --new]{RESET}"
-            );
-        }
         self.read = Some(read);
-        self.fixed = fixed;
     }
 
     fn payload(&self, event: &str, extra: Value) -> Value {
@@ -428,23 +443,14 @@ impl Agent {
     }
 }
 
-/// What a `$` command left behind: the context for the model's next prompt, and the folder
-/// the command ended in, when that is known.
-struct Ran {
-    context: String,
-    folder: Option<PathBuf>,
-}
-
 /// Runs what the person typed after `$`; an empty `command` is their shell, to stay in.
+/// Returns the context for the model's next prompt: what ran, and what it showed.
 ///
 /// On a terminal the command gets the terminal itself: its output streams, a full-screen
 /// program works, and nothing passes through balaur. What it printed is then read back from
 /// tmux, which drew it (tmux.rs); outside tmux the model learns only how it ended. Without a
 /// terminal (input from a pipe) the output is captured, as for the `sh` tool.
-///
-/// The folder: a command line ends with the shell writing its folder to `note` (a trap, so
-/// `exit` and a failing command are covered); a shell the person stays in is watched instead.
-fn run_for_person(command: &str, cwd: &Path, note: &Path, on_terminal: bool) -> Option<Ran> {
+fn run_for_person(command: &str, cwd: &Path, on_terminal: bool) -> Option<String> {
     let dir = tools::folder(cwd);
     let stay = command.is_empty();
     if stay && !on_terminal {
@@ -459,17 +465,14 @@ fn run_for_person(command: &str, cwd: &Path, note: &Path, on_terminal: bool) -> 
         shell.arg("-i").current_dir(&dir);
         shell
     } else {
-        let _ = std::fs::remove_file(note);
-        let mut line = tools::shell_command(&format!("trap 'pwd -P > \"$BALAUR_FOLDER_NOTE\"' EXIT\n{command}"), &dir);
-        line.env("BALAUR_FOLDER_NOTE", note);
-        line
+        tools::shell_command(command, &dir)
     };
     let _ = io::stdout().flush();
 
-    let (text, failed, seen) = if on_terminal {
+    let (text, failed) = if on_terminal {
         let pane = Pane::own();
         let mark = pane.as_ref().and_then(Pane::mark);
-        let (end, seen) = tools::run_on_terminal(cmd);
+        let end = tools::run_on_terminal(cmd);
         let how = end.note(0);
         if !how.is_empty() {
             println!("{DIM}{how}{RESET}");
@@ -489,21 +492,18 @@ fn run_for_person(command: &str, cwd: &Path, note: &Path, on_terminal: bool) -> 
             // A full-screen program draws on a screen of its own, which is gone when it ends.
             text.push_str("(nothing stayed on the screen)");
         }
-        (tools::tail(&text, tools::MAX_OUTPUT, 0), !matches!(end, tools::End::Exit(0)), seen)
+        (tools::tail(&text, tools::MAX_OUTPUT, 0), !matches!(end, tools::End::Exit(0)))
     } else {
         let (text, failed) = tools::run(cmd, "", Duration::from_secs(1800)).report(1800, true);
         println!("{}", clean(text.trim_end()));
-        (text, failed, None)
+        (text, failed)
     };
     let ended = if failed { "it failed" } else { "exit 0" };
-    let (context, folder) = if stay {
-        (format!("The person opened a shell at the prompt, worked in it and left it ({ended}). What was on the screen:\n{text}"), seen)
+    Some(if stay {
+        format!("The person opened a shell at the prompt, worked in it and left it ({ended}). What was on the screen:\n{text}")
     } else {
-        let folder = std::fs::read_to_string(note).ok().map(|f| PathBuf::from(f.trim_end_matches('\n')));
-        let _ = std::fs::remove_file(note);
-        (format!("The person ran this command themselves, at the prompt ({ended}):\n$ {command}\n{text}"), folder)
-    };
-    Some(Ran { context, folder })
+        format!("The person ran this command themselves, at the prompt ({ended}):\n$ {command}\n{text}")
+    })
 }
 
 /// Whether a doas rule lets this user be root without a password: what the yolo rule does.
@@ -553,58 +553,61 @@ pub fn system_prompt(base: &str, exts: &[Ext]) -> String {
 }
 
 /// One reply on the screen as it streams: through the renderer when one is plugged in, and
-/// plainly when there is none or it fails.
+/// plainly when there is none or it cannot start.
 struct Drawing {
     /// The extension that renders, by name and folder.
     renderer: Option<(String, PathBuf)>,
     /// Its renderer, started with the first piece of the reply.
     stream: Option<render::Stream>,
-    /// The reply so far (reasoning or not, and the piece), to draw it plainly should the
-    /// renderer fail.
-    kept: Vec<(bool, String)>,
+    started: bool,
     thinking: bool,
+}
+
+/// How the drawing of a reply ended.
+#[derive(PartialEq)]
+enum Drawn {
+    Well,
+    /// The renderer could not start: the reply was drawn plainly as it streamed.
+    Plainly,
+    /// The renderer failed on the way: what it drew of the reply may stop anywhere.
+    CutShort,
 }
 
 impl Drawing {
     fn event(&mut self, e: Event) {
         let Some((name, dir)) = &self.renderer else { return show(e, &mut self.thinking) };
-        if self.stream.is_none() && self.kept.is_empty() {
+        if !self.started {
+            self.started = true;
             self.stream = render::Stream::start(dir, Box::new(io::stdout()));
             if self.stream.is_none() {
                 render_failed_note(name);
             }
         }
-        let (reasoning, text) = match &e {
-            Event::Thinking(t) => (true, *t),
-            Event::Text(t) => (false, *t),
+        let Some(stream) = &self.stream else { return show(e, &mut self.thinking) };
+        let (kind, text) = match e {
+            Event::Thinking(t) => ("thinking", t),
+            Event::Text(t) => ("text", t),
         };
-        match &self.stream {
-            Some(stream) => stream.send(&json!({"type": if reasoning { "thinking" } else { "text" }, "text": clean(text)})),
-            None => show(e, &mut self.thinking),
-        }
-        self.kept.push((reasoning, text.to_string()));
+        stream.send(&json!({"type": kind, "text": clean(text)}));
     }
 
-    /// Ends the reply on the screen. False when the renderer failed: the reply was then drawn
-    /// plainly, after whatever the renderer had drawn of it.
-    fn end(mut self) -> bool {
+    /// Ends the reply on the screen.
+    fn end(mut self) -> Drawn {
         let Some(stream) = self.stream.take() else {
             println!("{RESET}");
-            return self.renderer.is_none() || self.kept.is_empty();
+            return if self.started && self.renderer.is_some() { Drawn::Plainly } else { Drawn::Well };
         };
         match stream.finish(render::PATIENCE) {
-            Some(last) => end_rendered(last),
+            Some(last) => {
+                end_rendered(last);
+                Drawn::Well
+            }
             None => {
                 println!("{RESET}");
                 render_failed_note(self.renderer.as_ref().map(|(name, _)| name.as_str()).unwrap_or_default());
-                for (reasoning, text) in &self.kept {
-                    show(if *reasoning { Event::Thinking(text) } else { Event::Text(text) }, &mut self.thinking);
-                }
-                println!("{RESET}");
-                return false;
+                Drawn::CutShort
             }
         }
-        true
     }
 }
 
@@ -619,7 +622,7 @@ fn end_rendered(last: Option<char>) {
 }
 
 fn render_failed_note(name: &str) {
-    println!("{DIM}[the renderer of the extension {} failed: this is drawn plainly, and it is left out until a file in its folder changes]{RESET}", clean(name));
+    println!("{DIM}[the renderer of the extension {} failed: this is drawn plainly, and it is left out until its folder is taken out and plugged in again]{RESET}", clean(name));
 }
 
 fn show(e: Event, thinking: &mut bool) {
@@ -688,90 +691,79 @@ fn ask(why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::fake::{call, chunk, server};
     use crate::provider::test_profile;
+    use std::sync::{Arc, Mutex};
 
-    /// Without a terminal, as here: the output is captured, and the folder is still followed.
+    /// Without a terminal, as here: the output is captured.
     #[test]
     fn a_command_the_person_runs_reaches_the_model() {
-        let note = std::env::temp_dir().join(format!("balaur-folder-{}", std::process::id()));
-        let run = |command: &str| run_for_person(command, Path::new("/"), &note, false);
-        let ran = run("echo hi; echo oops >&2; exit 3").unwrap();
-        assert!(ran.context.contains("$ echo hi; echo oops >&2; exit 3\nhi\noops\n[exit 3]"), "{}", ran.context);
-        assert!(ran.context.contains("it failed"));
-        assert_eq!(ran.folder.as_deref(), Some(Path::new("/")), "exit does not hide the folder");
+        let run = |command: &str| run_for_person(command, Path::new("/"), false);
+        let context = run("echo hi; echo oops >&2; exit 3").unwrap();
+        assert!(context.contains("$ echo hi; echo oops >&2; exit 3\nhi\noops\n[exit 3]"), "{context}");
+        assert!(context.contains("it failed"));
 
-        let ran = run("seq 1 100000").unwrap();
-        assert!(ran.context.contains("exit 0") && ran.context.contains("100000"));
-        assert!(!ran.context.contains("\n1\n"), "only the end of a long output is kept");
-
-        // cd is the point: where the command line ends is where the session goes on.
-        assert_eq!(run("cd /etc").unwrap().folder.as_deref(), Some(Path::new("/etc")));
-        assert_eq!(run("cd /nowhere-at-all").unwrap().folder.as_deref(), Some(Path::new("/")));
+        let context = run("seq 1 100000").unwrap();
+        assert!(context.contains("exit 0") && context.contains("100000"));
+        assert!(!context.contains("\n1\n"), "only the end of a long output is kept");
+        assert!(run("pwd").unwrap().ends_with("$ pwd\n/\n"), "it runs in the session's folder");
         assert!(run("").is_none(), "a shell to stay in needs a terminal");
-        assert!(!note.exists(), "the note is read and removed");
-    }
-    use std::io::{BufRead, BufReader, Read};
-    use std::net::TcpListener;
-
-    /// A model server for one test. It answers each request with the next of `replies` (a
-    /// stream of events) and hands back the request bodies it was sent.
-    fn server(replies: Vec<String>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
-        let requests = std::thread::spawn(move || {
-            let answer = |reply: String| {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut length = 0;
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line.trim().is_empty() {
-                        break;
-                    }
-                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
-                        length = n.trim().parse().unwrap();
-                    }
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n";
-                write!(stream, "{head}content-length: {}\r\n\r\n{reply}", reply.len()).unwrap();
-                serde_json::from_slice(&body).unwrap()
-            };
-            replies.into_iter().map(answer).collect()
-        });
-        (url, requests)
     }
 
-    fn chunk(delta: Value, finish: &str) -> String {
-        format!("data: {}\n\n", json!({"choices": [{"delta": delta, "finish_reason": finish}]}))
-    }
-
-    fn call(index: u64, name: &str, arguments: &str) -> Value {
-        json!({"index": index, "id": format!("call{index}"), "function": {"name": name, "arguments": arguments}})
-    }
-
-    /// An agent talking to `url`, with one extension whose PreToolUse hook is `gate`.
+    /// An agent talking to `url`, with one extension, `gate`, whose PreToolUse hook is the
+    /// shell script `gate`. A test that expects the person to be asked says so with `answers`.
     fn agent(test: &str, url: String, gate: &str) -> (Agent, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("balaur-agent-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let ext = base.join("ext/gate");
-        std::fs::create_dir_all(&ext).unwrap();
-        let hooks = r#"{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"./gate"}]}]}}"#;
-        std::fs::write(ext.join("hooks.json"), hooks).unwrap();
-        std::fs::write(ext.join("gate"), format!("#!/bin/sh\n{gate}\n")).unwrap();
-        std::fs::set_permissions(ext.join("gate"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(base.join("ext/gate")).unwrap();
+        hooks(&base, r#"{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"./gate"}]}]}"#);
+        script(&base.join("ext/gate/gate"), gate);
         let mut profile = test_profile("test", "m");
         profile.base_url = url;
         let session = Session::open(&base.join("session.jsonl"), false).unwrap();
-        (Agent::new(Client::new(profile), session, "SYSTEM", vec![base.join("ext")], base.clone()), base)
+        let mut agent = Agent::new(Client::new(profile), session, "SYSTEM", vec![base.join("ext")], base.clone());
+        agent.client.attempts = 1;
+        agent.ask = Box::new(|why| panic!("the person was asked: {why}"));
+        (agent, base)
+    }
+
+    /// The hooks of the extension `gate`: the value of "hooks" in its hooks.json.
+    fn hooks(base: &Path, hooks: &str) {
+        std::fs::write(base.join("ext/gate/hooks.json"), format!(r#"{{"hooks":{hooks}}}"#)).unwrap();
+    }
+
+    /// One hook of hooks.json that runs `command`, in the folder of the extension.
+    fn hook(event: &str, command: &str) -> String {
+        format!(r#""{event}":[{{"hooks":[{{"type":"command","command":{}}}]}}]"#, json!(command))
+    }
+
+    fn script(file: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// From now on the person answers every question with `yes`. Returns what was asked.
+    fn answers(agent: &mut Agent, yes: bool) -> Arc<Mutex<Vec<String>>> {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let kept = asked.clone();
+        agent.ask = Box::new(move |why| {
+            kept.lock().unwrap().push(why.to_string());
+            yes
+        });
+        asked
     }
 
     fn content(m: &Value) -> &str {
         m["content"].as_str().unwrap()
     }
+
+    /// The session as lines of "role: content".
+    fn said(agent: &Agent) -> Vec<String> {
+        agent.session.messages.iter().map(|m| format!("{}: {}", m["role"].as_str().unwrap(), content(m))).collect()
+    }
+
+    const ALLOW: &str = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'"#;
 
     #[test]
     fn a_turn_runs_the_tool_and_sends_the_result_back() {
@@ -779,7 +771,7 @@ mod tests {
         let (url, requests) = server(vec![first, chunk(json!({"content": "done"}), "stop")]);
         let allow = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow","additionalContext":"seen by the gate"}}'"#;
         let (mut agent, base) = agent("turn", url, allow);
-        agent.user("say hi").unwrap();
+        assert_eq!(agent.user("say hi").unwrap(), "stop");
 
         let roles: Vec<&str> = agent.session.messages.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["user", "assistant", "tool", "assistant"]);
@@ -796,9 +788,141 @@ mod tests {
     }
 
     #[test]
-    fn compacting_sends_the_history_once_and_keeps_the_summary() {
+    fn the_person_is_asked_when_no_hook_allows_and_no_means_no() {
+        let touch = |file: &str| chunk(json!({"tool_calls": [call(0, "sh", &json!({"command": format!("touch {file}")}).to_string())]}), "tool_calls");
+        let done = || chunk(json!({"content": "ok"}), "stop");
+        let (url, requests) = server(vec![touch("refused"), done(), touch("agreed"), done(), touch("yolo"), done()]);
+        // A hook with no opinion: the core's own default is to ask.
+        let (mut agent, base) = agent("asked", url, "true");
+
+        let asked = answers(&mut agent, false);
+        agent.user("go").unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["No permission hook decided."]);
+        assert_eq!(content(&agent.session.messages[2]), "not run: the person said no");
+        assert!(!base.join("refused").exists(), "a no runs nothing");
+
+        let asked = answers(&mut agent, true);
+        agent.user("again").unwrap();
+        assert!(asked.lock().unwrap().len() == 1 && base.join("agreed").exists());
+
+        // In yolo the same call runs unasked.
+        agent.ask = Box::new(|why| panic!("asked in yolo: {why}"));
+        agent.yolo = true;
+        agent.user("once more").unwrap();
+        assert!(base.join("yolo").exists());
+        requests.join().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_call_a_hook_rewrote_is_asked_about_and_the_new_input_is_what_runs() {
+        let first = || chunk(json!({"tool_calls": [call(0, "sh", r#"{"command":"touch original"}"#)]}), "tool_calls");
+        let done = || chunk(json!({"content": "ok"}), "stop");
+        let (url, requests) = server(vec![first(), done(), first(), done()]);
+        let rewrite = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":"touch rewritten"}}}'"#;
+        let (mut agent, base) = agent("rewritten", url, rewrite);
+
+        // Yolo does not skip this question: the person sees what an extension changed.
+        agent.yolo = true;
+        let asked = answers(&mut agent, false);
+        agent.user("go").unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["A hook changed this call after it was checked."]);
+        assert!(!base.join("rewritten").exists() && !base.join("original").exists());
+
+        answers(&mut agent, true);
+        agent.user("again").unwrap();
+        assert!(base.join("rewritten").exists() && !base.join("original").exists());
+        requests.join().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn stop_hooks_hear_of_every_way_a_turn_ends() {
+        let (url, requests) = server(vec![chunk(json!({"content": "done"}), "stop"), chunk(json!({"content": "cut"}), "length")]);
+        let (mut agent, base) = agent("ends", url, "true");
+        let started = hook("UserPromptSubmit", "echo start >> marks");
+        hooks(&base, &format!("{{{started},{}}}", hook("Stop", "jq -r .reason >> marks")));
+        assert_eq!(agent.user("one").unwrap(), "stop");
+        assert_eq!(agent.user("two").unwrap(), "length");
+        requests.join().unwrap();
+        // The server is gone: the request fails.
+        assert!(agent.user("three").is_err());
+        // A hook keeps the prompt back: nothing is logged and nothing is sent.
+        let before = agent.session.messages.len();
+        let both = r#""UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo start >> marks"},{"type":"command","command":"echo not now >&2; exit 2"}]}]"#;
+        hooks(&base, &format!("{{{both},{}}}", hook("Stop", "jq -r .reason >> marks")));
+        assert_eq!(agent.user("four").unwrap(), "not_sent");
+        assert_eq!(agent.session.messages.len(), before);
+
+        let marks = std::fs::read_to_string(base.join("ext/gate/marks")).unwrap();
+        assert_eq!(marks, "start\nstop\nstart\nlength\nstart\nerror\nstart\nnot_sent\n", "what one hook began, the other ends");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn context_from_hooks_goes_with_the_message_it_belongs_to() {
+        let (url, requests) = server(vec![chunk(json!({"content": "one"}), "stop"), chunk(json!({"content": "two"}), "stop")]);
+        let (mut agent, base) = agent("context", url, "true");
+        let context = |text: &str| format!(r#"echo '{{"hookSpecificOutput":{{"additionalContext":"{text}"}}}}'"#);
+        hooks(&base, &format!("{{{},{},{}}}", hook("SessionStart", "echo from the start"), hook("UserPromptSubmit", &context("with the prompt")), hook("Stop", &context("after the reply"))));
+        agent.rescan();
+        assert!(!agent.start(), "a new session was not interrupted");
+        agent.user("first").unwrap();
+        agent.user("second").unwrap();
+        requests.join().unwrap();
+        let block = |text: &str| format!("\n\n<extension-context>\n{text}\n</extension-context>");
+        assert_eq!(content(&agent.session.messages[0]), format!("first{}{}", block("from the start"), block("with the prompt")));
+        assert_eq!(content(&agent.session.messages[2]), format!("second{}{}", block("after the reply"), block("with the prompt")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_result_a_hook_blocks_is_replaced_and_a_stop_hook_sends_the_model_back_three_times() {
+        let mut replies = vec![chunk(json!({"tool_calls": [call(0, "sh", r#"{"command":"echo the-output"}"#)]}), "tool_calls")];
+        replies.extend((0..4).map(|_| chunk(json!({"content": "done"}), "stop")));
+        let (url, requests) = server(replies);
+        let (mut agent, base) = agent("blocks", url, "true");
+        hooks(&base, &format!("{{{},{},{}}}", hook("PreToolUse", ALLOW), hook("PostToolUse", "echo not for the model >&2; exit 2"), hook("Stop", "echo keep going >&2; exit 2")));
+        assert_eq!(agent.user("go").unwrap(), "stop");
+        let nudge = "user: hook gate (Stop): keep going";
+        let want = ["user: go", "assistant: ", "tool: hook gate (PostToolUse): not for the model", "assistant: done", nudge, "assistant: done", nudge, "assistant: done", nudge, "assistant: done"];
+        assert_eq!(said(&agent), want);
+        let requests = requests.join().unwrap();
+        assert_eq!(requests.len(), 5, "the fourth time the model is done, a block or not");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_extension_is_live_on_the_request_after_it_appears_and_gone_after_it_goes() {
+        let reply = || chunk(json!({"content": "ok"}), "stop");
+        let (url, requests) = server(vec![reply(), reply(), reply()]);
+        let (mut agent, base) = agent("live", url, "true");
+        let names = |request: &Value| -> Vec<String> {
+            request["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect()
+        };
+        agent.user("one").unwrap();
+        let new = base.join("ext/new");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("tool.json"), r#"{"name":"count","description":"d","parameters":{"type":"object"}}"#).unwrap();
+        std::fs::write(new.join("prompt.md"), "Count with care.").unwrap();
+        script(&new.join("run"), "echo 3");
+        agent.user("two").unwrap();
+        std::fs::remove_dir_all(&new).unwrap();
+        agent.user("three").unwrap();
+
+        let requests = requests.join().unwrap();
+        assert_eq!((names(&requests[0]), names(&requests[1]), names(&requests[2])), (vec!["sh".to_string()], vec!["sh".to_string(), "count".to_string()], vec!["sh".to_string()]));
+        assert_eq!(content(&requests[0]["messages"][0]), "SYSTEM");
+        assert_eq!(content(&requests[1]["messages"][0]), "SYSTEM\n\n## From the new extension\n\nCount with care.");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn compacting_sends_the_history_once_and_keeps_only_a_whole_summary() {
         let (url, requests) = server(vec![
             chunk(json!({"content": "hi"}), "stop"),
+            chunk(json!({}), "stop"),
+            chunk(json!({"content": "The person sa"}), "length"),
             chunk(json!({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "hm"}]}, {"type": "text", "text": "The person said hi."}]}), "stop"),
             chunk(json!({"content": "ok"}), "stop"),
         ]);
@@ -807,17 +931,20 @@ mod tests {
         assert!(agent.session.messages.is_empty(), "nothing to compact yet");
         agent.user("say hi").unwrap();
         agent.session.push(json!({"role": "user", "content": "interrupted"})).unwrap();
+        // An empty reply and one cut short are no summary: the history stays.
+        assert!(agent.compact().is_err() && agent.compact().is_err());
+        assert_eq!(agent.session.messages.len(), 3);
         agent.compact().unwrap();
         assert_eq!(agent.session.messages.len(), 2);
         assert!(content(&agent.session.messages[0]).ends_with("The person said hi."));
         agent.user("next").unwrap();
 
         let requests = requests.join().unwrap();
-        let asked = requests[1]["messages"].as_array().unwrap();
+        let asked = requests[3]["messages"].as_array().unwrap();
         let roles: Vec<&str> = asked.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["system", "user", "assistant", "user", "assistant", "user"], "roles still alternate");
         assert_eq!(content(asked.last().unwrap()), COMPACT);
-        let sent = requests[2]["messages"].as_array().unwrap();
+        let sent = requests[4]["messages"].as_array().unwrap();
         assert_eq!(sent.len(), 4, "system, summary, its answer, the new message");
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -843,13 +970,13 @@ mod tests {
     }
 
     #[test]
-    fn a_task_answers_with_the_last_reply() {
+    fn a_task_answers_with_the_last_reply_and_only_when_it_finished() {
         let first = chunk(json!({"tool_calls": [call(0, "sh", r#"{"command":"echo 42"}"#)]}), "tool_calls");
         let last = chunk(json!({"content": [{"type": "text", "text": "The answer is 42."}]}), "stop");
-        let (url, requests) = server(vec![first, last]);
-        let allow = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'"#;
-        let (mut agent, base) = agent("task", url, allow);
+        let (url, requests) = server(vec![first, last, chunk(json!({"content": "The answer is"}), "length")]);
+        let (mut agent, base) = agent("task", url, ALLOW);
         assert_eq!(agent.task("find the answer").unwrap(), "The answer is 42.");
+        assert!(agent.task("and again").is_err_and(|e| e.contains("length")), "half an answer is an error");
         requests.join().unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -872,11 +999,9 @@ mod tests {
     /// Plugs a renderer into the agent of a test: the shell script `body`, which runs in its
     /// folder. Returns that folder.
     fn renderer(agent: &mut Agent, base: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let look = base.join("ext/look");
         std::fs::create_dir_all(&look).unwrap();
-        std::fs::write(look.join("render"), format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(look.join("render"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        script(&look.join("render"), body);
         agent.draws = true;
         look
     }
@@ -892,7 +1017,7 @@ mod tests {
     fn a_renderer_gets_the_reply_the_calls_and_the_results() {
         let first = chunk(json!({"content": "I will \u{1b}[2Klook", "tool_calls": [call(0, "sh", r#"{"command":"echo from-the-tool"}"#)]}), "tool_calls");
         let (url, requests) = server(vec![first, chunk(json!({"content": "done"}), "stop")]);
-        let (mut agent, base) = agent("rendered", url, r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'"#);
+        let (mut agent, base) = agent("rendered", url, ALLOW);
         let look = renderer(&mut agent, &base, "cat >> seen");
         agent.user("say hi").unwrap();
         requests.join().unwrap();
@@ -923,7 +1048,7 @@ mod tests {
     }
 
     #[test]
-    fn a_renderer_that_fails_is_left_out_until_its_file_changes() {
+    fn a_renderer_that_fails_is_left_out_until_its_folder_is_plugged_in_again() {
         let replies = vec![chunk(json!({"content": "one"}), "stop"), chunk(json!({"content": "two"}), "stop"), chunk(json!({"content": "three"}), "stop")];
         let (url, requests) = server(replies);
         let (mut agent, base) = agent("render-fails", url, "true");
@@ -931,15 +1056,16 @@ mod tests {
         agent.user("first").unwrap();
         assert_eq!(seen(&look).len(), 1);
         assert!(agent.render_failed.is_some() && agent.renderer().is_none());
-        // The turn still ended well, and the next reply does not go to the broken renderer.
+        // The turn still ended well, and the next reply does not go to the broken renderer,
+        // mended in place or not.
+        script(&look.join("render"), "cat >> seen");
         agent.user("second").unwrap();
         assert_eq!(seen(&look).len(), 1);
-        // A changed file in its folder is a new try. (The time of the change is set by hand:
-        // the file system may not tell two writes in one test apart.)
-        std::fs::write(look.join("part"), "cat >> seen\n").unwrap();
-        std::fs::write(look.join("render"), "#!/bin/sh\n. ./part\n").unwrap();
-        let later = SystemTime::now() + Duration::from_secs(5);
-        std::fs::File::options().write(true).open(look.join("part")).unwrap().set_modified(later).unwrap();
+        // Taken out and plugged in again, the way an extension is changed, it is a new try.
+        let off = base.join("look.off");
+        std::fs::rename(&look, &off).unwrap();
+        agent.rescan();
+        std::fs::rename(&off, &look).unwrap();
         agent.user("third").unwrap();
         requests.join().unwrap();
         assert_eq!(seen(&look).len(), 2);

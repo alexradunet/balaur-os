@@ -135,7 +135,6 @@ certificate.
 | --- | --- | --- |
 | `sent nothing for 300 s` | The server is still reading a long prompt (on a CPU this takes minutes) | Raise `idle_timeout`; a smaller model; a shorter history |
 | `no longer fits the model's context window` | The conversation is longer than the server's context | `balaur --new`; give the server a bigger context (llama-server `-c`) |
-| "read fewer tokens than last time" | The server drops old messages to fit a small context | Give it a bigger context window |
 | A tool call printed as text | The server's chat template or tool-call parser | A newer server build, or the model's own template |
 | `[stopped: length]` | The reply hit the output limit | Raise `max_tokens` in `extra`, if it is set there |
 | `[stopped: <something else>]` | The server ended the reply early for its own reason | Ask again; the reply so far is kept |
