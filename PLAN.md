@@ -204,8 +204,8 @@ on the device; this one is how any change leaves it. The question and the gate a
 boundary: both go by words. What holds is a rule on the host, which is the person's to set.
 On GitHub, where this repository is, a ruleset requires a pull request for `main`
 (SOURCES.md), so a direct push is refused there today. `.github/workflows/check.yml` runs
-`./check` in Alpine on every pull request *(unverified: it has not run yet)*; made a
-required check of that ruleset, it keeps a change that fails a test out of `main`.
+`./check` in Alpine on every pull request (SOURCES.md); made a required check of that
+ruleset, it keeps a change that fails a test out of `main`.
 
 ### The checks
 
