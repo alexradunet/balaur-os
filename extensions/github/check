@@ -1,0 +1,116 @@
+#!/bin/sh
+# Checks the github tool. The cases that need no network run ./run with a token that is not
+# real and temp git repos; the calls to GitHub run when the person's token is in
+# ~/.balaur/github.token and are only reads: list, a pull request that is not there, and a
+# token that is not real. Nothing is pushed and no pull request is created.
+#   ~/balaur-os/extensions/github/check
+set -eu
+cd "$(dirname "$0")"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+wrong=0 total=0
+printf 'offline-token\n' > "$dir/offline-token" # a token that is there but not real
+mkdir "$dir/nowhere"
+here=$PWD # run_ works from other folders, so ./run would not find it
+
+# <input JSON> [working folder] [token file]: runs the tool; its output is in $dir/out,
+# $dir/err and its exit code in $code.
+run_() {
+	code=0
+	( cd "${2:-$dir/nowhere}" && printf '%s' "$1" |
+		BALAUR_GITHUB_TOKEN="${3:-$dir/offline-token}" "$here/run" >"$dir/out" 2>"$dir/err" ) || code=$?
+}
+# <name> <exit wanted> <message wanted>: judges the last run_: the exit code, and the
+# message says how to fix the call.
+is() {
+	total=$((total + 1))
+	if [ "$code" != "$2" ] || ! grep -q "$3" "$dir/err"; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1 (exit $code): $(head -c 300 "$dir/err")"
+	fi
+}
+
+run_ '{"command":"bogus"}'
+is "an unknown command" 1 'unknown command'
+run_ '{"command":"list"}'
+is "no git repo around" 1 'no git repo with an origin remote'
+run_ '{"command":"list","repo":"alexradunet/balaur-os"}' "$dir/nowhere" "$dir/no-such-token"
+is "no token" 1 'no token'
+run_ '{"command":"list","repo":"a/b/c"}'
+is "a repo that is not owner/name" 1 'repo is owner/name'
+
+# gitrepo <name> <origin-url> <branch>: a temp repo with one empty commit, for the cases
+# that need one. The commit's author is set here, so the check needs no git identity.
+gitrepo() {
+	rm -rf "$dir/$1"
+	git init -q -b "$3" "$dir/$1"
+	git -C "$dir/$1" remote add origin "$2"
+	git -C "$dir/$1" -c user.name=check -c user.email=check@localhost commit -q --allow-empty -m check
+}
+gitrepo elsewhere https://gitlab.com/a/b master
+run_ '{"command":"list"}' "$dir/elsewhere"
+is "an origin that is not on GitHub" 1 'origin is not on GitHub'
+gitrepo work https://github.com/somebody/somewhere.git master
+run_ '{"command":"create"}' "$dir/work"
+is "create without a title" 1 'give title'
+run_ '{"command":"create","title":"a change","draft":"maybe"}' "$dir/work"
+is "a draft that is not true or false" 1 'draft is true or false'
+run_ '{"command":"create","title":"a change"}' "$dir/work"
+is "create with no commit on the branch" 1 'no commits on master past main'
+gitrepo onmain https://github.com/somebody/somewhere.git main
+run_ '{"command":"create","title":"a change"}' "$dir/onmain"
+is "create on main itself" 1 'already on main'
+run_ '{"command":"show"}' "$dir/onmain"
+is "show without a number" 1 'give number'
+run_ '{"command":"list","limit":"lots","repo":"a/b"}' "$dir/onmain"
+is "a limit that is not a number" 1 'limit is a number'
+run_ "{\"command\":\"create\",\"path\":\"$dir/work\"}"
+is "a path to the repository" 1 'give title'
+
+# The askpass hands git a username and the token, and fails when there is no token.
+total=$((total + 1))
+user=$(BALAUR_GITHUB_TOKEN="$dir/offline-token" ./askpass "Username for 'https://github.com': ")
+pass=$(BALAUR_GITHUB_TOKEN="$dir/offline-token" ./askpass "Password for 'https://balaur-os@github.com': ")
+if [ "$user" != "balaur-os" ] || [ "$pass" != "offline-token" ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: the askpass answered: user=$user pass=$pass"
+fi
+total=$((total + 1))
+code=0
+BALAUR_GITHUB_TOKEN="$dir/no-such-token" ./askpass "Password: " > /dev/null 2>&1 || code=$?
+if [ "$code" = 0 ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: the askpass gave a token without a token file"
+fi
+
+# The calls to GitHub: only reads, and only when the person's token is there.
+if [ -s "$HOME/.balaur/github.token" ]; then
+	total=$((total + 1))
+	code=0
+	printf '{"command":"list","repo":"alexradunet/balaur-os"}' | ./run >"$dir/out" 2>"$dir/err" || code=$?
+	if [ "$code" != 0 ] || ! grep -q -e 'no open pull requests' -e '^#' "$dir/out"; then
+		wrong=$((wrong + 1))
+		echo "WRONG: listing the pull requests (exit $code): $(head -c 300 "$dir/out")"
+	fi
+	total=$((total + 1))
+	code=0
+	printf '{"command":"show","repo":"alexradunet/balaur-os","number":99999}' | ./run >"$dir/out" 2>"$dir/err" || code=$?
+	if [ "$code" != 1 ] || ! grep -q 'pull request #99999' "$dir/err"; then
+		wrong=$((wrong + 1))
+		echo "WRONG: showing a pull request that is not there (exit $code)"
+	fi
+	total=$((total + 1))
+	code=0
+	printf 'not-a-token\n' > "$dir/fake"
+	printf '{"command":"list","repo":"alexradunet/balaur-os"}' |
+		BALAUR_GITHUB_TOKEN="$dir/fake" ./run >"$dir/out" 2>"$dir/err" || code=$?
+	if [ "$code" != 1 ] || ! grep -q 'refused the token' "$dir/err"; then
+		wrong=$((wrong + 1))
+		echo "WRONG: a token that is not real (exit $code)"
+	fi
+else
+	echo "no token in ~/.balaur/github.token: the calls to GitHub were not checked"
+fi
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]

@@ -1,0 +1,20 @@
+{
+  "name": "github",
+  "description": "Push a branch to GitHub and open, read or sync the pull requests this repository develops by. Call it with command \"create\" to push the current branch and open a pull request into main (give title and body describing the change), \"list\" for the open pull requests, \"show\" with number for one pull request, or \"sync\" to fast-forward the local main to what is on GitHub and list the new commits (after the person merges a pull request). The GitHub token is read from ~/.balaur/github.token and never printed.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "command": { "type": "string", "enum": ["create", "list", "show", "sync"], "description": "What to do." },
+      "title": { "type": "string", "description": "create: the pull request's title, what it is about." },
+      "body": { "type": "string", "description": "create: the pull request's description." },
+      "draft": { "type": "boolean", "description": "create: open the pull request as a draft." },
+      "base": { "type": "string", "description": "create, sync: the branch the change pulls into; main by default." },
+      "number": { "type": "integer", "description": "show: the number of the pull request." },
+      "limit": { "type": "integer", "description": "list: the most pull requests to print; 20 by default." },
+      "repo": { "type": "string", "description": "The repo on GitHub, owner/name; by default the one of the origin remote." },
+      "path": { "type": "string", "description": "The folder of the git repository to work in; by default the working folder. Give it for create and sync when the working folder is not the repository." }
+    },
+    "required": ["command"]
+  },
+  "timeout": 60
+}
