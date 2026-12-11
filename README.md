@@ -31,6 +31,12 @@ Log in as `root` (no password) and type one line:
 
     setup-alpine -f https://raw.githubusercontent.com/alexradunet/balaur-os/main/install/install.sh
 
+**Sharing a phone's connection over USB?** Plug the phone in and turn on USB tethering
+first, then run `ip link` and check that its interface is listed (`usb0` or `enx...`; wait
+a few seconds and run it again if not). Run `setup-interfaces`, pick that interface and
+answer `dhcp`. With the network up, the line above skips its own automatic network step,
+which picks the first interface it sees and can pick one that is not the phone.
+
 It asks which disk to **erase**, a password for the user `balaur`, and a rescue
 password for root (keep that one on paper), then installs and tells you to reboot. Then log in as `balaur`: balaur runs since boot, and on the main console and the serial console your login joins it. Ctrl+D logs you out and leaves it running (tty2 gives a plain shell). The first start builds
 the agent (about a minute on four cores) and asks for your model server.
