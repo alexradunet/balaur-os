@@ -62,6 +62,7 @@ h=$dir/home
 balaur_ "$dir/none" hello
 same "no build and a source that does not compile: nothing to run" "$code" 1
 same "and no binary is left behind" "$(ls "$dir/none/bin" 2> /dev/null)" ""
+same "and, run by no head, it asks nothing" "$(grep -c 'setup-interfaces' "$dir/out")" 0
 
 next v1
 balaur_ "$h" hello
@@ -109,6 +110,70 @@ balaur_ "$h" still
 said "a source newer than the build is said" 'newer than the running build'
 said "a changed balaur command is said" "differs from install/balaur in $repo"
 same "and balaur still runs" "$(tail -n 1 "$dir/out")" "v2 still"
+
+# --- the head: a failure says how to get online and asks, and never just ends ---
+
+# Stand-ins: ip shows a way out once $dir/online exists; doas (setup-interfaces -r)
+# "connects" by creating it, and makes the next build work; the shell writes down that it ran.
+mkdir "$dir/net"
+cat > "$dir/net/ip" <<END
+#!/bin/sh
+[ ! -e "$dir/online" ] || echo "default via 10.0.0.1 dev wlan0"
+END
+cat > "$dir/net/doas" <<END
+#!/bin/sh
+echo "doas \$*" >> "$dir/net.calls"
+: > "$dir/online"
+cp "$dir/fixed" "$dir/next"
+END
+cat > "$dir/net/shell" <<END
+#!/bin/sh
+echo "shell" >> "$dir/net.calls"
+END
+chmod +x "$dir/net/ip" "$dir/net/doas" "$dir/net/shell"
+next v9
+mv "$dir/next" "$dir/fixed"
+sed "s|/etc/resolv.conf|$dir/resolv.conf|" balaur > "$dir/head"
+echo "nameserver 10.0.0.1" > "$dir/resolv.conf"
+# head_ <home> <answers>: runs the command as the head balaur, the answers on its input.
+head_() {
+	code=0
+	rm -f "$dir/net.calls"
+	printf "$2" | BALAUR_HEAD=1 BALAUR_REPO=$repo BALAUR_HOME=$1 HOME=$1 SHELL=$dir/net/shell \
+		PATH="$dir/net:$dir/bin:$PATH" sh "$dir/head" > "$dir/out" 2>&1 || code=$?
+}
+hh=$dir/head-home
+
+head_ "$hh" 's\nq\n'
+same "a failed first build asks, and q quits" "$code $(ls "$hh/bin" 2> /dev/null)" "1 "
+said "it says the build failed" 'could not be built'
+said "it says there is no network" 'no default route'
+said "it names the tool that connects" 'doas setup-interfaces -r'
+same "s gives a shell, and then it asks again" "$(cat "$dir/net.calls")" "shell"
+head_ "$hh" ''
+same "the end of the input quits too" "$code" 1
+
+head_ "$hh" 'n\n\n'
+same "n runs setup-interfaces through doas" "$(cat "$dir/net.calls")" "doas setup-interfaces -r"
+same "then Enter builds again, and balaur starts" "$code $(tail -n 1 "$dir/out")" "0 v9 "
+
+rm "$dir/online"
+head_ "$hh" '\n'
+said "with no model server yet and no network, it says so" 'asks for a model server next'
+same "and Enter goes on" "$code $(tail -n 1 "$dir/out")" "0 v9 "
+head_ "$hh" 'q\n'
+same "or q quits" "$code" 1
+
+: > "$dir/online"
+: > "$dir/resolv.conf"
+head_ "$hh" 'q\n'
+said "a route with no DNS server is said" 'no DNS server'
+
+mkdir -p "$hh/.config/balaur/providers"
+: > "$hh/.config/balaur/providers/home.json"
+rm "$dir/online"
+head_ "$hh" ''
+same "with a model server saved, nothing is asked" "$code $(tail -n 1 "$dir/out")" "0 v9 "
 
 # --- balaur-ship: a whole copy or none, and nothing in it the agent can still write ---
 
