@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balaur OS</title>
+<meta name="description" content="A terminal-only OS you shape by asking: Alpine Linux as shipped, plus balaur, an agent that writes its own extensions on your machine. No two balaurs are alike.">
+<meta property="og:title" content="Balaur OS: no two balaurs are alike">
+<meta property="og:description" content="Alpine Linux as shipped, plus an agent that grows on your machine by your asking.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2300aa00'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='20' font-weight='700' text-anchor='middle' fill='%23000'%3Eb%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+/* The palette is balaur's own: the 16 colours of the Linux console, the cyan, dim and red
+   balaur prints, and tmux's green status row. */
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --panel: #111111;
+  --panel-2: #161616;
+  --line: #262626;
+  --text: #d6d6d6;
+  --bright: #ffffff;
+  --dim: #8c8c8c;
+  --cyan: #55ffff;
+  --cyan-soft: #2fb8b8;
+  --green: #00aa00;
+  --green-bright: #55ff55;
+  --yellow: #ffff55;
+  --red: #ff5555;
+  --mono: "IBM Plex Mono", ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --gutter: clamp(16px, 4vw, 40px);
+  --max: 1120px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.65 var(--mono);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+a { color: var(--cyan); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+code { font-family: var(--mono); color: var(--yellow); font-size: .95em; }
+.wrap { max-width: var(--max); margin: 0 auto; padding: 0 var(--gutter); }
+::selection { background: var(--cyan); color: #000; }
+
+/* The wordmark is a tmux session name: [balaur] on the green row. */
+.mark {
+  display: inline-flex; align-items: center; gap: 0;
+  background: var(--green); color: #000; font-weight: 700;
+  padding: 1px 8px; letter-spacing: .02em; border-radius: 2px;
+}
+.mark .os { color: #003300; font-weight: 600; margin-left: 6px; }
+
+/* Nav */
+nav.top {
+  position: sticky; top: 0; z-index: 10;
+  background: rgba(10,10,10,.88); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+nav.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 16px; }
+nav.top ul { display: flex; gap: 22px; list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
+nav.top ul a { color: var(--dim); }
+nav.top ul a:hover { color: var(--bright); text-decoration: none; }
+nav.top .gh { color: var(--text); border: 1px solid var(--line); padding: 4px 10px; border-radius: 3px; font-size: 13px; }
+nav.top .gh:hover { border-color: var(--dim); text-decoration: none; }
+@media (max-width: 760px) { nav.top ul { display: none; } }
+
+/* Hero */
+.hero { padding: clamp(56px, 10vw, 112px) 0 48px; }
+.eyebrow { color: var(--dim); font-size: 13px; letter-spacing: .04em; margin: 0 0 22px; }
+.eyebrow b { color: var(--green-bright); font-weight: 500; }
+h1 {
+  font-size: clamp(40px, 8.2vw, 92px); line-height: 1.02; letter-spacing: -.035em;
+  color: var(--bright); margin: 0 0 28px; font-weight: 700;
+}
+h1 .cur { display: inline-block; width: .55em; height: .9em; background: var(--cyan); vertical-align: -.06em; margin-left: .08em; animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { h1 .cur { animation: none; } }
+.lede { font-size: clamp(15.5px, 1.6vw, 18px); max-width: 64ch; color: var(--text); margin: 0 0 32px; }
+.lede b { color: var(--bright); font-weight: 600; }
+.ctas { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 18px; }
+.btn {
+  display: inline-block; padding: 10px 18px; border-radius: 3px; font-weight: 600; font-size: 14px;
+  border: 1px solid var(--line); color: var(--bright);
+}
+.btn.primary { background: var(--cyan); color: #000; border-color: var(--cyan); }
+.btn:hover { text-decoration: none; filter: brightness(1.1); }
+.btn.ghost:hover { border-color: var(--dim); }
+.fineprint { font-size: 12.5px; color: var(--dim); }
+
+/* The console: a mock of the tmux window the head balaur runs in. */
+.console {
+  margin-top: 56px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+  background: #000; box-shadow: 0 30px 80px -30px rgba(85,255,255,.12);
+}
+.console .screen { padding: 18px 20px 14px; font-size: 13.5px; line-height: 1.6; min-height: 300px; overflow-x: auto; white-space: pre; }
+.console .row1, .console .row2 { display: flex; justify-content: space-between; gap: 18px; font-size: 12.5px; padding: 0 8px; white-space: pre; overflow: hidden; }
+.console .row1 { background: var(--green); color: #000; }
+.console .row2 { background: #000; color: #c0c0c0; }
+.console .row1 b { font-weight: 700; }
+.console .tag { color: var(--cyan); font-weight: 700; }
+.console .label { display: flex; justify-content: space-between; padding: 8px 12px; font-size: 11.5px; color: var(--dim); background: var(--panel); border-top: 1px solid var(--line); }
+.t-user { color: var(--bright); font-weight: 700; }
+.t-call { color: var(--cyan); }
+.t-res { color: var(--dim); }
+.t-ask { color: var(--cyan); }
+.t-reply { color: #c0c0c0; }
+.t-pw { color: #c0c0c0; }
+.t-ok { color: var(--green-bright); }
+.t-y { color: var(--yellow); }
+
+/* Sections */
+section { padding: clamp(64px, 9vw, 110px) 0; border-top: 1px solid var(--line); }
+.kicker { color: var(--green-bright); font-size: 13px; margin: 0 0 14px; }
+.kicker::before { content: "## "; color: var(--dim); }
+h2 { font-size: clamp(28px, 4.4vw, 48px); line-height: 1.08; letter-spacing: -.03em; color: var(--bright); margin: 0 0 20px; font-weight: 700; }
+h2 .soft { color: var(--dim); }
+.intro { max-width: 66ch; margin: 0 0 40px; }
+h3 { font-size: 16px; color: var(--bright); margin: 0 0 8px; font-weight: 600; }
+
+/* One sentence in */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+.chip {
+  font: inherit; font-size: 13.5px; cursor: pointer; padding: 7px 12px; border-radius: 3px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+}
+.chip:hover { border-color: var(--dim); }
+.chip[aria-pressed="true"] { background: var(--cyan); color: #000; border-color: var(--cyan); }
+.chip .n { color: var(--dim); margin-right: 6px; }
+.chip[aria-pressed="true"] .n { color: #005555; }
+.demo { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 900px) { .demo { grid-template-columns: 1fr; } }
+.demo .console { margin-top: 0; }
+.demo .screen { min-height: 360px; }
+.mine { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.mine h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.mine h3 small { color: var(--dim); font-weight: 400; font-size: 12px; }
+.mine pre { margin: 0; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; color: var(--text); }
+.mine .new { color: var(--green-bright); }
+.mine .hash { color: var(--yellow); }
+.mine .empty { color: var(--dim); font-style: italic; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px; margin: 0; }
+.facts dt { color: var(--dim); }
+.facts dd { margin: 0; color: var(--text); }
+.reset { align-self: flex-start; font: inherit; font-size: 12px; color: var(--dim); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.reset:hover { color: var(--bright); }
+
+/* Grids of cards */
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.card { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 20px; min-width: 0; }
+.card p { margin: 0 0 12px; font-size: 14px; }
+.card p:last-child { margin-bottom: 0; }
+.card .path { display: block; font-size: 12.5px; color: var(--yellow); margin-bottom: 12px; overflow-wrap: anywhere; }
+.card .back { font-size: 12.5px; color: var(--dim); border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 14px; }
+.card .back b { color: var(--green-bright); font-weight: 500; }
+.card .num { color: var(--dim); font-size: 12px; display: block; margin-bottom: 10px; }
+
+/* The plug */
+.plug { margin-top: 28px; border: 1px solid var(--line); border-radius: 6px; padding: 20px; background: var(--panel-2); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.plug div { font-size: 13.5px; min-width: 0; }
+.plug code { display: block; margin-top: 6px; color: var(--yellow); font-size: 12.5px; overflow-wrap: anywhere; }
+.plug .arrow { color: var(--cyan); font-weight: 700; }
+@media (max-width: 760px) { .plug { grid-template-columns: 1fr; } }
+
+/* Edges */
+.edges { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .edges { grid-template-columns: 1fr; } }
+.edge { border-left: 2px solid var(--green); padding: 4px 0 4px 18px; }
+.edge.no { border-left-color: var(--red); }
+.edge p { margin: 0; font-size: 14px; }
+.edge + .edge { margin-top: 0; }
+
+/* Table */
+.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.tbl th, .tbl td { text-align: left; padding: 12px 14px 12px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tbl th { color: var(--dim); font-weight: 500; font-size: 12px; letter-spacing: .03em; }
+.tbl td:first-child { color: var(--bright); white-space: nowrap; }
+.tbl-wrap { overflow-x: auto; }
+@media (max-width: 640px) {
+  .tbl thead { display: none; }
+  .tbl, .tbl tbody, .tbl tr, .tbl td { display: block; width: 100%; }
+  .tbl tr { border-bottom: 1px solid var(--line); padding: 10px 0; }
+  .tbl td { border: 0; padding: 2px 0; white-space: normal !important; }
+}
+
+/* Warnings */
+.warn { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 680px) { .warn { grid-template-columns: 1fr; } }
+.warn .card { border-color: #3a1f1f; background: #120c0c; }
+.warn h3::before { content: "! "; color: var(--red); }
+
+/* Install */
+.steps { counter-reset: s; display: grid; gap: 14px; }
+.step { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; align-items: start; }
+.step::before { counter-increment: s; content: counter(s, decimal-leading-zero); color: var(--dim); font-size: 13px; padding-top: 2px; }
+.step p { margin: 0 0 8px; }
+.cmd { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 4px; background: #000; overflow: hidden; }
+.cmd code { flex: 1; padding: 11px 14px; color: var(--bright); font-size: 13px; overflow-x: auto; white-space: nowrap; }
+.cmd code::before { content: "$ "; color: var(--dim); }
+.cmd code.root::before { content: "# "; }
+.copy { font: inherit; font-size: 12px; background: var(--panel-2); color: var(--text); border: 0; border-left: 1px solid var(--line); padding: 0 14px; cursor: pointer; }
+.copy:hover { color: var(--bright); background: #1d1d1d; }
+.copy.done { color: var(--green-bright); }
+
+/* Read more */
+.docs { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.docs a { display: block; border: 1px solid var(--line); border-radius: 6px; padding: 16px; background: var(--panel); color: var(--text); }
+.docs a:hover { border-color: var(--cyan-soft); text-decoration: none; }
+.docs a b { display: block; color: var(--bright); margin-bottom: 4px; }
+.docs a span { font-size: 13px; color: var(--dim); }
+
+/* Closing */
+.closing { text-align: center; }
+.closing h2 { font-size: clamp(34px, 6.5vw, 72px); }
+.closing .ctas { justify-content: center; }
+footer { border-top: 1px solid var(--line); padding: 36px 0 48px; font-size: 13px; color: var(--dim); }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 20px; align-items: center; }
+footer a { color: var(--dim); }
+footer a:hover { color: var(--bright); }
+footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+
+<nav class="top" aria-label="Main">
+  <div class="wrap">
+    <a href="#" class="mark" aria-label="Balaur OS, home">[balaur]<span class="os">os</span></a>
+    <ul>
+      <li><a href="#grow">Grow</a></li>
+      <li><a href="#edges">Edges</a></li>
+      <li><a href="#back">Way back</a></li>
+      <li><a href="#install">Install</a></li>
+    </ul>
+    <a class="gh" href="https://github.com/alexradunet/balaur-os">GitHub ↗</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow"><b>Alpine Linux as shipped</b> + an agent that grows on your machine</p>
+    <h1>No two balaurs<br>are alike.<span class="cur" aria-hidden="true"></span></h1>
+    <p class="lede">
+      Balaur OS is a terminal-only operating system that you shape by asking.
+      It is stock Alpine Linux plus <b>balaur</b>, a small agent written in Rust, which
+      writes its own tools, skills and settings on your PC and explains as it goes.
+      Everyone starts from the same install. A month later, <b>yours is like no one else's.</b>
+    </p>
+    <div class="ctas">
+      <a class="btn primary" href="#install">Install it</a>
+      <a class="btn ghost" href="#grow">See how it grows →</a>
+    </div>
+    <p class="fineprint">x86_64 PC or VM with UEFI · wired network · any model server that speaks Chat Completions · MIT</p>
+
+    <div class="console" role="img" aria-label="An illustration of balaur on the console: asked to show the battery in the status row, it writes an extension, checks it and plugs it in.">
+      <div class="screen"><span class="t-user">› show my battery charge in the status row</span>
+<span class="t-reply">I'll make it an extension that adds to tmux's row, so you can take it out again.</span>
+<span class="t-call">▸ sh</span> mkdir -p ~/.balaur/extensions.off/battery
+<span class="t-call">▸ write</span> ~/.balaur/extensions.off/battery/tmux.conf
+<span class="t-res">  set -ag status-right ' bat #(cat /sys/class/power_supply/BAT0/capacity)%%'</span>
+<span class="t-call">▸ write</span> ~/.balaur/extensions.off/battery/tmux.off.conf
+<span class="t-call">▸ sh</span> mv ~/.balaur/extensions.off/battery ~/.balaur/extensions/
+<span class="t-call">▸ sh</span> tmux source-file ~/.balaur/extensions/battery/tmux.conf
+<span class="t-call">▸ sh</span> cd ~/.balaur &amp;&amp; git add -A &amp;&amp; git commit -qm "Plug in battery"
+<span class="t-reply">Done: the charge is at the right of the first row. To take it out, its
+README says which file undoes it.</span>
+
+<span class="t-user">› </span></div>
+      <div class="row1"><span><b>[balaur]</b> 0:balaur*</span><span><b>your-model 14%</b>  09:41 bat 87%</span></div>
+      <div class="row2"><span><span class="tag">balaur</span> /new  /resume  /model  /compact  /yolo  $ cmd  $ shell  C-d leave   <span class="tag">tmux</span> C-b Q quit balaur  C-b [ scroll</span><span></span></div>
+      <div class="label"><span>tty1 · the head balaur, inside tmux</span><span>an illustration</span></div>
+    </div>
+  </div>
+</header>
+
+<section id="grow">
+  <div class="wrap">
+    <p class="kicker">grow</p>
+    <h2>One sentence in.<br><span class="soft">A different balaur out.</span></h2>
+    <p class="intro">
+      balaur has one tool of its own, a shell. Everything else it gains by writing it:
+      a folder of files, plugged in where it looks. Ask for something below and watch your
+      <code>~/.balaur</code> fill up. The order you ask in is yours, and so is the history.
+    </p>
+
+    <div class="chips" role="group" aria-label="Things to ask balaur">
+      <button class="chip" data-k="tool"><span class="n">1</span>a tool that counts words</button>
+      <button class="chip" data-k="look"><span class="n">2</span>draw headings in yellow</button>
+      <button class="chip" data-k="skill"><span class="n">3</span>remember how I publish my blog</button>
+      <button class="chip" data-k="key"><span class="n">4</span>a key that opens my notes</button>
+      <button class="chip" data-k="pkg"><span class="n">5</span>install htop</button>
+    </div>
+
+    <div class="demo">
+      <div class="console" aria-live="polite">
+        <div class="screen" id="demo-screen"></div>
+        <div class="row1"><span><b>[balaur]</b> 0:balaur*</span><span><b>your-model</b>  09:41</span></div>
+        <div class="label"><span id="demo-surface">pick something to ask</span><span>an illustration</span></div>
+      </div>
+      <aside class="mine" aria-label="Your balaur so far">
+        <h3>your balaur <small id="mine-count">0 changes</small></h3>
+        <pre id="mine-tree"></pre>
+        <div>
+          <h3>git -C ~/.balaur log --oneline</h3>
+          <pre id="mine-log"><span class="empty">nothing yet</span></pre>
+        </div>
+        <dl class="facts" id="mine-facts"></dl>
+        <button class="reset" id="mine-reset" hidden>start again from a fresh install</button>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<section id="surfaces">
+  <div class="wrap">
+    <p class="kicker">surfaces</p>
+    <h2>Four places it grows.<br><span class="soft">Each one with a way out.</span></h2>
+    <p class="intro">
+      balaur grows without changes to its core and without changes to anything Alpine ships.
+      Each capability lands on one of four surfaces, all plain text you can read with
+      <code>ls</code> and <code>cat</code>.
+    </p>
+    <div class="grid">
+      <div class="card">
+        <span class="num">01</span>
+        <h3>Extensions</h3>
+        <span class="path">~/.balaur/extensions/&lt;name&gt;/</span>
+        <p>A new tool, a hook on what balaur does, text for its prompt, or a renderer that redraws the chat. Shell and <code>jq</code> for most; Rust when it grows.</p>
+        <p class="back">way back: <b>move the folder out</b></p>
+      </div>
+      <div class="card">
+        <span class="num">02</span>
+        <h3>Skills</h3>
+        <span class="path">~/.balaur/skills/&lt;name&gt;.md</span>
+        <p>Instructions for a task, in markdown, read only when the task comes up. How you deploy, how your repo is laid out, what you always forget.</p>
+        <p class="back">way back: <b>delete the file</b></p>
+      </div>
+      <div class="card">
+        <span class="num">03</span>
+        <h3>tmux</h3>
+        <span class="path">extension/tmux.conf + tmux.off.conf</span>
+        <p>Keys, status rows, hooks and logs for the terminals balaur works in. tmux as shipped, extended through its own configuration.</p>
+        <p class="back">way back: <b>source tmux.off.conf</b></p>
+      </div>
+      <div class="card">
+        <span class="num">04</span>
+        <h3>The system</h3>
+        <span class="path">apk · OpenRC · /etc under git</span>
+        <p>Packages from Alpine's repositories, services, settings in files named <code>balaur*</code>. Every root step asks for your password.</p>
+        <p class="back">way back: <b>apk del · etckeeper revert</b></p>
+      </div>
+    </div>
+
+    <div class="plug" aria-label="A folder is the plug">
+      <div><span class="arrow">build</span> outside where balaur looks<code>~/.balaur/extensions.off/x</code></div>
+      <div><span class="arrow">plug in</span> by moving the folder<code>mv …/extensions.off/x ~/.balaur/extensions/</code></div>
+      <div><span class="arrow">plug out</span> by moving it back<code>mv ~/.balaur/extensions/x …/extensions.off/</code></div>
+    </div>
+  </div>
+</section>
+
+<section id="edges">
+  <div class="wrap">
+    <p class="kicker">edges</p>
+    <h2>Grow it any way you like.<br><span class="soft">Alpine and your PC draw the edges.</span></h2>
+    <p class="intro">
+      A balaur can become almost anything a terminal and a package manager can make. What it
+      will not do is rebuild the base or pretend your hardware is something else. Those edges
+      are what keep every balaur readable, and fixable with stock tools.
+    </p>
+    <div class="edges">
+      <div class="edge"><h3>Anything Alpine packages</h3><p>Alpine's kernel, init, packages and defaults, used as shipped. Whatever is in Alpine's repositories is one <code>doas apk add</code> away, after your password.</p></div>
+      <div class="edge no"><h3>Nothing Alpine already ships, rebuilt</h3><p>No custom kernel, no patched tmux, no own ISO. Our work starts above the login prompt.</p></div>
+      <div class="edge"><h3>Anything a terminal can show</h3><p>Shells, editors, compilers, full-screen programs in their own tmux sessions. 16 colours, bold and dim, ASCII and common accented letters.</p></div>
+      <div class="edge no"><h3>No desktop, no browser, no mouse</h3><p>No display server, compositor or web engine in the base. No images on the console. That is the deal.</p></div>
+      <div class="edge"><h3>Any model you can reach</h3><p>balaur speaks Chat Completions: a hosted service, or a server you run yourself (llama.cpp, vLLM, Ollama). No provider is built in.</p></div>
+      <div class="edge no"><h3>What your PC has, and no more</h3><p>x86_64 with UEFI and a wired network, or a phone sharing its connection over USB. Wi-Fi is not set up yet. Tried on a 4 GB VM; real hardware only as far as recorded.</p></div>
+      <div class="edge"><h3>Its own code, too</h3><p>balaur builds itself on the device: Rust, cargo and a C compiler are installed. A new build replaces the running one only once it starts.</p></div>
+      <div class="edge no"><h3>Root, only with you</h3><p>balaur runs as you. Every command as root asks for your password, every time. Typing <code>/yolo</code> lifts that, until you switch it off or leave.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="back">
+  <div class="wrap">
+    <p class="kicker">way back</p>
+    <h2>Every change can be undone.<br><span class="soft">Except a broken disk.</span></h2>
+    <p class="intro">An agent that changes its own system needs a way back from each change. Here is each one, and the one place where there is none.</p>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead><tr><th>What changed</th><th>How</th><th>The way back</th></tr></thead>
+        <tbody>
+          <tr><td>balaur itself</td><td><code>balaur --rebuild</code> builds beside the running one, checks it starts, then switches</td><td><code>balaur --previous</code></td></tr>
+          <tr><td>Its extensions and skills</td><td>Folders and files in <code>~/.balaur</code>, a git repository of its own</td><td>Move the folder out, or <code>git revert</code></td></tr>
+          <tr><td>Alpine's packages</td><td><code>apk</code>, after your password; kernel and boot changes need your yes</td><td>The older package stays in apk's cache</td></tr>
+          <tr><td>/etc</td><td>A git repository kept by etckeeper, committed around every apk run</td><td><code>doas git -C /etc revert</code></td></tr>
+          <tr><td>The whole machine</td><td>Nothing on real hardware</td><td>The Alpine USB stick and a reinstall. Back up your home folder</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="know">
+  <div class="wrap">
+    <p class="kicker">before you install</p>
+    <h2>It is early,<br><span class="soft">and it has a shell on your PC.</span></h2>
+    <p class="intro">An early, one-person project. No other system whose only interface is an agent's terminal was found to learn from. Read this first.</p>
+    <div class="warn">
+      <div class="card"><h3>The agent runs as you</h3><p>It can read, change or delete anything in your home folder, your SSH and API keys included, and send data anywhere on the network.</p></div>
+      <div class="card"><h3>The gate is not a wall</h3><p>A small filter lets everyday commands through without asking. It matches text and can be fooled; it is there to ask less, not to protect you.</p></div>
+      <div class="card"><h3>Root needs your password</h3><p>Every time, for one command. The separate root password is your rescue login on the console. Never give it to the agent.</p></div>
+      <div class="card"><h3>No whole-machine undo</h3><p>If the system breaks badly, the way back is the Alpine USB stick and a reinstall. Keep a copy of what matters.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <p class="kicker">install</p>
+    <h2>One line at Alpine's prompt.</h2>
+    <p class="intro">On a PC or a virtual machine with a wired network. The installer is short: <a href="https://github.com/alexradunet/balaur-os/blob/main/install/install.sh">read it</a> before you run it.</p>
+    <div class="steps">
+      <div class="step"><div>
+        <p>Boot the Alpine <b>standard</b> x86_64 ISO from <a href="https://alpinelinux.org/downloads/">alpinelinux.org/downloads</a>, after checking it against the <code>.sha256</code> beside it:</p>
+        <div class="cmd"><code>sha256sum -c alpine-standard-*.iso.sha256</code><button class="copy">Copy</button></div>
+      </div></div>
+      <div class="step"><div>
+        <p>Log in as <code>root</code> (no password) and type:</p>
+        <div class="cmd"><code class="root">setup-alpine -f https://raw.githubusercontent.com/alexradunet/balaur-os/main/install/install.sh</code><button class="copy">Copy</button></div>
+      </div></div>
+      <div class="step"><div>
+        <p>It asks which disk to <b>erase</b>, a password for the user <code>balaur</code>, and a rescue password for root (keep that one on paper). Then reboot.</p>
+      </div></div>
+      <div class="step"><div>
+        <p>Log in as <code>balaur</code>. balaur has been running since boot and your login joins it. The first start builds the agent (about a minute on four cores) and asks for your model server's URL, key and model, and tests them.</p>
+      </div></div>
+      <div class="step"><div>
+        <p>Ask it for something. It is yours from here.</p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<section id="read">
+  <div class="wrap">
+    <p class="kicker">read more</p>
+    <h2>Everything is written down.</h2>
+    <p class="intro">Balaur OS is meant to teach how Linux works, with balaur explaining. The design lives in four plain files, and balaur reads them too.</p>
+    <div class="docs">
+      <a href="https://github.com/alexradunet/balaur-os/blob/main/PLAN.md"><b>PLAN.md</b><span>Every decision in force, and why. Only what is built.</span></a>
+      <a href="https://github.com/alexradunet/balaur-os/blob/main/ROADMAP.md"><b>ROADMAP.md</b><span>What is planned, and what would start each part.</span></a>
+      <a href="https://github.com/alexradunet/balaur-os/blob/main/LEARN.md"><b>LEARN.md</b><span>The terms, for someone new to operating systems.</span></a>
+      <a href="https://github.com/alexradunet/balaur-os/tree/main/skills"><b>skills/</b><span>What balaur reads before a task, including how to extend itself.</span></a>
+    </div>
+  </div>
+</section>
+
+<section class="closing">
+  <div class="wrap">
+    <p class="kicker" style="display:inline-block">the name</p>
+    <p class="intro" style="margin: 0 auto 28px; text-align: center;">A balaur is the many-headed dragon of Romanian tales. Here, the head is the one you talk to, and the others are the sub-agents it starts.</p>
+    <h2>No two balaurs<br>are alike.</h2>
+    <div class="ctas">
+      <a class="btn primary" href="#install">Grow yours</a>
+      <a class="btn ghost" href="https://github.com/alexradunet/balaur-os">Source on GitHub ↗</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span><span class="mark">[balaur]<span class="os">os</span></span>&nbsp;&nbsp;Alpine as shipped. The rest grows on you.</span>
+    <span class="links">
+      <a href="https://github.com/alexradunet/balaur-os">GitHub</a>
+      <a href="https://github.com/alexradunet/balaur-os/blob/main/README.md">README</a>
+      <a href="https://github.com/alexradunet/balaur-os/blob/main/LICENSE">MIT licence</a>
+      <a href="https://alpinelinux.org">Alpine Linux</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  // Each scenario: what the person asks, what balaur would print, what it adds.
+  // The lines follow balaur's real shape: › for the person, ▸ for a call, ? for a question.
+  var S = {
+    tool: {
+      surface: "extension · a new tool",
+      lines: [
+        ["user", "› a tool that counts the words in a file"],
+        ["reply", "A tool is a folder with tool.json and an executable run. I'll build it in"],
+        ["reply", "extensions.off first, so I never see a half-written one."],
+        ["call", "▸ sh mkdir -p ~/.balaur/extensions.off/word_count"],
+        ["call", "▸ write ~/.balaur/extensions.off/word_count/tool.json"],
+        ["call", "▸ write ~/.balaur/extensions.off/word_count/run"],
+        ["res", '  wc -w < "$(jq -r .path)"'],
+        ["call", "▸ sh cd ~/.balaur/extensions.off/word_count && chmod +x run && ./check"],
+        ["ok", "  ok"],
+        ["call", "▸ sh mv ~/.balaur/extensions.off/word_count ~/.balaur/extensions/"],
+        ["reply", "Plugged in. It is live from the next message. Since I wrote it, you are"],
+        ["reply", "asked each time it runs:"],
+        ["ask", "▸ word_count"],
+        ["res", '  {"path":"notes.md"}'],
+        ["ask", "? word_count comes from an extension balaur wrote itself. Run it? [y/N] y"]
+      ],
+      add: ["extensions/word_count/tool.json", "extensions/word_count/run", "extensions/word_count/check", "extensions/word_count/README.md"],
+      commit: "Plug in word_count: count a file's words",
+      back: "mv the folder to extensions.off/"
+    },
+    look: {
+      surface: "extension · a renderer",
+      lines: [
+        ["user", "› draw headings in yellow"],
+        ["reply", "The chat is drawn by the look extension. I'll copy it under another name;"],
+        ["reply", "a copy in ~/.balaur/extensions draws in its place."],
+        ["call", "▸ sh cp -r /usr/local/share/balaur/extensions/look ~/.balaur/extensions.off/mylook"],
+        ["call", "▸ edit ~/.balaur/extensions.off/mylook/look.conf"],
+        ["res", "  heading       bold cyan   →   heading       bold yellow"],
+        ["call", "▸ sh cd ~/.balaur/extensions.off/mylook && ./check"],
+        ["ok", "  ok"],
+        ["call", "▸ sh mv ~/.balaur/extensions.off/mylook ~/.balaur/extensions/"],
+        ["reply", "Headings are yellow from this reply on. Move mylook out and look draws again."]
+      ],
+      add: ["extensions/mylook/render", "extensions/mylook/look.conf", "extensions/mylook/look.awk"],
+      commit: "Plug in mylook: yellow headings",
+      back: "mv mylook out; look draws again"
+    },
+    skill: {
+      surface: "skill · instructions for a task",
+      lines: [
+        ["user", "› remember how I publish my blog: build with zola, copy public/ over rsync"],
+        ["reply", "That fits a skill: a markdown file I read only when the task comes up."],
+        ["call", "▸ write ~/.balaur/skills/blog.md"],
+        ["res", "  description: How to build and publish the person's blog. Load it before"],
+        ["res", "  publishing.  # Publishing the blog  1. zola build  2. rsync -av public/ ..."],
+        ["call", "▸ sh git -C ~/.balaur add skills/blog.md"],
+        ["reply", "Saved. Next time you say \"publish the blog\", I load it first. I have not"],
+        ["reply", "run these commands yet, so the skill marks them as not tried."]
+      ],
+      add: ["skills/blog.md"],
+      commit: "Add the blog skill",
+      back: "delete skills/blog.md"
+    },
+    key: {
+      surface: "tmux · a key binding",
+      lines: [
+        ["user", "› a key that opens my notes"],
+        ["reply", "A tmux key, in an extension, with a file that undoes it."],
+        ["call", "▸ sh mkdir -p ~/.balaur/extensions.off/notes"],
+        ["call", "▸ write ~/.balaur/extensions.off/notes/tmux.conf"],
+        ["res", "  bind-key N new-window -n notes 'vi ~/notes.md'"],
+        ["call", "▸ write ~/.balaur/extensions.off/notes/tmux.off.conf"],
+        ["res", "  unbind-key N"],
+        ["call", "▸ sh mv ~/.balaur/extensions.off/notes ~/.balaur/extensions/"],
+        ["call", "▸ sh tmux source-file ~/.balaur/extensions/notes/tmux.conf"],
+        ["reply", "Press Ctrl+B then N. Ctrl+B then B brings you back to me."]
+      ],
+      add: ["extensions/notes/tmux.conf", "extensions/notes/tmux.off.conf", "extensions/notes/README.md"],
+      commit: "Plug in notes: C-b N opens ~/notes.md",
+      back: "tmux source-file tmux.off.conf"
+    },
+    pkg: {
+      surface: "the system · a package from Alpine",
+      lines: [
+        ["user", "› install htop"],
+        ["reply", "htop is in Alpine's repositories. This needs root, so you'll be asked."],
+        ["ask", "▸ sh"],
+        ["res", "  doas apk add htop"],
+        ["ask", "? It installs or removes software. Run it? [y/N] y"],
+        ["pw", "doas (balaur@pc) password: "],
+        ["res", "(1/2) Installing libncursesw ..."],
+        ["res", "(2/2) Installing htop ..."],
+        ["ok", "OK: htop is in /etc/apk/world"],
+        ["reply", "etckeeper committed the change in /etc. htop is full-screen, so I start it"],
+        ["reply", "in its own tmux session: Ctrl+B then S to switch to it."]
+      ],
+      sys: "/etc/apk/world  + htop",
+      commit: null,
+      back: "doas apk del htop"
+    }
+  };
+
+  var screen = document.getElementById("demo-screen");
+  var surface = document.getElementById("demo-surface");
+  var treeEl = document.getElementById("mine-tree");
+  var logEl = document.getElementById("mine-log");
+  var countEl = document.getElementById("mine-count");
+  var factsEl = document.getElementById("mine-facts");
+  var resetEl = document.getElementById("mine-reset");
+  var chips = document.querySelectorAll(".chip");
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var timer = null;
+
+  // What this visitor's balaur has grown, in the order they asked.
+  var state = { done: [], files: [], sys: [], log: [] };
+
+  function hash() {
+    var a = new Uint8Array(4);
+    (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach(function (_, i) { a[i] = Math.random() * 256; });
+    return Array.prototype.map.call(a, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("").slice(0, 7);
+  }
+
+  function line(kind, text) {
+    var s = document.createElement("span");
+    s.className = "t-" + kind;
+    s.textContent = text;
+    return s;
+  }
+
+  function play(k) {
+    var sc = S[k];
+    clearTimeout(timer);
+    screen.textContent = "";
+    surface.textContent = sc.surface;
+    var i = 0;
+    function next() {
+      if (i >= sc.lines.length) { screen.appendChild(line("user", "\n› ")); return; }
+      if (i) screen.appendChild(document.createTextNode("\n"));
+      screen.appendChild(line(sc.lines[i][0], sc.lines[i][1]));
+      i++;
+      if (reduce) next(); else timer = setTimeout(next, i === 1 ? 380 : 170);
+    }
+    next();
+    grow(k);
+  }
+
+  function grow(k) {
+    if (state.done.indexOf(k) !== -1) return;
+    var sc = S[k];
+    state.done.push(k);
+    (sc.add || []).forEach(function (f) { state.files.push({ f: f, fresh: true }); });
+    if (sc.sys) state.sys.push(sc.sys);
+    state.log.unshift({ h: hash(), m: sc.commit || "(in /etc: etckeeper's commit for apk)" });
+    render(k);
+  }
+
+  function render(latest) {
+    var fresh = latest ? (S[latest].add || []) : [];
+    treeEl.textContent = "";
+    treeEl.appendChild(document.createTextNode("~/.balaur/\n"));
+    var paths = state.files.map(function (x) { return x.f; }).sort();
+    if (!paths.length) treeEl.appendChild(line("res", "  (a fresh install: nothing of yours yet)\n"));
+    paths.forEach(function (p) {
+      var s = document.createElement("span");
+      if (fresh.indexOf(p) !== -1) s.className = "new";
+      s.textContent = "  " + p + "\n";
+      treeEl.appendChild(s);
+    });
+    state.sys.forEach(function (x) { treeEl.appendChild(line("y", x + "\n")); });
+
+    logEl.textContent = "";
+    if (!state.log.length) { var e = document.createElement("span"); e.className = "empty"; e.textContent = "nothing yet"; logEl.appendChild(e); }
+    state.log.forEach(function (c) {
+      var h = document.createElement("span"); h.className = "hash"; h.textContent = c.h;
+      logEl.appendChild(h); logEl.appendChild(document.createTextNode(" " + c.m + "\n"));
+    });
+
+    var n = state.done.length;
+    countEl.textContent = n + (n === 1 ? " change" : " changes");
+    factsEl.textContent = "";
+    if (latest) {
+      [["surface", S[latest].surface], ["way back", S[latest].back]].forEach(function (p) {
+        var dt = document.createElement("dt"); dt.textContent = p[0];
+        var dd = document.createElement("dd"); dd.textContent = p[1];
+        factsEl.appendChild(dt); factsEl.appendChild(dd);
+      });
+    }
+    if (n >= 2) {
+      var dt = document.createElement("dt"); dt.textContent = "order";
+      var dd = document.createElement("dd"); dd.textContent = state.done.join(" → ") + " (yours alone)";
+      factsEl.appendChild(dt); factsEl.appendChild(dd);
+    }
+    resetEl.hidden = n === 0;
+  }
+
+  chips.forEach(function (c) {
+    c.setAttribute("aria-pressed", "false");
+    c.addEventListener("click", function () {
+      chips.forEach(function (o) { o.setAttribute("aria-pressed", o === c ? "true" : "false"); });
+      play(c.getAttribute("data-k"));
+    });
+  });
+  resetEl.addEventListener("click", function () {
+    state = { done: [], files: [], sys: [], log: [] };
+    chips.forEach(function (o) { o.setAttribute("aria-pressed", "false"); });
+    clearTimeout(timer);
+    screen.textContent = "";
+    screen.appendChild(line("user", "› "));
+    surface.textContent = "pick something to ask";
+    render(null);
+  });
+
+  // Start empty, with the prompt waiting; ask the first thing once the demo is in view,
+  // unless the visitor has already picked something.
+  screen.appendChild(line("user", "› "));
+  render(null);
+  if ("IntersectionObserver" in window) {
+    var io = new IntersectionObserver(function (es) {
+      if (!es[0].isIntersecting) return;
+      io.disconnect();
+      if (!state.done.length) chips[0].click();
+    }, { threshold: 0.5 });
+    io.observe(screen);
+  }
+
+  // Copy buttons.
+  document.querySelectorAll(".copy").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var t = b.previousElementSibling.textContent;
+      var done = function () { b.textContent = "Copied"; b.classList.add("done"); setTimeout(function () { b.textContent = "Copy"; b.classList.remove("done"); }, 1600); };
+      if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () {});
+    });
+  });
+})();
+</script>
+</body>
+</html>

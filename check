@@ -46,6 +46,15 @@ plan() {
 }
 run "PLAN.md fits one read" plan
 
+# The web page (docs/index.html) gives the same install line as the README.
+site() {
+	line=$(grep -o 'setup-alpine -f [^ <]*' README.md | head -n 1)
+	[ -n "$line" ] || { echo "README.md has no install line"; return 1; }
+	grep -qF "$line" docs/index.html || { echo "docs/index.html lacks: $line"; return 1; }
+	echo "docs/index.html gives the README's install line"
+}
+run "web page install line" site
+
 if have cargo; then
 	run "balaur (cargo test)" sh -c 'cd balaur && cargo test --locked'
 else

@@ -28,7 +28,7 @@ Four files hold the design. Read the relevant one before proposing or changing a
       vm/vm.sh ssh 'cd ~/balaur-os && ./check'
 
   The copy adds and replaces files; a file deleted here is deleted there by hand. Each part also runs alone: `cargo test --locked` in `balaur/`, an extension's `check`, `install/check`. The tests of the core talk to a model server that lives in the tests (`chat::fake`), and the person's answers are a field of the agent (`Agent::ask`), so no test needs a model, a terminal or a key.
-- `.github/workflows/check.yml` runs `./check` in Alpine on every pull request. It is the one file here that names the repository's host; the core and the extensions name none.
+- `.github/workflows/check.yml` runs `./check` in Alpine on every pull request. It and the web page (`docs/index.html`, served by GitHub Pages from `/docs` on `main`) are the files here that name the repository's host, beside the README's links; the core and the extensions name none.
 - The host side stays this small on purpose. This repository prepares Balaur OS, balaur included, as well as we can; after that, development happens inside the VM and balaur takes it over. Don't add host-side tooling (dashboards, editor or terminal-app integrations) beyond what running the VM needs.
 - An agent drives the VM through the terminal that runs `vm/vm.sh run` (its serial console) and through `vm/vm.sh` for everything else.
 - The development VM, and only it, has `/etc/doas.d/balaur-dev.conf`: `permit nopass balaur as root cmd balaur-ship`, added by the person. So an agent ships a change with `vm/vm.sh ssh 'doas -n balaur-ship'` and needs no password. Every other root step in the VM still asks the person, and the agent never types the person's password. The cost: the VM's own balaur can also ship a changed gate without the person. Never add this rule to an installed PC or to the installer.
@@ -81,6 +81,7 @@ balaur's chat runs on the Linux kernel console, or over SSH in the person's own 
 ## Editing the design files
 
 - **Say only what is true today in PLAN.md.** A sentence about something unbuilt belongs in ROADMAP.md. The most damaging mistake this project has made was a plan that described guardrails the installed system did not have.
+- The web page (`docs/index.html`) holds to the same rule: it says only what PLAN.md says is built, and its examples are marked as illustrations. When a choice it mentions changes, change the page too. `./check` keeps its install line equal to the README's.
 - PLAN.md sections follow one shape: a **Decision** paragraph, then tables with a **Verdict** or **Status** column. ROADMAP.md keeps the same shape for planned parts. Terms are defined in LEARN.md, not inline.
 - When a choice changes, update every place it appears: the section's Decision and table, *What the installer puts on the disk*, *The stack and the open decisions*, the skills and `balaur/src/system.md` if they mention it, and AGENTS.md. Contradictions between files are the most common mistake.
 - Mark claims you have not checked against a source with *(unverified)*. Remove the marker only when you have a source, and add that source, with its URL and date, to SOURCES.md.
