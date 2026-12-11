@@ -1,0 +1,255 @@
+#!/bin/sh
+# Checks the git tool, offline: temp repos, bare origins standing in for a host, a temp home
+# for the keys, and a stand-in for ssh that answers what a case tells it to, so no case
+# reaches a network. What needs a real host was tried by hand; SOURCES.md says what.
+#   ~/balaur-os/extensions/git/check
+set -eu
+cd "$(dirname "$0")"
+here=$PWD # the tool is run from other folders, so ./run would not find it
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+wrong=0 total=0
+mkdir "$dir/nowhere" "$dir/home" "$dir/bin" "$dir/nossh"
+G="git -c user.name=check -c user.email=check@localhost"
+
+# The stand-in for ssh: it notes its arguments, prints ssh.says and ends with ssh.code.
+cat > "$dir/bin/ssh" <<EOF
+#!/bin/sh
+echo "\$*" >> "$dir/ssh.args"
+cat "$dir/ssh.says" >&2
+exit "\$(cat "$dir/ssh.code")"
+EOF
+chmod +x "$dir/bin/ssh"
+# host <exit code> <text>: what ssh answers from now on.
+host() {
+	echo "$1" > "$dir/ssh.code"
+	echo "$2" > "$dir/ssh.says"
+	: > "$dir/ssh.args"
+}
+host 99 "the check let a case reach ssh"
+# A PATH with what the tool needs and no ssh at all, as on an install without SSH.
+for c in cat jq git mktemp rm sed grep head tail tr mkdir chmod cp; do
+	ln -s "$(command -v "$c")" "$dir/nossh/$c"
+done
+
+# run_ <input JSON> [working folder] [HOME] [PATH]: runs the tool; its output is in
+# $dir/out and $dir/err, its exit code in $code.
+run_() {
+	code=0
+	( cd "${2:-$dir/nowhere}" && printf '%s' "$1" |
+		HOME="${3:-$dir/home}" PATH="${4:-$dir/bin:$PATH}" "$here/run" > "$dir/out" 2> "$dir/err" ) || code=$?
+}
+# is <name> <exit wanted> <err or out> <text wanted>: judges the last run_.
+is() {
+	total=$((total + 1))
+	if [ "$code" != "$2" ] || ! grep -q -e "$4" "$dir/$3"; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1 (exit $code): $(head -c 300 "$dir/$3")"
+	fi
+}
+# same <name> <got> <wanted>
+same() {
+	total=$((total + 1))
+	if [ "$2" != "$3" ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1: got \"$2\", wanted \"$3\""
+	fi
+}
+# gitrepo <name> <origin url> <branch>: a temp repo with one empty commit, never fetched.
+gitrepo() {
+	rm -rf "${dir:?}/$1"
+	git init -q -b "$3" "$dir/$1"
+	git -C "$dir/$1" remote add origin "$2"
+	$G -C "$dir/$1" commit -q --allow-empty -m check
+}
+# origin <name>: a bare origin with one commit on main and on develop, and $dir/up to push
+# more to it. clone <origin> <name>: a clone of it.
+origin() {
+	rm -rf "${dir:?}/$1.git" "$dir/up"
+	git init -q --bare -b main "$dir/$1.git"
+	git init -q -b main "$dir/up"
+	git -C "$dir/up" remote add origin "$dir/$1.git"
+	$G -C "$dir/up" commit -q --allow-empty -m first
+	git -C "$dir/up" push -q origin main main:develop
+}
+clone() {
+	rm -rf "${dir:?}/$2"
+	git clone -q "$dir/$1.git" "$dir/$2"
+}
+# more <how many>: new commits on the origin's main.
+more() {
+	git -C "$dir/up" pull -q --ff-only origin main
+	i=0
+	while [ "$i" -lt "$1" ]; do
+		$G -C "$dir/up" commit -q --allow-empty -m "commit $i"
+		i=$((i + 1))
+	done
+	git -C "$dir/up" push -q origin main 2> /dev/null # -q leaves what the origin's hook says
+}
+at() { git -C "$dir/$1" rev-parse "$2"; }
+
+# What is refused before anything is touched.
+run_ '{"command":"bogus"}'
+is "an unknown command" 1 err 'unknown command'
+run_ '{"command":"propose"}'
+is "no git repo around" 1 err 'no git repo here'
+gitrepo fresh https://example.com/somebody/somewhere.git topic
+run_ '{"command":"propose"}' "$dir/fresh"
+is "propose without a title" 1 err 'give title'
+run_ '{"command":"propose","title":"a change"}' "$dir/fresh"
+is "propose before origin was ever fetched" 1 err 'knows no branch main on origin'
+run_ '{"command":"sync","base":"--upload-pack=x"}' "$dir/fresh"
+is "a base that is not a branch name" 1 err 'not a branch name'
+gitrepo local "$dir/local.git" topic
+run_ '{"command":"key"}' "$dir/local"
+is "key with a folder as origin" 1 err 'folder on this machine'
+
+# sync: a clone of main moves, lists what arrived (15 at most), is even, and a repo
+# without main gets it made.
+origin bare
+clone bare work
+more 1
+run_ '{"command":"sync"}' "$dir/work"
+is "sync fast-forwards a clone of main" 0 out 'main moved 1 commit:'
+is "sync lists what arrived" 0 out 'commit 0'
+run_ '{"command":"sync"}' "$dir/work"
+is "sync again says even" 0 out 'main is even with origin'
+more 18
+run_ '{"command":"sync"}' "$dir/work"
+is "sync counts 18 commits" 0 out 'main moved 18 commits:'
+is "sync lists 15 of them and counts the rest" 0 out '^\.\.\. 3 more$'
+git init -q -b other "$dir/side"
+git -C "$dir/side" remote add origin "$dir/bare.git"
+run_ '{"command":"sync"}' "$dir/side"
+is "sync makes a missing main" 0 out 'made the branch main'
+
+# propose: the branch is pushed, the host's answer and the words are handed over; a branch
+# that changes land on is never pushed, whatever the base says.
+printf '#!/bin/sh\necho "open the request at https://host.example/new"\n' > "$dir/bare.git/hooks/post-receive"
+chmod +x "$dir/bare.git/hooks/post-receive"
+git -C "$dir/work" checkout -q -b topic
+run_ '{"command":"propose","title":"a change"}' "$dir/work"
+is "propose with no commit past main" 1 err 'no commits on topic past'
+$G -C "$dir/work" commit -q --allow-empty -m topic
+run_ '{"command":"propose","title":"a change","body":"why"}' "$dir/work"
+is "propose pushes the branch" 0 out 'pushed topic (1 commit past main)'
+is "propose passes on what the host said" 0 out 'https://host.example/new'
+is "propose with a folder as origin names no page" 0 out "on the host's page"
+is "propose hands over the title" 0 out 'title: a change'
+same "the branch is on the origin" "$(at bare.git topic)" "$(at work topic)"
+git -C "$dir/work" config remote.origin.pushurl "$dir/bare.git"
+git -C "$dir/work" config remote.origin.url ssh://git@host.example:2222/owner/repo.git
+$G -C "$dir/work" commit -q --allow-empty -m "topic again"
+run_ '{"command":"propose","title":"a change"}' "$dir/work"
+is "propose guesses the page of an ssh:// origin" 0 out 'guessed from .*https://host.example/owner/repo$'
+git -C "$dir/work" config remote.origin.url https://host.example:3000/owner/repo.git
+run_ '{"command":"propose","title":"a change"}' "$dir/work"
+is "propose knows the page of an https origin" 0 out "^the repository's page: https://host.example:3000/owner/repo$"
+clone bare onmain
+$G -C "$dir/onmain" commit -q --allow-empty -m "on main"
+before=$(at bare.git main)
+run_ '{"command":"propose","title":"a change"}' "$dir/onmain"
+is "propose on main itself" 1 err 'main is where changes land'
+run_ '{"command":"propose","title":"a change","base":"develop"}' "$dir/onmain"
+is "propose on main with another base" 1 err 'main is where changes land'
+same "origin's main did not move" "$(at bare.git main)" "$before"
+
+# direct: the commits go straight to main, never forced; a host that refuses is quoted.
+git -C "$dir/onmain" checkout -q -b fix
+run_ '{"command":"direct"}' "$dir/onmain"
+is "direct pushes straight to main" 0 out 'pushed 1 commit from fix straight to main'
+is "direct lists the commits" 0 out 'on main'
+is "direct says the local main is behind" 0 out 'sync brings it even'
+same "origin's main is the branch" "$(at bare.git main)" "$(at onmain fix)"
+clone bare stale
+more 1
+$G -C "$dir/stale" commit -q --allow-empty -m "on an old main"
+before=$(at bare.git main)
+run_ '{"command":"direct"}' "$dir/stale"
+is "direct on an old main is not forced" 1 err 'has commits main lacks'
+same "origin's main did not move" "$(at bare.git main)" "$before"
+origin strict
+printf '#!/bin/sh\necho "main takes pull requests only"\nexit 1\n' > "$dir/strict.git/hooks/pre-receive"
+chmod +x "$dir/strict.git/hooks/pre-receive"
+clone strict ruled
+$G -C "$dir/ruled" commit -q --allow-empty -m "against the rule"
+run_ '{"command":"direct"}' "$dir/ruled"
+is "direct refused by the host says so" 1 err 'main takes pull requests only'
+is "direct refused by the host points at propose" 1 err 'propose instead'
+
+# The hook: the person is asked about direct, and about nothing else.
+same "the hook asks about direct" \
+	"$(echo '{"tool_input":{"command":"direct"}}' | ./ask | jq -r '.hookSpecificOutput.permissionDecision')" ask
+same "the hook has no opinion on propose" "$(echo '{"tool_input":{"command":"propose"}}' | ./ask)" ""
+
+# key in a fresh home: the pair is made, the public half is printed with the steps, the
+# host is named and not called, and the person is told how to vouch for the host's key.
+gitrepo lab https://lab.example/group/sub/repo.git topic
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1"
+is "key makes the pair" 0 out 'made the key'
+is "key says what to add" 0 out 'deploy key of this repository only'
+is "key names the host of the origin" 0 out 'on lab.example'
+is "key says how the person vouches for the host" 0 out '\$ ssh -T git@lab.example$'
+is "key prints the public half" 0 out "$(cut -d' ' -f2 "$dir/home1/.ssh/id_ed25519.pub")"
+same "the private key is mode 600" "$(stat -c '%a' "$dir/home1/.ssh/id_ed25519")" 600
+same "a key made this moment does not call the host" "$(cat "$dir/ssh.args")" ""
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1" "$dir/nossh"
+is "key without ssh says what to add" 1 err 'apk add openssh-client-default'
+
+# key with a pair: what the host answers decides. Only an answer from the host itself
+# switches origin; whatever ssh fails on by itself changes nothing.
+https=https://lab.example/group/sub/repo.git
+host 255 "kex_exchange_identification: Connection closed by remote host"
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1"
+is "a connection that closed is no answer" 1 err 'did not answer over ssh'
+host 255 "ssh: connect to host lab.example port 22: No route to host"
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1"
+is "no route is no answer" 1 err 'did not answer over ssh'
+host 255 "git@lab.example: Permission denied (publickey)."
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1"
+is "a refused key gets the steps again" 0 out 'refused the key'
+host 255 "Host key verification failed."
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1"
+is "an unknown host key goes to the person" 1 err '\$ ssh -T git@lab.example$'
+host 255 "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @
+Host key verification failed."
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1"
+is "a changed host key stops" 1 err 'Stop and tell the person'
+same "origin is still https after all of these" "$(git -C "$dir/lab" remote get-url origin)" "$https"
+total=$((total + 1))
+if ! grep -q -e '-o IdentitiesOnly=yes -i .*/home1/.ssh/id_ed25519 -T git@lab.example$' "$dir/ssh.args"; then
+	wrong=$((wrong + 1))
+	echo "WRONG: ssh was not asked with this key only: $(cat "$dir/ssh.args")"
+fi
+rm "$dir/home1/.ssh/id_ed25519.pub"
+host 1 "Hi group/sub/repo! You've successfully authenticated, but there is no shell here."
+run_ '{"command":"key"}' "$dir/lab" "$dir/home1"
+is "a greeting switches origin" 0 out 'origin now pushes through the key: git@lab.example:group/sub/repo.git'
+same "origin is the ssh form" "$(git -C "$dir/lab" remote get-url origin)" git@lab.example:group/sub/repo.git
+same "a missing public half is written again" "$(cut -d' ' -f1 "$dir/home1/.ssh/id_ed25519.pub")" ssh-ed25519
+
+# The shapes an origin's url comes in.
+gitrepo port https://lab.example:3000/owner/repo.git topic
+host 0 "Welcome!"
+run_ '{"command":"key"}' "$dir/port" "$dir/home1"
+is "a web port is not an ssh port" 0 out 'origin now pushes through the key: git@lab.example:owner/repo.git'
+same "ssh got no port" "$(grep -c -e ' -p ' "$dir/ssh.args")" 0
+gitrepo sshurl ssh://forge@lab.example:2222/owner/repo.git topic
+host 0 "Welcome!"
+run_ '{"command":"key"}' "$dir/sshurl" "$dir/home1"
+is "an ssh:// origin is left alone" 0 out 'origin already pushes through a key'
+same "ssh got the port and the user" "$(grep -c -e ' -p 2222 -T forge@lab.example$' "$dir/ssh.args")" 1
+host 255 "Host key verification failed."
+run_ '{"command":"key"}' "$dir/sshurl" "$dir/home1"
+is "the person's ssh line carries the port" 1 err '\$ ssh -p 2222 -T forge@lab.example$'
+gitrepo scp alex@lab.example:repo.git topic
+host 0 "Welcome!"
+run_ '{"command":"key"}' "$dir/scp" "$dir/home1"
+is "the scp shape takes any user" 0 out 'origin already pushes through a key: alex@lab.example:repo.git'
+same "ssh got that user" "$(grep -c -e ' -T alex@lab.example$' "$dir/ssh.args")" 1
+gitrepo dash "https://-oProxyCommand=x/owner/repo.git" topic
+run_ '{"command":"key"}' "$dir/dash" "$dir/home1"
+is "a host ssh would read as an option" 1 err 'not one ssh can take'
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]

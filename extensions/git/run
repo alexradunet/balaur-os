@@ -1,0 +1,330 @@
+#!/bin/sh
+# git: how a change leaves this machine, with nothing but git and ssh, and no provider in
+# particular. The person's key authenticates the pushes. A change is committed on a branch;
+# `propose` pushes the branch and hands over the page and the title and body for the pull
+# request the person opens by hand on whatever git host carries the repository; `direct`
+# pushes the commits straight to main, and the person is asked about that call every time
+# (./ask, this extension's hook); `sync` fast-forwards main back afterwards. No token, no
+# app: the tool cannot open, read or merge a pull request, and it never forces a push.
+set -eu
+input=$(cat)
+fail() { echo "git: $*" >&2; exit 1; }
+field() { printf '%s' "$input" | jq -r "$1"; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# git never asks for a name or a password on the person's terminal (the tool has it while
+# it runs): a push that would need one fails, and `sent` says what to do.
+export GIT_TERMINAL_PROMPT=0
+
+command=$(field '.command // ""')
+case $command in
+key | propose | direct | sync) ;;
+*) fail "unknown command \"$command\": key, propose, direct or sync" ;;
+esac
+
+# The git repository to work in: the input's path, else the working folder.
+path=$(field '.path // ""')
+if [ -n "$path" ]; then
+	case $path in "~/"*) path="$HOME/${path#\~/}" ;; esac
+	cd "$path" || fail "cannot go to $path: the folder of the git repository"
+fi
+git rev-parse --git-dir > /dev/null 2>&1 ||
+	fail "no git repo here: give path, the repository's folder (~/balaur-os for this system's own)"
+
+# The branch changes land on: the input's base, else main.
+base=$(field '.base // "main"')
+case $base in
+"" | -* | *[!A-Za-z0-9._/-]*) fail "base is not a branch name: $base" ;;
+esac
+
+# origin_url: what origin's url tells. $url; $host; $user, the ssh account (the one the url
+# names, git for an https url); $port, an ssh port (only an ssh:// url carries one);
+# $repo_path (owner and name, no .git); $web, the repository's page (exact for an https
+# url, and with $web_guess set a guess from the names for an ssh one); $ssh_form, the url
+# that pushes through the key. Returns 1 for a path on this machine or a url of another kind.
+origin_url() {
+	url=$(git remote get-url origin 2>/dev/null) || fail "no origin remote in this repository"
+	user='' host='' port='' repo_path='' web='' web_guess='' ssh_form=''
+	case $url in
+	https://* | http://*)
+		rest=${url#*://}
+		head=${rest%%/*} # [name@]host[:web port]
+		head=${head##*@}
+		host=${head%%:*}
+		user=git # the ssh account every host we know of uses
+		case $rest in */*) trim "${rest#*/}" ;; esac
+		web=${url%%://*}://$head/$repo_path
+		# The web port says nothing about ssh: the key is tried on ssh's own port.
+		ssh_form=git@$host:$repo_path.git
+		;;
+	ssh://*)
+		rest=${url#ssh://}
+		head=${rest%%/*} # [user@]host[:ssh port]
+		case $head in *@*) user=${head%%@*}; head=${head#*@} ;; esac
+		host=${head%%:*}
+		case $head in *:*) port=${head##*:} ;; esac
+		case $rest in */*) trim "${rest#*/}" ;; esac
+		web=https://$host/$repo_path web_guess=1
+		ssh_form=$url
+		;;
+	*://* | /* | ./* | ../*) return 1 ;;
+	*:*)
+		# the scp shape, [user@]host:path. A slash before the colon makes it a path.
+		head=${url%%:*}
+		case $head in */*) return 1 ;; esac
+		case $head in *@*) user=${head%%@*}; host=${head#*@} ;; *) host=$head ;; esac
+		trim "${url#*:}"
+		web=https://$host/$repo_path web_guess=1
+		ssh_form=$url
+		;;
+	*) return 1 ;;
+	esac
+	[ -n "$host" ] || fail "origin says no host: $url"
+	[ -n "$repo_path" ] || fail "origin says no path: $url"
+	case $port in *[!0-9]*) fail "origin's port is not a number: $url" ;; esac
+	# ssh would read a name that starts with - as an option.
+	case "$user@$host" in -* | *@-*) fail "origin's url is not one ssh can take: $url" ;; esac
+}
+# trim <path>: sets $repo_path without the slashes around it and the .git.
+trim() {
+	repo_path=${1%/}
+	repo_path=${repo_path%.git}
+	repo_path=${repo_path#/}
+}
+
+keyfile=$HOME/.ssh/id_ed25519
+
+key() {
+	origin_url ||
+		fail "origin ($url) is a folder on this machine or a url no key opens: the key is for a repository reached over https or ssh"
+	command -v ssh > /dev/null && command -v ssh-keygen > /dev/null ||
+		fail "ssh and ssh-keygen are not installed (an install without SSH has no openssh). Ask the person, then: doas apk add openssh-client-default"
+	dest=${user:+$user@}$host
+	known=$host
+	[ -z "$port" ] || known="[$host]:$port"
+	if [ ! -f "$keyfile" ]; then
+		mkdir -p "$HOME/.ssh"
+		chmod 700 "$HOME/.ssh"
+		ssh-keygen -q -t ed25519 -C "balaur push key" -f "$keyfile" -N "" ||
+			fail "ssh-keygen could not make the key"
+		# A key made this moment is on no host yet, so the host is not called.
+		key_steps "made the key $keyfile (no passphrase: pushes run unasked)."
+		if ! ssh-keygen -F "$known" > /dev/null 2>&1; then
+			echo ""
+			hostkey_steps
+		fi
+		return 0
+	fi
+	# The public half went missing: write it again from the private one.
+	if [ ! -f "$keyfile.pub" ]; then
+		ssh-keygen -y -P "" -f "$keyfile" > "$tmp/pub" 2>/dev/null ||
+			fail "$keyfile has no public half and none could be made from it (a passphrase?): the person sorts the key out"
+		cp "$tmp/pub" "$keyfile.pub"
+	fi
+	# Does the host let this key in? Only this key is offered, so another identity on the
+	# machine (an agent, a second key) cannot answer for it. ssh ends with 255 when it failed
+	# itself: no connection, an unknown host, a refused key. Any other end is the host's own
+	# answer after it let the key in (hosts greet and close, with 0 or 1).
+	code=0
+	greeting=$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o IdentitiesOnly=yes -i "$keyfile" \
+		${port:+-p $port} -T "$dest" 2>&1 < /dev/null) || code=$?
+	if [ "$code" -eq 255 ]; then
+		case $greeting in
+		*"IDENTIFICATION HAS CHANGED"*)
+			fail "$host shows another host key than the one this machine remembers. Stop and tell the person: the host changed its key, or something sits in between. Nothing was changed" ;;
+		*"Host key verification failed"*)
+			hostkey_steps >&2
+			exit 1
+			;;
+		*"Permission denied"*)
+			key_steps "$host refused the key: it is not added there."
+			return 0
+			;;
+		*)
+			fail "$host did not answer over ssh (nothing was changed): $(printf '%s' "$greeting" | tail -n 1)" ;;
+		esac
+	fi
+	case $url in
+	https://* | http://*)
+		git remote set-url origin "$ssh_form"
+		echo "origin now pushes through the key: $ssh_form (it was $url)"
+		;;
+	*) echo "origin already pushes through a key: $url" ;;
+	esac
+	printf '%s\n' "$greeting" | head -n 1
+	echo "$host let the key in; pushes and fetches go through it. Whether the key may write to this repository shows at the first push."
+}
+
+# key_steps <why>: the steps to add the key, and the public half to paste.
+key_steps() {
+	echo "$1"
+	echo ""
+	echo "The person adds it on $host as a deploy key of this repository only, with write"
+	echo "access. Not as a key of their account: that one could write to every repository"
+	echo "they have. Then run key again: it tests the host and points origin at the key."
+	echo "The public key:"
+	echo ""
+	sed 's/^/  /' "$keyfile.pub"
+}
+
+# hostkey_steps: a host this machine has never met over ssh. Only the person can vouch for
+# its key, so the tool does not accept one by itself.
+hostkey_steps() {
+	echo "This machine has never talked to $host over ssh, so it does not know the host's own"
+	echo "key, and only the person can vouch for it. They type, at balaur's prompt:"
+	echo ""
+	echo "  \$ ssh ${port:+-p $port }-T $dest"
+	echo ""
+	echo "ssh shows the host's fingerprint and asks. They compare it with the one the host"
+	echo "publishes and answer yes only when it is the same. What ssh prints after that does"
+	echo "not matter. Then run key again."
+}
+
+# on_branch: sets $branch, the checked-out one, and $default, origin's default branch.
+on_branch() {
+	git rev-parse --verify -q HEAD > /dev/null || fail "no commit in the repo yet: git commit first"
+	branch=$(git rev-parse --abbrev-ref HEAD)
+	[ "$branch" != HEAD ] || fail "no branch is checked out: git checkout -b <name> first"
+	default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || default=''
+	default=${default#origin/}
+}
+
+# past_base: stops unless $branch has commits past origin's $base. Sets $ahead, their
+# number, and keeps their list in $tmp/list.
+past_base() {
+	git rev-parse --verify -q "refs/remotes/origin/$base" > /dev/null ||
+		fail "this repository knows no branch $base on origin: the sync command fetches it"
+	ahead=$(git rev-list --count "origin/$base..$branch")
+	[ "$ahead" -gt 0 ] || fail "no commits on $branch past origin's $base: commit the change first"
+	commits "origin/$base..$branch" "$ahead" > "$tmp/list"
+}
+
+# commits <range> <how many>: the first 15, one line each, and how many more there are.
+commits() {
+	git log --oneline "$1" | head -n 15
+	[ "$2" -le 15 ] || echo "... $(($2 - 15)) more"
+}
+
+# sent <git push arguments>: pushes, never forcing, with the answer kept in $tmp/push. A
+# failure with a known cause stops here with what to do; any other returns 1.
+sent() {
+	git push "$@" > "$tmp/push" 2>&1 && return 0
+	case $(cat "$tmp/push") in
+	*"terminal prompts disabled"*)
+		fail "the push had no key: origin is an https url and the host asked for a name. Run the key command (it makes or tests the key and points origin at ssh), then this again" ;;
+	*"Host key verification failed"* | *"Permission denied"*)
+		fail "the host did not take the key: run the key command, it says what is missing" ;;
+	*"cannot run ssh"*)
+		fail "ssh is not installed: run the key command, it says what to add" ;;
+	esac
+	return 1
+}
+
+# not_sent <what> [what to do]: a push failed for a reason `sent` does not know. Quote the
+# host and git, so the cause can be read.
+not_sent() {
+	{
+		echo "git: $1"
+		host_said
+		echo "git said:"
+		grep -v '^remote:' "$tmp/push" | tail -n 3 | sed 's/^/  /'
+		[ -z "${2:-}" ] || echo "$2"
+	} >&2
+	exit 1
+}
+
+# host_said: what the host answered to the push. A host may print the link that opens a
+# pull request there, so no host's link has to be known here.
+host_said() {
+	sed -n 's/^remote:[[:space:]]*//p' "$tmp/push" | grep -v '^[[:space:]]*$' | head -n 12 > "$tmp/said" || true
+	[ -s "$tmp/said" ] || return 0
+	echo "the host said:"
+	sed 's/^/  /' "$tmp/said"
+}
+
+propose() {
+	title=$(field '.title // ""')
+	[ -n "$title" ] || fail "give title: what the pull request is about"
+	body=$(field '.body // ""')
+	on_branch
+	# A pull request comes from a branch of its own: propose never pushes a branch that
+	# changes land on, whatever the base says.
+	for landing in "$base" main "$default"; do
+		[ "$branch" != "$landing" ] ||
+			fail "$branch is where changes land, not a branch to propose from: git checkout -b <name> makes the branch for the change, and the commits come along"
+	done
+	past_base
+	sent -u origin "$branch" || not_sent "pushing $branch did not work."
+	echo "pushed $branch ($ahead commit$([ "$ahead" = 1 ] || echo s) past $base)"
+	host_said
+	# The page and the words, for the person to open the pull request by hand.
+	where="on the host's page"
+	if origin_url; then
+		where="there"
+		if [ -n "$web_guess" ]; then
+			echo "the repository's page, guessed from origin's names: $web"
+		else
+			echo "the repository's page: $web"
+		fi
+	fi
+	echo "the person opens a pull request from $branch into $base $where, with:"
+	echo ""
+	echo "  title: $title"
+	if [ -n "$body" ]; then
+		echo "  body:"
+		printf '%s\n' "$body" | sed 's/^/    /'
+	fi
+}
+
+# direct: the commits go straight to the base, with no pull request. The person chose
+# this way for this change, and ./ask asked them about this call.
+direct() {
+	on_branch
+	past_base
+	sent origin "$branch:refs/heads/$base" || {
+		case $(cat "$tmp/push") in
+		*"non-fast-forward"* | *"fetch first"*)
+			fail "origin's $base has commits $branch lacks: sync, put the change on top (git rebase $base), then again" ;;
+		esac
+		not_sent "the push to $base was not taken." "If the host wants a pull request for $base, tell the person and propose instead."
+	}
+	echo "pushed $ahead commit$([ "$ahead" = 1 ] || echo s) from $branch straight to $base on origin, with no pull request:"
+	cat "$tmp/list"
+	host_said
+	[ "$branch" = "$base" ] || echo "the local $base is behind now: sync brings it even."
+}
+
+sync() {
+	# Fetch what is on the origin, and forget the branches that are gone from there.
+	git fetch --prune origin > "$tmp/fetch" 2>&1 ||
+		fail "fetching origin did not work: $(tail -n 2 "$tmp/fetch" | tr '\n' ' ')"
+	old=$(git rev-parse --verify -q "refs/heads/$base") || old=""
+	here=""
+	git rev-parse --verify -q HEAD > /dev/null && here=$(git rev-parse --abbrev-ref HEAD)
+	if [ "$here" = "$base" ]; then
+		git merge --ff-only "origin/$base" > "$tmp/merge" 2>&1 ||
+			fail "updating $base did not work: $(tail -n 2 "$tmp/merge" | tr '\n' ' ')"
+	else
+		git fetch . "origin/$base:$base" > "$tmp/merge" 2>&1 ||
+			fail "updating $base did not work: $(tail -n 2 "$tmp/merge" | tr '\n' ' ')"
+	fi
+	new=$(git rev-parse --verify -q "refs/heads/$base") || new=""
+	if [ -z "$old" ]; then
+		echo "made the branch $base at $(git rev-parse --short "$base"), even with origin"
+		return 0
+	fi
+	if [ "$old" = "$new" ]; then
+		echo "$base is even with origin"
+		return 0
+	fi
+	n=$(git rev-list --count "$old..$new")
+	echo "$base moved $n commit$([ "$n" = 1 ] || echo s):"
+	commits "$old..$new" "$n"
+}
+
+case $command in
+key) key ;;
+propose) propose ;;
+direct) direct ;;
+sync) sync ;;
+esac
