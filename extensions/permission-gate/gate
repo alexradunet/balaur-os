@@ -10,7 +10,7 @@
 # that pass, marked "gap"). The patterns catch mistakes of a cooperative model. What holds
 # against anything else sits below the agent: root owns this file on an installed system,
 # and a command needs doas, and so the person's password, to change the system.
-# Run ./test after changing a pattern.
+# Run ./check after changing a pattern.
 set -eu
 event=$(cat)
 field() { printf '%s' "$event" | jq -r "$1"; }
@@ -67,6 +67,9 @@ matches '/boot([/[:space:]]|$)|grub-(install|mkconfig)|update-grub|mkinitfs' &&
 	answer ask "It touches the kernel, the initramfs or the boot loader."
 matches '/etc/inittab' &&
 	answer ask "It touches /etc/inittab, where the rescue logins live."
+# The person chooses, for each change, between a pull request and this (skills/git.md).
+matches "${at}git[[:space:]]+push[[:space:]][^;&|]*main([[:space:]]|$)" &&
+	answer ask "It pushes straight to main on the git host, with no pull request."
 
 # Writing to balaur's own core or to a shipped extension (this gate included).
 case $cmd in
