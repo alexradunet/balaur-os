@@ -28,8 +28,9 @@ const SYSTEM: &str = include_str!("system.md");
 const USAGE: &str = "usage: balaur [--new] [--safe] [--provider NAME] [--setup] | --providers
 
 Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl and
-resumes where it stopped; --new starts a fresh one (the old file is kept beside it), and
-so does /new typed at the prompt. Ctrl+D quits; Ctrl+C stops the command that is running.
+resumes where it stopped, with the conversation shown again; --new starts a fresh one (the
+old file is kept beside it), and so does /new typed at the prompt. /resume lists the
+conversations kept that way, and /resume N goes back to one. Ctrl+D quits; Ctrl+C stops the command that is running.
 Typed at the prompt, /yolo runs every tool call without asking and gives root without a
 password (doas asks for it once); /yolo off and quitting end it, and so does the removal
 of its rule, which the head extension does when you leave. $ COMMAND runs COMMAND
@@ -187,16 +188,29 @@ fn real_main() -> Result<(), String> {
         };
         // The person may have left and come back while this prompt waited: leaving ends yolo.
         agent.yolo_holds();
-        match text.trim() {
-            "" => {}
-            "/yolo" => agent.set_yolo(true),
-            "/yolo off" => agent.set_yolo(false),
-            "/compact" => report(agent.compact()),
-            "/new" => report(agent.fresh()),
-            t if t.starts_with('$') => agent.shell(t[1..].trim()),
+        match command(&text) {
+            ("", _) => {}
+            ("/yolo", "") => agent.set_yolo(true),
+            ("/yolo", "off") => agent.set_yolo(false),
+            ("/compact", "") => report(agent.compact()),
+            ("/new", "") => report(agent.fresh()),
+            ("/resume", which) => report(agent.resume(which)),
+            ("$", command) => agent.shell(command),
             _ => report(agent.user(&text).map(drop)),
         }
     }
+}
+
+/// What the person typed, as a command and what follows it: `/resume 2` is `/resume` and `2`,
+/// and `$ ls -l` is `$` and `ls -l`. Anything else is a message for the model, also a word
+/// that only starts like a command (`/newer`), or a command with words it does not take.
+fn command(line: &str) -> (&str, &str) {
+    let line = line.trim();
+    if let Some(typed) = line.strip_prefix('$') {
+        return ("$", typed.trim());
+    }
+    let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    (word, rest.trim())
 }
 
 fn report(r: Result<(), String>) {
@@ -219,5 +233,18 @@ mod tests {
         assert_eq!(parse("--task --new").unwrap(), Args { task: Some("--new".into()), ..Default::default() });
         assert!(parse("--sesion sub1.jsonl").is_err_and(|e| e.contains("unknown argument --sesion")));
         assert!(parse("stray").is_err() && parse("--provider").is_err_and(|e| e.contains("needs a value")));
+    }
+
+    #[test]
+    fn a_command_takes_its_argument() {
+        assert_eq!(command("  /resume   2 "), ("/resume", "2"));
+        assert_eq!(command("/resume"), ("/resume", ""));
+        assert_eq!(command("/yolo off"), ("/yolo", "off"));
+        assert_eq!(command("$ls -l"), ("$", "ls -l"));
+        assert_eq!(command(" $ "), ("$", ""));
+        assert_eq!(command("   "), ("", ""));
+        // A word that only starts like a command is not that command.
+        assert_eq!(command("/resumes 2").0, "/resumes");
+        assert_eq!(command("fix /new in main.rs"), ("fix", "/new in main.rs"));
     }
 }

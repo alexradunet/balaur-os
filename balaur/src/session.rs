@@ -8,6 +8,11 @@
 //! The file holds everything the agent read and ran, so only its owner may read it, and one
 //! balaur at a time writes to it (a lock).
 //!
+//! A conversation the person left (/new, --new, /resume) is the log moved aside, beside the
+//! live one, with the second it was left in its name: `session.jsonl` leaves
+//! `session.1765400000.jsonl`. /resume lists those and makes one of them the live log again.
+//! The live log keeps its name and its lock all the way through.
+//!
 //! Compaction appends a line without a role, `{"compacted": "<summary>"}`. Reading the file,
 //! everything before that line is let go and the summary takes its place, so the model gets
 //! the summary and what came after it. The file itself still holds the whole history.
@@ -45,7 +50,17 @@ impl Session {
             file = locked(path)?;
         }
         let mut session = Session { path: path.to_path_buf(), file, messages: Vec::new(), origins: Vec::new() };
-        let bytes = fs::read(path).map_err(err)?;
+        session.load()?;
+        Ok(session)
+    }
+
+    /// Reads the conversation from the log, in place of whatever was held.
+    fn load(&mut self) -> Result<(), String> {
+        let path = self.path.clone();
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        self.messages.clear();
+        self.origins.clear();
+        let bytes = fs::read(&path).map_err(err)?;
         let mut origin = None;
         for line in bytes.split(|b| *b == b'\n') {
             // A line cut short by a crash doesn't parse (it may even end inside a character):
@@ -53,12 +68,12 @@ impl Session {
             match serde_json::from_slice::<Value>(line) {
                 Ok(m) if m["role"].is_string() => {
                     let o = origin.take();
-                    session.origins.push(if m["role"] == "assistant" { o } else { None });
-                    session.messages.push(m);
+                    self.origins.push(if m["role"] == "assistant" { o } else { None });
+                    self.messages.push(m);
                 }
                 Ok(m) if m["origin"].is_object() => origin = Some(m["origin"].clone()),
                 Ok(m) if m["compacted"].is_string() => {
-                    session.start_from(m["compacted"].as_str().unwrap_or(""));
+                    self.start_from(m["compacted"].as_str().unwrap_or(""));
                     origin = None;
                 }
                 _ => {}
@@ -66,10 +81,42 @@ impl Session {
         }
         // After such a line, the next message must not be glued onto the fragment.
         if bytes.last().is_some_and(|b| *b != b'\n') {
-            session.file.write_all(b"\n").map_err(err)?;
+            self.file.write_all(b"\n").map_err(err)?;
         }
-        session.close_dangling_tool_calls()?;
-        Ok(session)
+        self.close_dangling_tool_calls()
+    }
+
+    /// Makes the conversation in `kept`, a log set aside earlier, the live one, for a balaur
+    /// that is running (/resume). The conversation so far is set aside and kept, and the file
+    /// it went to is returned; one with nothing in it leaves nothing behind.
+    ///
+    /// The live log's name always leads to a log this balaur holds locked: the old one gets
+    /// its second name before the chosen one takes the live name in one step, and the old
+    /// lock is let go only after that. No step replaces a log that has anything in it, and a
+    /// step that fails leaves both conversations where they were.
+    pub fn resume(&mut self, kept: &Path) -> Result<Option<PathBuf>, String> {
+        let live = self.path.clone();
+        let err = |file: &Path, e: std::io::Error| format!("{}: {e}", file.display());
+        // Not created: a log that is gone is an error, and nothing has moved yet.
+        let next = OpenOptions::new().append(true).open(kept).map_err(|e| err(kept, e))?;
+        if next.try_lock().is_err() {
+            return Err(format!("{} is in use by another balaur", kept.display()));
+        }
+        let mut left = None;
+        if self.file.metadata().map_err(|e| err(&live, e))?.len() > 0 {
+            let name = aside(&live);
+            fs::hard_link(&live, &name).map_err(|e| err(&name, e))?;
+            left = Some(name);
+        }
+        if let Err(e) = fs::rename(kept, &live) {
+            if let Some(name) = &left {
+                let _ = fs::remove_file(name);
+            }
+            return Err(err(kept, e));
+        }
+        self.file = next;
+        self.load()?;
+        Ok(left)
     }
 
     /// After a crash between a tool call and its result, the server would reject the history:
@@ -179,6 +226,46 @@ fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
     Ok(kept)
 }
 
+/// A conversation that was set aside: its log, and the second it was left in.
+pub struct Kept {
+    pub path: PathBuf,
+    pub stamp: u64,
+}
+
+impl Kept {
+    /// What a list shows of it: the first thing the person typed (as logged, with the context
+    /// that was added for the model), and how many messages it holds.
+    pub fn summary(&self) -> (String, usize) {
+        let (mut first, mut count) = (None, 0);
+        for line in fs::read(&self.path).unwrap_or_default().split(|b| *b == b'\n') {
+            let Ok(m) = serde_json::from_slice::<Value>(line) else { continue };
+            if m["role"].is_string() {
+                count += 1;
+                if first.is_none() && m["role"] == "user" {
+                    first = Some(crate::chat::text(&m));
+                }
+            }
+        }
+        (first.unwrap_or_default(), count)
+    }
+}
+
+/// The conversations set aside from the live log at `live`, the one left last first. Only
+/// this log's own: `sub1.jsonl` has `sub1.<seconds>.jsonl`, and never a `session.*` beside it.
+pub fn kept(live: &Path) -> Vec<Kept> {
+    let dir = live.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Some(stem) = live.file_stem().and_then(|s| s.to_str()) else { return Vec::new() };
+    let stamp = |name: &str| {
+        let digits = name.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(".jsonl")?;
+        digits.bytes().all(|b| b.is_ascii_digit()).then(|| digits.parse::<u64>().ok())?
+    };
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<Kept> =
+        entries.filter_map(|e| Some(Kept { stamp: stamp(e.file_name().to_str()?)?, path: e.path() })).collect();
+    all.sort_by(|a, b| b.stamp.cmp(&a.stamp));
+    all
+}
+
 /// The tool calls in an assistant message.
 pub fn tool_calls(message: &Value) -> impl Iterator<Item = &Value> {
     message["tool_calls"].as_array().into_iter().flatten()
@@ -269,6 +356,87 @@ mod tests {
             assert!(fs::read_to_string(file).unwrap().contains(talk), "{} lost {talk}", file.display());
         }
         assert!(kept[0].0 != kept[1].0 && kept[1].0 != kept[2].0 && kept[0].0 != kept[2].0, "{kept:?}");
+        drop(s);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_logs_set_aside_are_listed_newest_first_and_only_this_logs_own() {
+        let dir = std::env::temp_dir().join(format!("balaur-kept-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let line = |role: &str, text: &str| json!({"role": role, "content": text}).to_string() + "\n";
+        let talk = line("assistant", "hello") + &line("user", "the first thing typed") + "{\"origin\":{}}\n" + &line("user", "later") + "{\"role\":\"us";
+        for name in ["session.jsonl", "session.200.jsonl", "session.1000.jsonl", "session.30.jsonl", "sub1.jsonl", "sub1.500.jsonl"] {
+            fs::write(dir.join(name), &talk).unwrap();
+        }
+        // Not conversations set aside: another log's, an answer, a name with no whole stamp.
+        for name in ["session.answer", "session..jsonl", "session.12x.jsonl", "session.1.2.jsonl", "session.40.jsonl.bak", "xsession.50.jsonl"] {
+            fs::write(dir.join(name), &talk).unwrap();
+        }
+        let stamps = |live: &str| kept(&dir.join(live)).iter().map(|k| k.stamp).collect::<Vec<_>>();
+        assert_eq!(stamps("session.jsonl"), [1000, 200, 30]);
+        assert_eq!(stamps("sub1.jsonl"), [500]);
+        assert_eq!(stamps("other.jsonl"), [0u64; 0]);
+        let first = &kept(&dir.join("session.jsonl"))[0];
+        assert_eq!(first.path, dir.join("session.1000.jsonl"));
+        assert_eq!(first.summary(), ("the first thing typed".to_string(), 3), "whole messages only");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resuming_swaps_the_logs_and_never_lets_go_of_the_live_one() {
+        let dir = std::env::temp_dir().join(format!("balaur-resume-{}", std::process::id()));
+        let path = dir.join("session.jsonl");
+        let _ = fs::remove_dir_all(&dir);
+        let mut s = open(&path, false);
+        s.push(json!({"role": "user", "content": "the old talk"})).unwrap();
+        s.push_reply(json!({"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "sh", "arguments": "{}"}}]}), json!({"provider": "p", "model": "m"}))
+            .unwrap();
+        let old = s.fresh().unwrap().unwrap();
+        s.push(json!({"role": "user", "content": "the new talk"})).unwrap();
+
+        // A log that is gone, or that another balaur holds, changes nothing.
+        assert!(s.resume(&dir.join("session.1.jsonl")).is_err());
+        let held = locked(&old).unwrap();
+        assert!(s.resume(&old).is_err_and(|e| e.contains("in use")));
+        drop(held);
+        assert_eq!(kept(&path).len(), 1);
+        assert_eq!(s.messages, vec![json!({"role": "user", "content": "the new talk"})]);
+
+        let left = s.resume(&old).unwrap().expect("the conversation so far is set aside");
+        assert!(!old.exists(), "the chosen log has the live name now");
+        assert!(fs::read_to_string(&left).unwrap().contains("the new talk"));
+        // It is read as a log is at the start: the call that never got its answer has one.
+        assert_eq!(s.messages.len(), 3);
+        assert_eq!((s.messages[0]["content"].as_str(), s.origins[1].is_some()), (Some("the old talk"), true));
+        assert!(s.messages[2]["content"].as_str().unwrap().starts_with("interrupted"));
+        // The live name leads to a log this balaur holds, and what is said next goes there.
+        assert!(Session::open(&path, false).is_err_and(|e| e.contains("in use")));
+        s.push(json!({"role": "user", "content": "back again"})).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("back again"));
+        assert!(!fs::read_to_string(&left).unwrap().contains("back again"));
+        // The log it left is let go of: it can be come back to, any number of times.
+        let again = s.resume(&left).unwrap().unwrap();
+        assert_eq!(s.messages, vec![json!({"role": "user", "content": "the new talk"})]);
+        assert_eq!(kept(&path).iter().map(|k| &k.path).collect::<Vec<_>>(), [&again]);
+        drop(s);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_conversation_leaves_nothing_behind_on_resume() {
+        let dir = std::env::temp_dir().join(format!("balaur-resume-empty-{}", std::process::id()));
+        let path = dir.join("session.jsonl");
+        let _ = fs::remove_dir_all(&dir);
+        let mut s = open(&path, false);
+        s.push(json!({"role": "user", "content": "the old talk"})).unwrap();
+        let old = s.fresh().unwrap().unwrap();
+        assert_eq!(s.resume(&old).unwrap(), None, "an empty log is not kept");
+        assert_eq!(s.messages.len(), 1);
+        assert!(kept(&path).is_empty());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "only the live log is left");
         drop(s);
         let _ = fs::remove_dir_all(&dir);
     }

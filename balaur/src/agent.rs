@@ -5,7 +5,7 @@ use crate::chat::{self, Client, Event};
 use crate::console::{self, clean};
 use crate::ext::{self, Ext};
 use crate::render;
-use crate::session::{tool_calls, tool_message, Session, SUMMARY_HEAD};
+use crate::session::{self, tool_calls, tool_message, Session, SUMMARY_HEAD};
 use crate::tmux::Pane;
 use crate::tools;
 use serde_json::{json, Value};
@@ -201,17 +201,62 @@ impl Agent {
     /// conversation is dropped; that yolo is on is said again.
     pub fn fresh(&mut self) -> Result<(), String> {
         let kept = self.session.fresh()?;
+        self.changed();
+        self.start();
+        match kept {
+            Some(file) => println!("{DIM}[a new conversation; the one before it is kept in {}]{RESET}", clean(&file.display().to_string())),
+            None => println!("{DIM}[a new conversation]{RESET}"),
+        }
+        Ok(())
+    }
+
+    /// The session holds another conversation now (/new, /resume). What was waiting to go
+    /// with the next message of the one before is dropped, and so is how full its context
+    /// was; that yolo is on is said again, to a model that may not have been told.
+    fn changed(&mut self) {
         self.read = None;
         self.pending.clear();
         if self.yolo_holds() {
             self.pending.push(YOLO_ON.into());
         }
         self.rescan();
-        self.start();
-        match kept {
-            Some(file) => println!("{DIM}[a new conversation; the one before it is kept in {}]{RESET}", clean(&file.display().to_string())),
-            None => println!("{DIM}[a new conversation]{RESET}"),
+    }
+
+    /// For the person, who typed /resume: lists the conversations set aside, the one left last
+    /// first. With a number from that list (`which`), goes back to that conversation: the one
+    /// so far is set aside and kept, the chosen one is shown again, and the SessionStart hooks
+    /// run as for a session that is resumed.
+    pub fn resume(&mut self, which: &str) -> Result<(), String> {
+        let kept = session::kept(&self.session.path);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if which.is_empty() {
+            if kept.is_empty() {
+                println!("{DIM}[no other conversation is kept. /new sets this one aside and starts another]{RESET}");
+                return Ok(());
+            }
+            for (i, k) in kept.iter().take(LISTED).enumerate() {
+                let (first, count) = k.summary();
+                let first = clean(typed(&first)).split_whitespace().collect::<Vec<_>>().join(" ");
+                let began: String = first.chars().take(60).collect();
+                let cut = if first.chars().count() > 60 { " ..." } else { "" };
+                println!("{:>3}  {:>10}  {count:>4} messages  {began}{cut}", i + 1, age(now.saturating_sub(k.stamp)));
+            }
+            if kept.len() > LISTED {
+                println!("{DIM}[and {} older ones, beside {}]{RESET}", kept.len() - LISTED, clean(&self.session.path.display().to_string()));
+            }
+            println!("{DIM}[/resume 1 goes back to the first; the conversation you are in is set aside and kept]{RESET}");
+            return Ok(());
         }
+        let chosen = which.parse::<usize>().ok().and_then(|n| kept.get(n.checked_sub(1)?));
+        let chosen = chosen.ok_or_else(|| format!("there is no conversation {which}; /resume lists them"))?;
+        let left = self.session.resume(&chosen.path)?;
+        self.changed();
+        let back = format!("back in the conversation left {}", age(now.saturating_sub(chosen.stamp)));
+        match left {
+            Some(file) => println!("{DIM}[{back}; the one you were in is kept in {}]{RESET}", clean(&file.display().to_string())),
+            None => println!("{DIM}[{back}]{RESET}"),
+        }
+        self.enter();
         Ok(())
     }
 
@@ -782,6 +827,19 @@ fn pieces(messages: &[Value]) -> Vec<Value> {
     events
 }
 
+/// How many conversations /resume lists.
+const LISTED: usize = 20;
+
+/// How long ago, in words short enough for a list: "40 s ago", "5 min ago", "3 h ago", "12 d ago".
+fn age(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds} s ago"),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86_400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} d ago", seconds / 86_400),
+    }
+}
+
 /// What the person typed, from a prompt as it is logged: the context after it is left out.
 fn typed(content: &str) -> &str {
     content.find(CONTEXT).map_or(content, |end| &content[..end])
@@ -1111,6 +1169,50 @@ mod tests {
         assert_eq!(content(&requests[0]["messages"][0]), "SYSTEM");
         assert_eq!(content(&requests[1]["messages"][0]), "SYSTEM\n\n## From the new extension\n\nCount with care.");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resume_goes_back_to_a_conversation_and_tells_the_hooks() {
+        let replies = ["one", "two", "three"].map(|t| chunk(json!({"content": t}), "stop")).to_vec();
+        let (url, requests) = server(replies);
+        let (mut agent, base) = agent("resume", url, "true");
+        hooks(&base, &format!("{{{}}}", hook("SessionStart", "jq -r .source >> started")));
+        agent.resume("").unwrap();
+        assert!(agent.resume("1").is_err_and(|e| e.contains("no conversation 1")), "nothing is kept yet");
+        agent.user("the old talk").unwrap();
+        agent.fresh().unwrap();
+        agent.user("the new talk").unwrap();
+        agent.yolo = true;
+        agent.shell("echo left over");
+        for wrong in ["0", "2", "-1", "one", "1 2"] {
+            assert!(agent.resume(wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(said(&agent), ["user: the new talk", "assistant: two"]);
+
+        agent.resume("").unwrap();
+        agent.resume("1").unwrap();
+        assert_eq!(said(&agent), ["user: the old talk", "assistant: one"]);
+        agent.user("and on").unwrap();
+        let requests = requests.join().unwrap();
+        let sent = requests[2]["messages"].as_array().unwrap();
+        assert_eq!(sent.len(), 4, "the system prompt, the old talk, its answer, the new message");
+        assert_eq!(sent[1]["content"], "the old talk");
+        // What waited for the next message of the conversation that was left is dropped; that
+        // yolo is on is said again, and the hooks were told that a conversation is resumed.
+        let last = content(&sent[3]);
+        assert!(last.starts_with("and on") && last.contains(YOLO_ON) && !last.contains("left over"), "{last}");
+        assert_eq!(std::fs::read_to_string(base.join("ext/gate/started")).unwrap(), "startup\nresume\n");
+        // The conversation that was left is the first of the list now.
+        let kept = session::kept(&agent.session.path);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].summary(), ("the new talk".to_string(), 2));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn how_long_ago_is_said_in_one_unit() {
+        let said = [0, 59, 60, 3599, 3600, 86_399, 86_400, 4_000_000].map(age);
+        assert_eq!(said, ["0 s ago", "59 s ago", "1 min ago", "59 min ago", "1 h ago", "23 h ago", "1 d ago", "46 d ago"]);
     }
 
     #[test]
