@@ -589,7 +589,12 @@ impl Agent {
                     println!("{DIM}  blocked: {}{RESET}", clean(&reason));
                     false
                 }
-                _ => (self.ask)(&reason),
+                _ => {
+                    self.notify("permission_prompt", &reason);
+                    let yes = (self.ask)(&reason);
+                    self.notify("permission_answered", &reason);
+                    yes
+                }
             };
             // The model reads a failure from the text itself ("[exit 1]", "not run: ...");
             // is_error is for the PostToolUse hooks.
@@ -619,6 +624,14 @@ impl Agent {
             self.session.push(tool_message(id, &text))?;
         }
         Ok(())
+    }
+
+    /// Tells the extensions that the person is being asked about a call, and then that they
+    /// have answered, so that one can show it (a mark in a status row, say). Nothing these
+    /// hooks print or return is read: the answer is the person's alone.
+    fn notify(&mut self, kind: &str, message: &str) {
+        let payload = self.payload("Notification", json!({"notification_type": kind, "message": message}));
+        ext::run_hooks(&self.exts, "Notification", None, &payload);
     }
 
     /// Shows what the server read and wrote, and keeps the first for `near_full`.
@@ -1106,6 +1119,41 @@ mod tests {
         agent.user("once more").unwrap();
         assert!(base.join("yolo").exists());
         requests.join().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extensions_hear_that_the_person_is_asked_and_has_answered_and_decide_nothing() {
+        let mark = || chunk(json!({"tool_calls": [call(0, "sh", &json!({"command": "echo tool >> ext/gate/marks"}).to_string())]}), "tool_calls");
+        let done = || chunk(json!({"content": "ok"}), "stop");
+        let (url, requests) = server(vec![mark(), done(), mark(), done(), mark(), done()]);
+        let (mut agent, base) = agent("notified", url, "true");
+        // The hook also tries to refuse: nothing a Notification hook answers is read.
+        let told = hook("Notification", "jq -r '.notification_type + \": \" + .message' >> marks; echo no >&2; exit 2");
+        hooks(&base, &format!("{{{told},{}}}", hook("PostToolUse", "echo result >> marks")));
+        let marks = base.join("ext/gate/marks");
+        let person = |yes: bool| -> Box<dyn FnMut(&str) -> bool> {
+            let marks = marks.clone();
+            Box::new(move |_| {
+                let so_far = std::fs::read_to_string(&marks).unwrap_or_default();
+                std::fs::write(&marks, so_far + "the person\n").unwrap();
+                yes
+            })
+        };
+
+        agent.ask = person(true);
+        agent.user("go").unwrap();
+        agent.ask = person(false);
+        agent.user("again").unwrap();
+        // In yolo nobody is asked, so there is nothing to tell.
+        agent.ask = Box::new(|why| panic!("asked in yolo: {why}"));
+        agent.yolo = true;
+        agent.user("once more").unwrap();
+        requests.join().unwrap();
+
+        let asked = "permission_prompt: No permission hook decided.\nthe person\npermission_answered: No permission hook decided.\n";
+        let expected = format!("{asked}tool\nresult\n{asked}result\ntool\nresult\n");
+        assert_eq!(std::fs::read_to_string(&marks).unwrap(), expected, "told before the question and after the answer, yes or no");
         let _ = std::fs::remove_dir_all(&base);
     }
 

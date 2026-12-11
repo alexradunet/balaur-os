@@ -15,7 +15,9 @@
 //! `context_tokens`, `context_window`); ModelChange runs when the person changes the model.
 //! Stop runs at every end of a turn, and says how it ended in `reason`: "stop" when the model
 //! finished (only then can a block send it back to work), "error", "not_sent", or the reason a
-//! reply stopped early.
+//! reply stopped early. Notification runs when the person is asked about a call
+//! (`notification_type` "permission_prompt") and again when they have answered
+//! ("permission_answered"), with the question in `message`; what its hooks answer is not read.
 //! skills/extensions.md is the contract as an extension's author reads it; keep the two in step.
 
 use crate::console::clean;

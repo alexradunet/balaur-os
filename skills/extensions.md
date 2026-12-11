@@ -92,7 +92,8 @@ and `git config --global user.email "<email>"`. Never copy them from earlier com
 }
 ```
 
-Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `ModelChange`.
+Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `ModelChange`,
+`Notification`.
 `matcher` (tool events only) is a tool name, names joined by `|`, or `*`; it is compared
 as text, not as a pattern. The command runs with `sh -c` inside the extension's folder
 and sees `BALAUR_EXT_DIR`. `timeout` is in seconds (default 30, at most 600).
@@ -113,6 +114,13 @@ request failed), `not_sent` (a hook kept the prompt back), or why a reply stoppe
 `SessionStart` runs when balaur starts and for each conversation the person comes into
 (`/new`: `startup`; `/resume`: `resume`). `ModelChange` runs when the person changed the
 model with `/model`, with the new `model` and `provider`; it adds nothing else.
+`Notification` runs when balaur asks the person about a call, just before the question
+(`notification_type` is `permission_prompt`, and `message` is the question), and again
+when they have answered, yes or no (`permission_answered`). It is there so that an
+extension can show that balaur waits: `hints` marks balaur's tmux pane with it. Nothing
+its hooks print or answer is read, and exit 2 stops nothing: the answer is the person's.
+The question waits for these hooks, so keep one short. In yolo nobody is asked, and it
+does not run.
 
 Answer by exit code and, optionally, one JSON object on stdout:
 
@@ -140,7 +148,8 @@ Answer by exit code and, optionally, one JSON object on stdout:
 The shape is the one Claude Code and Codex use, so many of their hook scripts work
 unchanged. Four things differ here: the default timeout is 30 seconds, a matcher is
 plain text and not a pattern, there is no `defer` decision, and a failing PreToolUse
-hook refuses the call where theirs lets it through.
+hook refuses the call where theirs lets it through. The `permission_answered` notice is
+balaur's own.
 
 ## Prompt text: `prompt.md`
 
