@@ -2,20 +2,12 @@
 # Hook: marks balaur's tmux pane busy ("./state busy") or idle ("./state"), and notes on the
 # pane which model answers and how full its context is. The status rows in tmux.conf show a
 # spinner while the busy mark is set, and the model at the right of the first row.
+# "./state notice" is the Notification hook: it marks the pane as asking while balaur's
+# question to the person stands, and the rows show that in place of the spinner.
 # It prints nothing: what a SessionStart hook prints goes to the model.
 event=$(cat)
 [ -n "${TMUX_PANE:-}" ] || exit 0    # not inside tmux: nothing to show
-if [ "${1:-}" = busy ]; then
-  tmux set-option -p -t "$TMUX_PANE" @balaur_busy 1
-else
-  tmux set-option -pu -t "$TMUX_PANE" @balaur_busy
-fi
-# "model @ provider". A server names its models, and tmux reads #[...] in a status row as a
-# style: only letters, digits and . _ : / @ - are kept, and 48 characters of them.
-model=$(printf '%s' "$event" | jq -r '[.model, .provider] | map(strings) | join(" @ ")' 2>/dev/null | tr -cd 'A-Za-z0-9._:/@ -' | cut -c1-48)
-# How full the context is, in percent: known once a reply said what the server read, and
-# only when the provider's file gives a context_window.
-ctx=$(printf '%s' "$event" | jq -r 'select((.context_tokens | type) == "number" and (.context_window | type) == "number" and .context_window > 0) | .context_tokens * 100 / .context_window | floor' 2>/dev/null)
+# note OPTION VALUE: sets the option on balaur's pane, or removes it when VALUE is empty.
 note() {
   if [ -n "$2" ]; then
     tmux set-option -p -t "$TMUX_PANE" "$1" "$2"
@@ -23,6 +15,27 @@ note() {
     tmux set-option -pu -t "$TMUX_PANE" "$1"
   fi
 }
+case "${1:-}" in
+notice)
+  # Asked, or answered: nothing else has changed. A kind this script does not know is left alone.
+  case $(printf '%s' "$event" | jq -r '.notification_type' 2>/dev/null) in
+  permission_prompt) note @balaur_asking 1 ;;
+  permission_answered) note @balaur_asking '' ;;
+  esac
+  tmux refresh-client -S 2>/dev/null
+  exit 0
+  ;;
+busy) note @balaur_busy 1 ;;
+*) note @balaur_busy '' ;;
+esac
+# A turn that begins or ends has no question standing.
+note @balaur_asking ''
+# "model @ provider". A server names its models, and tmux reads #[...] in a status row as a
+# style: only letters, digits and . _ : / @ - are kept, and 48 characters of them.
+model=$(printf '%s' "$event" | jq -r '[.model, .provider] | map(strings) | join(" @ ")' 2>/dev/null | tr -cd 'A-Za-z0-9._:/@ -' | cut -c1-48)
+# How full the context is, in percent: known once a reply said what the server read, and
+# only when the provider's file gives a context_window.
+ctx=$(printf '%s' "$event" | jq -r 'select((.context_tokens | type) == "number" and (.context_window | type) == "number" and .context_window > 0) | .context_tokens * 100 / .context_window | floor' 2>/dev/null)
 note @balaur_model "$model"
 note @balaur_ctx "$ctx"
 tmux refresh-client -S 2>/dev/null

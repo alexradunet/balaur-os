@@ -1,8 +1,9 @@
 #!/bin/sh
 # Exits 0 when the hook marks a pane busy and idle and notes the model and how full its
-# context is, tmux.conf loads and unloads, the first row shows that model, the second row
-# shows the scroll keys in copy mode and the list keys in a window list, another session is
-# listed in the first row, and C-b b is bound. Pressing keys after C-b needs an attached
+# context is, marks it as asking while a question to the person stands, tmux.conf loads and
+# unloads, the first row shows that model, the second row shows the scroll keys in copy mode
+# and the list keys in a window list and says when balaur asks, another session is listed in
+# the first row (yellow when its balaur works, red with a ? when it asks), and C-b b is bound. Pressing keys after C-b needs an attached
 # client, so this file can't test that (SOURCES.md has the trials).
 # It uses a throwaway tmux server, so the person's sessions do not change.
 set -e
@@ -16,6 +17,25 @@ echo '{}' | ./state busy
 [ "$(tmux show-options -pv -t "$pane" @balaur_busy)" = 1 ]
 echo '{}' | ./state
 [ -z "$(tmux show-options -pv -t "$pane" @balaur_busy 2>/dev/null)" ]
+# A question to the person: the pane is marked while it stands, and the busy mark stays.
+# A kind of notice this hook does not know changes nothing, and the end of a turn clears it.
+asking() { tmux show-options -pv -t "$pane" @balaur_asking 2>/dev/null; }
+echo '{}' | ./state busy
+said=$(echo '{"notification_type":"permission_prompt"}' | ./state notice 2>&1)
+[ -z "$said" ]
+[ "$(asking)" = 1 ]
+echo '{"notification_type":"something_else"}' | ./state notice
+[ "$(asking)" = 1 ]
+echo '{"notification_type":"permission_answered"}' | ./state notice
+[ -z "$(asking)" ]
+[ "$(tmux show-options -pv -t "$pane" @balaur_busy)" = 1 ]
+echo '{"notification_type":"permission_prompt"}' | ./state notice
+echo '{}' | ./state
+[ -z "$(asking)" ]
+echo '{"notification_type":"permission_prompt"}' | ./state notice
+echo '{}' | ./state busy
+[ -z "$(asking)" ]
+echo '{}' | ./state
 tmux source-file tmux.conf
 [ "$(tmux show-options -gv status)" = 2 ]
 # The model and how full its context is, at the right of the first row. The hook says
@@ -43,6 +63,14 @@ echo '{}' | ./state
 [ -z "$(tmux show-options -pv -t "$pane" @balaur_model 2>/dev/null)" ]
 row() { tmux display-message -p -t check "$(tmux show-options -gv 'status-format[1]')"; }
 row | grep -q '/new  /resume  /model .*C-d leave .*C-b Q quit balaur .*press C-b for more'
+# While balaur asks, the row says so at its left, in place of the keys and the spinner.
+echo '{}' | ./state busy
+row | grep -q '/new .* working $'
+echo '{"notification_type":"permission_prompt"}' | ./state notice
+row | grep -q ' ASKING .*balaur waits for your answer  y yes  Enter no'
+! row | grep -q 'working\|/new'
+echo '{}' | ./state
+! row | grep -q 'ASKING\|working'
 tmux copy-mode -t check
 row | grep -q 'SCROLL .*M-w copy'
 tmux set-option -g mode-keys vi
@@ -52,7 +80,12 @@ tmux choose-tree -t check
 row | grep -q 'LIST .*Enter choose'
 tmux send-keys -t check q
 tmux new-session -d -s other 'sleep 30'
-tmux display-message -p -t check "$(tmux show-options -gv status-right)" | grep -q 'sessions: .*other'
+right | grep -q 'sessions: .*other#\[default\]'
+# A session whose balaur is working is yellow; one whose balaur asks is red, with a ?.
+tmux set-option -p -t other @balaur_busy 1
+right | grep -q '#\[fg=yellow bold\]other#\[default\]'
+tmux set-option -p -t other @balaur_asking 1
+right | grep -q '#\[fg=red bold\]other?#\[default\]'
 # The whole table is listed: tmux 3.7 prints nothing when asked for one key.
 tmux list-keys -T prefix | grep -q 'prefix b  *switch-client'
 tmux source-file tmux.off.conf
