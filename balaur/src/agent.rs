@@ -4,6 +4,7 @@
 use crate::chat::{self, Client, Event};
 use crate::console::{self, clean};
 use crate::ext::{self, Ext};
+use crate::provider;
 use crate::render;
 use crate::session::{self, tool_calls, tool_message, Session, SUMMARY_HEAD};
 use crate::tmux::Pane;
@@ -257,6 +258,81 @@ impl Agent {
             None => println!("{DIM}[{back}]{RESET}"),
         }
         self.enter();
+        Ok(())
+    }
+
+    /// For the person, who typed /model: lists what the model can be changed to, or changes
+    /// it to `which`, a number from that list or a name. The list is the saved provider
+    /// profiles (each a server and a model), then the models the server in use lists itself.
+    /// The change lasts until balaur is quit: at the start, the provider files decide.
+    /// Nothing is sent to try the new model: the next message shows whether it answers, and
+    /// the conversation goes on with it (chat::prepare gives each server only what is its own).
+    pub fn model(&mut self, which: &str, config: &str, env: provider::Env) -> Result<(), String> {
+        let saved = provider::profiles(config);
+        let current = self.client.profile.name.clone();
+        let mark = |in_use: bool| if in_use { '*' } else { ' ' };
+        if which.is_empty() {
+            let width = saved.iter().map(|(name, _)| name.chars().count()).max().unwrap_or(0);
+            println!("{DIM}[saved providers]{RESET}");
+            for (i, (name, p)) in saved.iter().enumerate() {
+                let model = clean(p["model"].as_str().unwrap_or("?"));
+                println!("{:>3} {} {:width$}  {model}", i + 1, mark(*name == current), clean(name));
+            }
+            let served = self.client.models().unwrap_or_default();
+            if served.is_empty() {
+                println!("{DIM}[{} lists no models of its own]{RESET}", clean(&current));
+            } else {
+                println!("{DIM}[models that {} lists]{RESET}", clean(&current));
+                for (i, id) in served.iter().take(SERVED).enumerate() {
+                    println!("{:>3} {} {}", saved.len() + i + 1, mark(*id == self.client.profile.model), clean(id));
+                }
+                if served.len() > SERVED {
+                    println!("{DIM}[and {} more: /model NAME takes any of them]{RESET}", served.len() - SERVED);
+                }
+            }
+            let p = &self.client.profile;
+            println!("{DIM}[in use: {} via {}. /model N or /model NAME changes it, until balaur is quit]{RESET}", clean(&p.model), clean(&p.name));
+            return Ok(());
+        }
+        // A saved provider, by its number or its name: no server is asked.
+        let number = which.parse::<usize>().ok();
+        let numbered = number.and_then(|n| n.checked_sub(1)).filter(|i| *i < saved.len());
+        if let Some(i) = numbered.or_else(|| saved.iter().position(|(name, _)| name == which)) {
+            return self.use_profile(&saved[i].0, config, env);
+        }
+        let served = self.client.models().unwrap_or_default();
+        let numbered = number.and_then(|n| n.checked_sub(saved.len() + 1)).filter(|i| *i < SERVED).and_then(|i| served.get(i));
+        let Some(id) = numbered.or_else(|| served.iter().find(|id| *id == which)).cloned() else {
+            let lists = if served.is_empty() { " (the server in use lists no models: another model of it needs a provider file)" } else { "" };
+            return Err(format!("there is no provider or model {which}; /model lists them{lists}"));
+        };
+        // The model the provider's file names comes with the file's other settings.
+        if saved.iter().any(|(name, p)| *name == current && p["model"] == id.as_str()) {
+            return self.use_profile(&current, config, env);
+        }
+        let p = &mut self.client.profile;
+        p.model = id;
+        p.context_window = None;
+        println!("{DIM}[the model is now {} via {}, until balaur is quit. Its context window is not known,", clean(&p.model), clean(&p.name));
+        println!(" so nothing is compacted by itself: /compact does it]{RESET}");
+        Ok(())
+    }
+
+    /// Changes to the saved provider `name`, as its file describes it. BALAUR_MODEL and
+    /// BALAUR_BASE_URL do not reach it: they were for the provider balaur started with. A
+    /// file that cannot be used is an error, and the model stays what it was.
+    fn use_profile(&mut self, name: &str, config: &str, env: provider::Env) -> Result<(), String> {
+        let file_only = |k: &str| if matches!(k, "BALAUR_MODEL" | "BALAUR_BASE_URL") { None } else { env(k) };
+        let profile = provider::profile(name, config, &file_only)?;
+        if let Some(key) = &profile.key_env {
+            tools::hide_env(key);
+        }
+        // A new client: how long a server may stay silent is built into it.
+        let attempts = self.client.attempts;
+        self.client = Client::new(profile);
+        self.client.attempts = attempts;
+        let p = &self.client.profile;
+        println!("{DIM}[the model is now {} via {}, until balaur is quit]{RESET}", clean(&p.model), clean(&p.name));
         Ok(())
     }
 
@@ -827,6 +903,9 @@ fn pieces(messages: &[Value]) -> Vec<Value> {
     events
 }
 
+/// How many of the models a server lists /model shows and numbers.
+const SERVED: usize = 40;
+
 /// How many conversations /resume lists.
 const LISTED: usize = 20;
 
@@ -886,7 +965,7 @@ fn ask(why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::fake::{call, chunk, server};
+    use crate::chat::fake::{answering, call, chunk, server, Answer};
     use crate::provider::test_profile;
     use std::sync::{Arc, Mutex};
 
@@ -1206,6 +1285,96 @@ mod tests {
         let kept = session::kept(&agent.session.path);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].summary(), ("the new talk".to_string(), 2));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A config folder for /model, with the provider files `files` (name, JSON).
+    fn providers(base: &Path, files: &[(&str, Value)]) -> String {
+        let dir = base.join("config/providers");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, p) in files {
+            std::fs::write(dir.join(format!("{name}.json")), p.to_string()).unwrap();
+        }
+        base.join("config").to_string_lossy().into_owned()
+    }
+
+    /// What a server answers at /models.
+    fn lists(ids: &[&str]) -> Answer {
+        let data: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+        Answer(200, "", json!({"data": data}).to_string())
+    }
+
+    #[test]
+    fn model_switches_to_a_served_model_or_a_saved_profile() {
+        let said = |text: &str| Answer(200, "", chunk(json!({"content": text}), "stop"));
+        let (url, requests) = answering(vec![lists(&["m", "big"]), lists(&["m", "big"]), said("one"), lists(&["m", "big"]), said("two")]);
+        let (mut agent, base) = agent("model", url.clone(), "true");
+        let config = providers(
+            &base,
+            &[
+                ("test", json!({"base_url": url, "model": "m", "context_window": 1000})),
+                ("other", json!({"base_url": url, "model": "m2", "idle_timeout": 7, "key_env": "BALAUR_TEST_OTHER_KEY", "headers": {"x-team": "a"}})),
+            ],
+        );
+        agent.client.profile.context_window = Some(1000);
+        // What the environment said for the provider balaur started with is not for another.
+        let env = |k: &str| (k == "BALAUR_MODEL").then(|| "from-the-environment".to_string());
+        let now = |agent: &Agent| {
+            let p = &agent.client.profile;
+            (p.name.clone(), p.model.clone(), p.context_window)
+        };
+        let t = |name: &str, model: &str, window: Option<u64>| (name.to_string(), model.to_string(), window);
+
+        agent.model("", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "m", Some(1000)), "listing changes nothing");
+        // The list: 1 other, 2 test (the saved ones, by name), then 3 m, 4 big (the server's).
+        agent.model("4", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "big", None), "a model the server lists: only the name changes, and its window is not known");
+        agent.user("hi").unwrap();
+        // Back to the model the provider's file names: its settings come back with it.
+        agent.model("m", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "m", Some(1000)));
+        // A saved provider, by name: no server is asked, and the file decides, not the environment.
+        agent.model("other", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("other", "m2", None));
+        assert_eq!((agent.client.profile.idle_timeout, agent.client.attempts), (7, 1));
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg("echo \"[${BALAUR_TEST_OTHER_KEY:-none}]\"").env("BALAUR_TEST_OTHER_KEY", "secret");
+        assert_eq!(tools::run(cmd, "", Duration::from_secs(5)).stdout, "[none]\n", "its key variable is hidden from commands");
+        agent.user("again").unwrap();
+        // By number too.
+        agent.model("2", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "m", Some(1000)));
+
+        let requests = requests.join().unwrap();
+        let models: Vec<&Value> = requests.iter().filter(|r| !r.is_null()).map(|r| &r["model"]).collect();
+        assert_eq!(models, ["big", "m2"], "each message went to the model in use");
+        // The conversation went on across the change.
+        assert_eq!(requests[4]["messages"].as_array().unwrap().len(), 4);
+        assert_eq!(agent.session.origins[3], Some(json!({"provider": "other", "model": "m2"})));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_model_that_does_not_exist_changes_nothing() {
+        let nothing = || Answer(404, "", "no such page".to_string());
+        let (url, requests) = answering(vec![lists(&["m", "big"]), lists(&["m", "big"]), lists(&["m", "big"]), nothing(), nothing()]);
+        let (mut agent, base) = agent("model-wrong", url.clone(), "true");
+        let config = providers(&base, &[("test", json!({"base_url": url, "model": "m"})), ("broken", json!({"model": "m3"}))]);
+        let env = |_: &str| None;
+        // The list is 1 broken, 2 test, 3 m, 4 big.
+        for wrong in ["5", "0", "nope", "-1"] {
+            let e = agent.model(wrong, &config, &env).unwrap_err();
+            assert!(e.contains(&format!("no provider or model {wrong}")), "{e}");
+        }
+        // Each of the four asked the server, and the last found one that lists nothing; so
+        // does the list itself, which then shows the saved providers alone.
+        agent.model("", &config, &env).unwrap();
+        // A provider file that cannot be used says what it lacks.
+        assert!(agent.model("broken", &config, &env).is_err_and(|e| e.contains("base_url")));
+        assert!(agent.model("1", &config, &env).is_err_and(|e| e.contains("base_url")));
+        assert_eq!((agent.client.profile.name.as_str(), agent.client.profile.model.as_str()), ("test", "m"));
+        assert_eq!(requests.join().unwrap().len(), 5);
         let _ = std::fs::remove_dir_all(&base);
     }
 

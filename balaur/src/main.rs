@@ -58,7 +58,9 @@ Optional fields (see skills/providers.md): \"key_env\", \"extra\" (fields added 
 request, such as {\"max_tokens\": 8192}), \"headers\", \"context_window\", \"idle_timeout\"
 (seconds, default 300), \"usage\", \"reasoning\", \"about\". If the server needs a key, put
 it in ~/.config/balaur/keys/<name> (mode 600). --providers lists them; with several,
-choose with --provider NAME or write the name in ~/.config/balaur/provider.
+choose with --provider NAME or write the name in ~/.config/balaur/provider. Typed at the
+prompt, /model lists the providers and the models the server in use offers, and /model N
+or /model NAME changes to one, in the same conversation, until balaur is quit.
 
 Environment: BALAUR_PROVIDER; BALAUR_MODEL and BALAUR_BASE_URL (override the provider's);
 BALAUR_REPO (~/balaur-os); BALAUR_HOME (~/.balaur).";
@@ -195,6 +197,7 @@ fn real_main() -> Result<(), String> {
             ("/compact", "") => report(agent.compact()),
             ("/new", "") => report(agent.fresh()),
             ("/resume", which) => report(agent.resume(which)),
+            ("/model", which) => report(agent.model(which, &config, &provider::real_env)),
             ("$", command) => agent.shell(command),
             _ => report(agent.user(&text).map(drop)),
         }
@@ -239,6 +242,7 @@ mod tests {
     fn a_command_takes_its_argument() {
         assert_eq!(command("  /resume   2 "), ("/resume", "2"));
         assert_eq!(command("/resume"), ("/resume", ""));
+        assert_eq!(command("/model qwen3:8b"), ("/model", "qwen3:8b"));
         assert_eq!(command("/yolo off"), ("/yolo", "off"));
         assert_eq!(command("$ls -l"), ("$", "ls -l"));
         assert_eq!(command(" $ "), ("$", ""));
