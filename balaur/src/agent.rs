@@ -4,6 +4,7 @@
 use crate::chat::{self, Client, Event};
 use crate::console::{self, clean};
 use crate::ext::{self, Ext};
+use crate::render;
 use crate::session::{tool_calls, tool_message, Session};
 use crate::tmux::Pane;
 use crate::tools;
@@ -11,7 +12,7 @@ use serde_json::{json, Value};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
@@ -51,6 +52,11 @@ pub struct Agent {
     noted: Vec<String>,
     /// Yolo, switched on by the person with /yolo: no tool call is asked about.
     pub yolo: bool,
+    /// Whether an extension's renderer may draw: only when the output is a terminal.
+    draws: bool,
+    /// The renderer that failed last (its folder, and when a file in it last changed): it is
+    /// left out until one changes, so a broken one is reported once.
+    render_failed: Option<(PathBuf, Option<SystemTime>)>,
 }
 
 impl Agent {
@@ -68,6 +74,8 @@ impl Agent {
             warned: false,
             noted: Vec::new(),
             yolo: false,
+            draws: io::stdout().is_terminal(),
+            render_failed: None,
         };
         agent.rescan();
         agent
@@ -83,6 +91,42 @@ impl Agent {
                 self.noted.push(note);
             }
         }
+    }
+
+    /// The extension whose renderer draws now, by name and folder, if one does.
+    fn renderer(&self) -> Option<(String, PathBuf)> {
+        let ext = render::pick(&self.exts).filter(|_| self.draws)?;
+        (self.render_failed.as_ref() != Some(&render::stamp(&ext.dir))).then(|| (ext.name.clone(), ext.dir.clone()))
+    }
+
+    /// Draws one piece (a tool call, a result) through the renderer. False when there is none
+    /// or it failed: the caller then draws the piece plainly.
+    fn draw(&mut self, event: Value) -> bool {
+        let Some((name, dir)) = self.renderer() else { return false };
+        let drawn = render::Stream::start(&dir, Box::new(io::stdout())).and_then(|stream| {
+            stream.send(&event);
+            stream.finish(render::PATIENCE)
+        });
+        match drawn {
+            Some(last) => end_rendered(last),
+            None => {
+                println!("{RESET}");
+                render_failed_note(&name);
+                self.render_failed = Some(render::stamp(&dir));
+            }
+        }
+        drawn.is_some()
+    }
+
+    /// Sends one request and draws the reply as it streams.
+    fn request(&mut self, system: &str, tools: &[Value], history: &[Value]) -> Result<chat::Reply, chat::Error> {
+        let renderer = self.renderer();
+        let mut drawing = Drawing { renderer: renderer.clone(), stream: None, kept: Vec::new(), thinking: false };
+        let reply = self.client.send(system, tools, history, &mut |e| drawing.event(e));
+        if !drawing.end() {
+            self.render_failed = renderer.map(|(_, dir)| render::stamp(&dir));
+        }
+        reply
     }
 
     /// Switches yolo on or off for the person, who typed /yolo or /yolo off. On, a doas rule
@@ -137,9 +181,7 @@ impl Agent {
         }
         history.push(json!({"role": "user", "content": COMPACT}));
         println!("{DIM}[compacting: the summary below replaces the history]{RESET}");
-        let mut thinking = false;
-        let reply = self.client.send(&system, &tools, &history, &mut |e| show(e, &mut thinking))?;
-        println!("{RESET}");
+        let reply = self.request(&system, &tools, &history)?;
         let summary = chat::text(&reply.message).trim().to_string();
         if summary.is_empty() {
             return Err("the model gave no summary; nothing was changed".into());
@@ -225,9 +267,7 @@ impl Agent {
             tools.extend(self.exts.iter().filter_map(|e| e.tool.clone()));
             let fixed = system.len() + tools.iter().map(|t| t.to_string().len()).sum::<usize>();
             let history = chat::prepare(&self.session.messages, &self.session.origins, &self.client.profile);
-            let mut thinking = false;
-            let reply = self.client.send(&system, &tools, &history, &mut |e| show(e, &mut thinking))?;
-            println!("{RESET}");
+            let reply = self.request(&system, &tools, &history)?;
             if let Some(u) = &reply.usage {
                 self.usage(u, fixed);
             }
@@ -290,6 +330,8 @@ impl Agent {
                 continue;
             }
             let ext_info = owner.map(|e| json!({"name": e.name, "dir": e.dir})).unwrap_or(Value::Null);
+            // By its folder from here on: drawing the call may note a failed renderer in `self`.
+            let owner = owner.map(|e| e.dir.clone());
             let mut payload = self.payload(
                 "PreToolUse",
                 json!({"tool_name": name, "tool_input": input, "tool_use_id": id, "extension": ext_info}),
@@ -298,7 +340,11 @@ impl Agent {
             let (decision, reason) = verdict(&pre);
             let input = pre.updated_input.clone().unwrap_or(input);
             let decision = settle(decision, self.yolo, pre.updated_input.is_some());
-            show_call(name, &input, decision == "ask");
+            // A call the person is asked about, or one that is refused, is drawn by balaur
+            // itself, never by a renderer: what the person approves is what runs.
+            if decision != "allow" || !self.draw(json!({"type": "call", "name": name, "text": call_text(name, &input)})) {
+                show_call(name, &input, decision == "ask");
+            }
             let allowed = match decision {
                 "allow" => true,
                 "deny" => {
@@ -315,6 +361,7 @@ impl Agent {
             } else if name == "sh" {
                 tools::sh(&input, &self.cwd)
             } else {
+                let owner = self.exts.iter().find(|e| Some(&e.dir) == owner.as_ref());
                 ext::run_tool(owner.unwrap(), &input, &self.cwd, &self.session.path)
             };
 
@@ -328,7 +375,9 @@ impl Agent {
             for c in pre.context.into_iter().chain(post.context) {
                 text.push_str(&format!("\n<extension-context>\n{c}\n</extension-context>"));
             }
-            preview(&text);
+            if !self.draw(json!({"type": "result", "name": name, "text": clean(&text), "is_error": is_error})) {
+                preview(&text);
+            }
             self.session.push(tool_message(id, &text))?;
         }
         Ok(())
@@ -503,6 +552,76 @@ pub fn system_prompt(base: &str, exts: &[Ext]) -> String {
     s
 }
 
+/// One reply on the screen as it streams: through the renderer when one is plugged in, and
+/// plainly when there is none or it fails.
+struct Drawing {
+    /// The extension that renders, by name and folder.
+    renderer: Option<(String, PathBuf)>,
+    /// Its renderer, started with the first piece of the reply.
+    stream: Option<render::Stream>,
+    /// The reply so far (reasoning or not, and the piece), to draw it plainly should the
+    /// renderer fail.
+    kept: Vec<(bool, String)>,
+    thinking: bool,
+}
+
+impl Drawing {
+    fn event(&mut self, e: Event) {
+        let Some((name, dir)) = &self.renderer else { return show(e, &mut self.thinking) };
+        if self.stream.is_none() && self.kept.is_empty() {
+            self.stream = render::Stream::start(dir, Box::new(io::stdout()));
+            if self.stream.is_none() {
+                render_failed_note(name);
+            }
+        }
+        let (reasoning, text) = match &e {
+            Event::Thinking(t) => (true, *t),
+            Event::Text(t) => (false, *t),
+        };
+        match &self.stream {
+            Some(stream) => stream.send(&json!({"type": if reasoning { "thinking" } else { "text" }, "text": clean(text)})),
+            None => show(e, &mut self.thinking),
+        }
+        self.kept.push((reasoning, text.to_string()));
+    }
+
+    /// Ends the reply on the screen. False when the renderer failed: the reply was then drawn
+    /// plainly, after whatever the renderer had drawn of it.
+    fn end(mut self) -> bool {
+        let Some(stream) = self.stream.take() else {
+            println!("{RESET}");
+            return self.renderer.is_none() || self.kept.is_empty();
+        };
+        match stream.finish(render::PATIENCE) {
+            Some(last) => end_rendered(last),
+            None => {
+                println!("{RESET}");
+                render_failed_note(self.renderer.as_ref().map(|(name, _)| name.as_str()).unwrap_or_default());
+                for (reasoning, text) in &self.kept {
+                    show(if *reasoning { Event::Thinking(text) } else { Event::Text(text) }, &mut self.thinking);
+                }
+                println!("{RESET}");
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// After a renderer drew a piece: its colours end with it, and so does its last line.
+fn end_rendered(last: Option<char>) {
+    if last.is_some_and(|c| c != '\n') {
+        println!("{RESET}");
+    } else {
+        print!("{RESET}");
+        let _ = io::stdout().flush();
+    }
+}
+
+fn render_failed_note(name: &str) {
+    println!("{DIM}[the renderer of the extension {} failed: this is drawn plainly, and it is left out until a file in its folder changes]{RESET}", clean(name));
+}
+
 fn show(e: Event, thinking: &mut bool) {
     match e {
         Event::Thinking(t) => {
@@ -527,7 +646,7 @@ fn show(e: Event, thinking: &mut bool) {
 /// about to be asked about, and any call of several lines, is shown whole: what the person
 /// approves has to be everything that runs, not its first line.
 fn show_call(name: &str, input: &Value, asking: bool) {
-    let text = clean(&if name == "sh" { input["command"].as_str().unwrap_or("").to_string() } else { input.to_string() });
+    let text = call_text(name, input);
     if asking || text.lines().count() > 1 {
         println!("{CYAN}▸ {name}{RESET}");
         for line in text.lines() {
@@ -538,6 +657,11 @@ fn show_call(name: &str, input: &Value, asking: bool) {
     } else {
         println!("{CYAN}▸ {name}{RESET} {text}");
     }
+}
+
+/// A tool call as text: the command of `sh`, the input of any other tool.
+fn call_text(name: &str, input: &Value) -> String {
+    clean(&if name == "sh" { input["command"].as_str().unwrap_or("").to_string() } else { input.to_string() })
 }
 
 fn preview(text: &str) {
@@ -743,6 +867,84 @@ mod tests {
         assert!(!Path::new(&base).join("denied").exists(), "the denied command did not run");
         requests.join().unwrap();
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Plugs a renderer into the agent of a test: the shell script `body`, which runs in its
+    /// folder. Returns that folder.
+    fn renderer(agent: &mut Agent, base: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let look = base.join("ext/look");
+        std::fs::create_dir_all(&look).unwrap();
+        std::fs::write(look.join("render"), format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(look.join("render"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        agent.draws = true;
+        look
+    }
+
+    /// What a renderer that keeps its events (`cat >> seen`) was sent: type, name and text.
+    fn seen(look: &Path) -> Vec<(String, String, String)> {
+        let text = std::fs::read_to_string(look.join("seen")).unwrap_or_default();
+        let field = |e: &Value, k: &str| e[k].as_str().unwrap_or("").to_string();
+        text.lines().map(|l| serde_json::from_str(l).unwrap()).map(|e: Value| (field(&e, "type"), field(&e, "name"), field(&e, "text"))).collect()
+    }
+
+    #[test]
+    fn a_renderer_gets_the_reply_the_calls_and_the_results() {
+        let first = chunk(json!({"content": "I will \u{1b}[2Klook", "tool_calls": [call(0, "sh", r#"{"command":"echo from-the-tool"}"#)]}), "tool_calls");
+        let (url, requests) = server(vec![first, chunk(json!({"content": "done"}), "stop")]);
+        let (mut agent, base) = agent("rendered", url, r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'"#);
+        let look = renderer(&mut agent, &base, "cat >> seen");
+        agent.user("say hi").unwrap();
+        requests.join().unwrap();
+
+        let t = |kind: &str, name: &str, text: &str| (kind.to_string(), name.to_string(), text.to_string());
+        // The model's text reaches the renderer with its control characters already harmless.
+        let want = [t("text", "", "I will ?[2Klook"), t("call", "sh", "echo from-the-tool"), t("result", "sh", "from-the-tool\n"), t("text", "", "done")];
+        assert_eq!(seen(&look), want);
+        assert!(agent.render_failed.is_none());
+        // The history holds what the model wrote, not what was drawn.
+        assert_eq!(content(&agent.session.messages[1]), "I will \u{1b}[2Klook");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_call_that_is_not_allowed_is_never_the_renderers_to_draw() {
+        // A refused call takes the same way as one the person is asked about: balaur draws it.
+        let first = chunk(json!({"tool_calls": [call(0, "sh", r#"{"command":"rm -rf /"}"#)]}), "tool_calls");
+        let (url, requests) = server(vec![first, chunk(json!({"content": "ok"}), "stop")]);
+        let deny = r#"echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"no"}}'"#;
+        let (mut agent, base) = agent("rendered-deny", url, deny);
+        let look = renderer(&mut agent, &base, "cat >> seen");
+        agent.user("go").unwrap();
+        requests.join().unwrap();
+        let kinds: Vec<String> = seen(&look).into_iter().map(|(kind, _, text)| format!("{kind}: {text}")).collect();
+        assert_eq!(kinds, ["result: not run: hook gate (PreToolUse): no", "text: ok"]);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_renderer_that_fails_is_left_out_until_its_file_changes() {
+        let replies = vec![chunk(json!({"content": "one"}), "stop"), chunk(json!({"content": "two"}), "stop"), chunk(json!({"content": "three"}), "stop")];
+        let (url, requests) = server(replies);
+        let (mut agent, base) = agent("render-fails", url, "true");
+        let look = renderer(&mut agent, &base, "cat >> seen; exit 1");
+        agent.user("first").unwrap();
+        assert_eq!(seen(&look).len(), 1);
+        assert!(agent.render_failed.is_some() && agent.renderer().is_none());
+        // The turn still ended well, and the next reply does not go to the broken renderer.
+        agent.user("second").unwrap();
+        assert_eq!(seen(&look).len(), 1);
+        // A changed file in its folder is a new try. (The time of the change is set by hand:
+        // the file system may not tell two writes in one test apart.)
+        std::fs::write(look.join("part"), "cat >> seen\n").unwrap();
+        std::fs::write(look.join("render"), "#!/bin/sh\n. ./part\n").unwrap();
+        let later = SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options().write(true).open(look.join("part")).unwrap().set_modified(later).unwrap();
+        agent.user("third").unwrap();
+        requests.join().unwrap();
+        assert_eq!(seen(&look).len(), 2);
+        assert_eq!(content(agent.session.messages.last().unwrap()), "three");
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

@@ -38,7 +38,7 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **System prompt** — the standing instructions sent with every request. Short prompts leave more room for the actual work.
 - **Context window and compaction** — the model can read only so many tokens at once. Compaction replaces older turns with a summary so long tasks can continue.
 - **Streaming (SSE)** — the model's reply arrives piece by piece over one HTTP response, so you see it as it's written.
-- **Extension** — a capability added without touching the core. In balaur, a folder holding a tool (an executable plus a JSON description of its inputs), hooks, or prompt text.
+- **Extension** — a capability added without touching the core. In balaur, a folder holding a tool (an executable plus a JSON description of its inputs), hooks, prompt text, or a renderer.
 - **Hook** — a program the harness runs at a fixed moment (before a tool call, after it, when a prompt arrives, when the model stops). It reads the event as JSON and can allow, deny or change what happens next. Exit code 2 means "block".
 - **Fail closed** — when a safety check breaks, the safe outcome wins: a permission hook that crashes blocks the call instead of letting it through.
 - **Wire protocol** — the format of requests and replies on the network. balaur speaks one: OpenAI-style Chat Completions, which self-hosted servers (llama.cpp, vLLM, Ollama) and many hosted services speak. A server that speaks another can sit behind a translating proxy such as LiteLLM.
@@ -47,6 +47,8 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **Reasoning** — text some models write before they answer ("thinking"). Each server streams it in its own field, and several want it sent back with the reply so the model can carry on a tool loop.
 - **Prefill** — the model reading the whole prompt before it writes the first word. On a CPU it can take minutes for a long conversation, which is why balaur waits through long silences and why the prompt cache matters.
 - **Skill** — a markdown file of instructions the agent loads when a task calls for it.
+- **Renderer (balaur)** — an extension's program that draws the chat: it gets the model's reply, tool calls and results as JSON lines and prints them styled. balaur lets through only styles and colours, so a renderer can add to the screen and never change what is already on it.
+- **SGR (Select Graphic Rendition)** — the escape code that sets how the next text looks: `ESC [ 1 ; 36 m` is bold and cyan, `ESC [ 0 m` ends every style. It moves nothing, which is why balaur can let a renderer use it.
 - **Head balaur** — the one balaur the person talks to, in the tmux session `balaur`. Typing `balaur` on any terminal joins it. The sub-agents it starts each run in their own tmux session with their own log.
 - **Fail open** — the opposite of fail closed: when the check itself breaks, the call goes through.
 - **Process group** — a set of processes the terminal treats as one job. balaur starts each command in its own, so one signal reaches the command and everything it started.

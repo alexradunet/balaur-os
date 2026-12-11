@@ -17,6 +17,100 @@ pub fn clean(text: &str) -> String {
     text.chars().filter(|c| *c != '\r').map(|c| if c.is_control() && c != '\n' && c != '\t' { '?' } else { c }).collect()
 }
 
+/// What a renderer printed, made safe to print as it arrives in pieces. It is `clean` with one
+/// thing let through: the escape codes that set a style (bold, dim, italic, underline, reverse)
+/// or one of the 16 colours. A renderer can so colour what it adds to the screen, and nothing it
+/// prints can move the cursor, clear a line or redraw what is already there. A piece may end
+/// inside a character or inside an escape code: the rest is waited for.
+#[derive(Default)]
+pub struct Styled {
+    /// The bytes of a character cut by the end of a piece.
+    cut: Vec<u8>,
+    /// What followed an ESC so far: nothing yet, or `[` and the numbers of a style code.
+    code: Option<String>,
+}
+
+impl Styled {
+    pub fn feed(&mut self, piece: &[u8]) -> String {
+        let mut bytes = std::mem::take(&mut self.cut);
+        bytes.extend_from_slice(piece);
+        let (mut out, mut rest) = (String::new(), &bytes[..]);
+        while !rest.is_empty() {
+            match std::str::from_utf8(rest) {
+                Ok(text) => {
+                    text.chars().for_each(|c| self.put(c, &mut out));
+                    break;
+                }
+                Err(e) => {
+                    let (good, bad) = rest.split_at(e.valid_up_to());
+                    String::from_utf8_lossy(good).chars().for_each(|c| self.put(c, &mut out));
+                    match e.error_len() {
+                        // Bytes that are no character at all.
+                        Some(n) => {
+                            self.put('\u{0}', &mut out);
+                            rest = &bad[n..];
+                        }
+                        None => {
+                            self.cut = bad.to_vec();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The end of the renderer's output: what was still waited for is shown as it is.
+    pub fn end(&mut self) -> String {
+        let mut out = String::new();
+        if !std::mem::take(&mut self.cut).is_empty() {
+            out.push('?');
+        }
+        if let Some(code) = self.code.take() {
+            out.push('?');
+            out.push_str(&code);
+        }
+        out
+    }
+
+    fn put(&mut self, c: char, out: &mut String) {
+        let Some(mut code) = self.code.take() else {
+            match c {
+                '\x1b' => self.code = Some(String::new()),
+                '\r' => {}
+                c if c.is_control() && c != '\n' && c != '\t' => out.push('?'),
+                c => out.push(c),
+            }
+            return;
+        };
+        let numbers = !code.is_empty() && code.len() < 32;
+        if (code.is_empty() && c == '[') || (numbers && (c.is_ascii_digit() || c == ';')) {
+            code.push(c);
+            self.code = Some(code);
+        } else if numbers && c == 'm' && code[1..].split(';').all(is_style) {
+            out.push('\x1b');
+            out.push_str(&code);
+            out.push('m');
+        } else {
+            // Not a style: shown as `clean` shows it, the ESC as `?` and the rest as text.
+            out.push('?');
+            out.push_str(&code);
+            self.put(c, out);
+        }
+    }
+}
+
+/// One number of a style code (`ESC [ 1 ; 36 m`): reset, bold, dim, italic, underline, reverse,
+/// their ends, and the 16 colours for text and background. Not blink, not hidden text, and not
+/// the 256-colour and truecolour codes, which the kernel console rounds to the 16 anyway.
+fn is_style(number: &str) -> bool {
+    number.is_empty()
+        || number
+            .parse::<u8>()
+            .is_ok_and(|n| matches!(n, 0..=4 | 7 | 22..=24 | 27 | 30..=37 | 39 | 40..=47 | 49 | 90..=97 | 100..=107))
+}
+
 /// One line the person typed, trimmed. None when the input has ended (Ctrl+D). Bytes that are
 /// not UTF-8 are replaced, never fatal.
 pub fn read_line() -> Option<String> {
@@ -120,5 +214,42 @@ mod tests {
         assert_eq!(clean("ls\u{1b}[2K\rrm -rf /"), "ls?[2Krm -rf /");
         assert_eq!(clean("a\tb\nc\r\n"), "a\tb\nc\n");
         assert_eq!(clean("caf\u{e9} \u{9b}31m"), "caf\u{e9} ?31m");
+    }
+
+    #[test]
+    fn a_renderer_can_colour_and_nothing_else() {
+        let styled = |text: &str| {
+            let mut s = Styled::default();
+            s.feed(text.as_bytes()) + &s.end()
+        };
+        // Styles and the 16 colours pass, alone or joined.
+        for code in ["\u{1b}[0m", "\u{1b}[m", "\u{1b}[1;36m", "\u{1b}[2m", "\u{1b}[22;39m", "\u{1b}[97;44m"] {
+            assert_eq!(styled(code), code);
+        }
+        // Everything else is what `clean` makes of it: erase a line, move the cursor, a window
+        // title, hidden text, blink, 256 colours, a code that never ends.
+        for code in ["\u{1b}[2K\rrm -rf /", "\u{1b}[5A", "\u{1b}]0;title\u{7}", "\u{1b}[8m", "\u{1b}[5m", "\u{1b}[38;5;196m", "\u{1b}[1;", "\u{1b}"] {
+            assert_eq!(styled(code), clean(code), "{code:?}");
+        }
+        assert_eq!(styled("a\tb\nc\r\n"), "a\tb\nc\n");
+        assert_eq!(styled("\u{1b}\u{1b}[1mx"), "?\u{1b}[1mx");
+    }
+
+    #[test]
+    fn styled_text_may_arrive_cut_anywhere() {
+        let text = "ș \u{1b}[1;36mtitlu\u{1b}[0m \u{1b}[2K é";
+        let whole = {
+            let mut s = Styled::default();
+            s.feed(text.as_bytes()) + &s.end()
+        };
+        assert_eq!(whole, "ș \u{1b}[1;36mtitlu\u{1b}[0m ?[2K é");
+        for at in 0..text.len() {
+            let mut s = Styled::default();
+            let cut = s.feed(&text.as_bytes()[..at]) + &s.feed(&text.as_bytes()[at..]) + &s.end();
+            assert_eq!(cut, whole, "cut at byte {at}");
+        }
+        // Bytes that are no character, and a character that never ends.
+        let mut s = Styled::default();
+        assert_eq!(s.feed(b"a\xffb\xc8") + &s.end(), "a?b?");
     }
 }

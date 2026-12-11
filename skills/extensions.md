@@ -1,4 +1,4 @@
-description: How to write a balaur extension (a new tool, hooks, or prompt text), try it, switch it on and off, and remove it. Load it before creating or changing one.
+description: How to write a balaur extension (a new tool, hooks, prompt text, or a renderer that draws the chat), try it, switch it on and off, and remove it. Load it before creating or changing one.
 
 # Writing a balaur extension
 
@@ -138,6 +138,51 @@ hook refuses the call where theirs lets it through.
 Added to balaur's instructions under a heading naming the extension. Keep it to a
 few lines; put longer guidance in a skill instead.
 
+## A renderer: an executable `render`
+
+A renderer draws what you and your tools produce, in place of balaur's plain drawing. The
+shipped one is `look`: it styles Markdown, and its colours and marks are settings in
+`look.conf`. To change how the chat looks, copy `look` under another name and change the
+copy; its `README.md` has the steps. Write a new one only when a copy can't do it.
+
+- **Which one draws.** The last extension found that has an executable `render`: yours come
+  after the shipped ones, in the order of their names. Only one draws at a time.
+- **When it runs.** balaur starts `render` in the extension's folder once for each piece: one
+  reply, one tool call, one result. The piece arrives on stdin as events, one JSON object on
+  each line, and stdin ends when the piece ends. balaur waits for `render` to exit before it
+  draws anything else. `render` sees `BALAUR_EXT_DIR`.
+
+| Event | What it is |
+| --- | --- |
+| `{"type":"thinking","text":"..."}` | Your reasoning, piece by piece as it streams. A piece can end anywhere, also inside a line |
+| `{"type":"text","text":"..."}` | Your reply, piece by piece in the same way |
+| `{"type":"call","name":"sh","text":"..."}` | A tool call that runs without a question: the command of `sh`, or the input of another tool as JSON |
+| `{"type":"result","name":"sh","text":"...","is_error":false}` | What a tool returned, whole |
+
+- **What it may draw.** What `render` prints is shown as it comes. Styles and the 16 colours
+  pass (`ESC [ ... m` with 0 to 4, 7, 22 to 24, 27, 30 to 37, 39, 40 to 47, 49, 90 to 97, 100
+  to 107). Every other escape code and control character is shown as `?` and text, as in
+  plain drawing. So a renderer cannot move the cursor or go back: style a line when it is
+  whole, and print it. After `render` exits, balaur ends its last line and resets the
+  colours.
+- **What it never gets.** A call the person is asked about or that is refused, the question
+  itself, balaur's own notes in `[...]`, and the prompt. balaur draws those. The text in an
+  event has its control characters already made harmless (`?`).
+- **When it fails.** If `render` cannot start, exits with an error, or has not exited 10
+  seconds after its input ended, balaur says so once, draws that piece plainly, and leaves
+  the renderer out until a file in its folder changes. Printing nothing is not a failure: a
+  renderer may hide a piece. stderr is dropped.
+- **Where it runs.** Only when balaur's output is a terminal.
+- **Later kinds of events.** Draw the `text` of an event whose `type` you do not know as
+  plain text.
+
+Try it by hand, with the pieces cut where a line is not whole:
+
+    printf '%s\n' '{"type":"text","text":"# Title\nSome **bo"}' '{"type":"text","text":"ld** text.\n"}' | ./render
+
+A renderer that keeps state between pieces has to keep it in a file: each piece is a new
+process.
+
 ## Skills
 
 A skill is a markdown file in `~/.balaur/skills/<name>.md` whose first line is
@@ -147,10 +192,11 @@ name: one of yours with the same name is not listed.
 ## What runs without asking, and the way out
 
 The permission gate asks the person about every call of a *tool* you wrote. It does not
-ask about your hooks or your `prompt.md`: those run, or are read, as soon as the folder
-is in `~/.balaur/extensions/`. So:
+ask about your hooks, your `prompt.md` or your `render`: those run, or are read, as soon
+as the folder is in `~/.balaur/extensions/`. So:
 
 - Tell the person, in words, what a new hook does and when it runs, before you plug it in.
+  The same goes for a renderer: from then on it draws what they read.
 - Do not write a `PreToolUse` hook with the matcher `*` or `sh` unless the person asked
   for a rule on commands. Such a hook is asked about every command; if it breaks (a
   missing file, a typo, a failed build), it refuses every command, including the one

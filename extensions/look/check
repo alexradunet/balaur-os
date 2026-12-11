@@ -1,0 +1,123 @@
+#!/bin/sh
+# Checks the look extension: each case sends events to ./render and compares what it draws
+# with what it must draw. An escape code is written here as ^[ followed by its text.
+# Needs only sh, jq and BusyBox:  ~/balaur-os/extensions/look/check
+set -eu
+cd "$(dirname "$0")"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+wrong=0 total=0
+nl='
+'
+# The cases run on a copy without look.conf, so with the built-in settings: they check
+# look.awk, and still pass in a folder whose look.conf was changed.
+mkdir "$dir/base" "$dir/mine"
+cp render look.awk "$dir/base/"
+cp render look.awk "$dir/mine/"
+
+# <name> <what must be drawn> [folder of the renderer]: judges the events last sent.
+# The events go through a file, so that this runs in the shell that counts.
+send() { cat > "$dir/events"; }
+draws() {
+	total=$((total + 1))
+	got=$("${3:-$dir/base}/render" < "$dir/events" | sed 's/\x1b/^[/g'; echo .)
+	if [ "$got" != "$2$nl." ]; then
+		wrong=$((wrong + 1))
+		printf 'WRONG: %s\n--- drawn\n%s\n--- wanted\n%s\n' "$1" "${got%.}" "$2"
+	fi
+}
+event() { jq -cn --arg t "$1" --arg x "$2" --arg n "${3:-}" --argjson e "${4:-false}" '{type: $t, text: $x} + (if $n == "" then {} else {name: $n, is_error: $e} end)'; }
+
+# A reply arrives in pieces that end anywhere; the lines are styled when they are whole.
+{
+	event text "# Plan for **today**${nl}${nl}First, run \`cargo te"
+	event text "st\` and **read** it.${nl}- one \`a\` item${nl}  * nested **b**${nl}"
+	event text "> a quote${nl}1. a step"
+} | send
+draws "headings, bold, code, lists and a quote" "^[[1;36mPlan for ^[[1mtoday^[[0m^[[1;36m^[[0m
+
+First, run ^[[33mcargo test^[[0m and ^[[1mread^[[0m it.
+• one ^[[33ma^[[0m item
+  • nested ^[[1mb^[[0m
+^[[2m| a quote^[[0m
+1. a step"
+
+event text "\`\`\`sh${nl}echo \"**x**\" \`y\`${nl}# not a heading${nl}\`\`\`${nl}after" | send
+draws "a code block keeps its text" "^[[33mecho \"**x**\" \`y\`^[[0m
+^[[33m# not a heading^[[0m
+after"
+
+event text "| a | b |${nl}a [link](http://x) and 2 ** 3 ** 4, *.rs, a \`tick" | send
+draws "what is not styled stays as typed" "| a | b |
+a [link](http://x) and 2 ** 3 ** 4, *.rs, a \`tick"
+
+{ event thinking "It wants a plan.${nl}Let me"; event thinking " think."; event text "Here."; } | send
+draws "thinking, then the reply on its own line" "^[[2mIt wants a plan.^[[0m
+^[[2mLet me think.^[[0m
+Here."
+
+event call "ls -la" sh | send
+draws "a call of one line" "^[[36m▸ sh^[[0m ls -la"
+event call "cd src &&${nl}cargo build" sh | send
+draws "a call of several lines" "^[[36m▸ sh^[[0m
+  cd src &&
+  cargo build"
+event call "$(head -c 200 /dev/zero | tr '\000' x)" sh | send
+draws "a long call is cut" "^[[36m▸ sh^[[0m $(head -c 160 /dev/zero | tr '\000' x) …"
+
+event result "1${nl}2${nl}3${nl}4${nl}5${nl}6${nl}7${nl}8${nl}" sh | send
+draws "a long result shows its start" "^[[2m  1^[[0m
+^[[2m  2^[[0m
+^[[2m  3^[[0m
+^[[2m  4^[[0m
+^[[2m  5^[[0m
+^[[2m  6^[[0m
+^[[2m  … 2 more lines^[[0m"
+event result "boom${nl}[exit 1]" sh true | send
+draws "a result that failed" "^[[31m  boom^[[0m
+^[[31m  [exit 1]^[[0m"
+
+# An event of a kind this renderer does not know is drawn as plain text, not lost.
+jq -cn '{type: "later", text: "kept"}' | send
+draws "an unknown kind of event" "kept"
+
+# A look.conf changes the settings: other styles and marks, and no thinking.
+printf '%s\n' '# mine' 'heading underline' 'thinking hide' 'bullet -' 'code plain' 'call bold bright-blue' 'call_mark >' 'result_lines 1' > "$dir/mine/look.conf"
+{ event thinking "hidden"; event text "# Title${nl}- a \`b\`"; } | send
+draws "a changed look.conf" "^[[4mTitle^[[0m
+- a b" "$dir/mine"
+event call "ls" sh | send
+draws "a changed call mark" "^[[1;94m> sh^[[0m ls" "$dir/mine"
+event result "1${nl}2${nl}" sh | send
+draws "a changed number of result lines" "^[[2m  1^[[0m
+^[[2m  … 1 more lines^[[0m" "$dir/mine"
+
+# The look.conf of this folder: the renderer runs with it, and every name in it is a setting.
+# The shipped one holds the built-in settings.
+total=$((total + 1))
+said=$({ event thinking "a"; event text "# T${nl}- b"; event call "ls" sh; event result "x" sh; } | ./render 2>&1 > /dev/null) || said="./render failed. $said"
+if [ -n "$said" ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: this folder's look.conf: $said"
+fi
+total=$((total + 1))
+echo 'colour red' > "$dir/mine/look.conf"
+if ! event text "x" | "$dir/mine/render" 2>&1 > /dev/null | grep -q 'no setting named colour'; then
+	wrong=$((wrong + 1))
+	echo "WRONG: a name that is no setting was not reported"
+fi
+
+# Each line is drawn when it is whole, not when the reply ends.
+total=$((total + 1))
+{ event text "first${nl}sec"; sleep 2; event text "ond${nl}"; } | "$dir/base/render" | {
+	read -r line
+	start=$(date +%s)
+	cat > /dev/null
+	[ "$line" = first ] && [ $(($(date +%s) - start)) -ge 1 ]
+} || {
+	wrong=$((wrong + 1))
+	echo "WRONG: the first line was not drawn before the reply ended"
+}
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]

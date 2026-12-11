@@ -5,6 +5,7 @@
 //!   hooks.json        hooks, in Claude Code's shape: {"hooks": {"PreToolUse": [{"matcher": "sh",
 //!                     "hooks": [{"type": "command", "command": "./gate", "timeout": 10}]}]}}
 //!   prompt.md         text added to the system prompt
+//!   render            a renderer: it draws the model's replies, tool calls and results (render.rs)
 //!
 //! Hooks follow the contract Claude Code and Codex share: the event arrives as one JSON object
 //! on stdin; exit 0 is success, with an optional JSON object on stdout; exit 2 blocks, with the
@@ -28,6 +29,8 @@ pub struct Ext {
     pub tool_timeout: u64,
     pub hooks: Value,
     pub prompt: Option<String>,
+    /// Whether the folder holds an executable `render` (render.rs).
+    pub render: bool,
 }
 
 /// Every extension in `dirs`, in order. A name already taken is skipped: an extension written
@@ -68,6 +71,7 @@ pub fn scan(dirs: &[PathBuf], notes: &mut Vec<String>) -> Vec<Ext> {
             found.push(Ext {
                 hooks: hooks.map(|h| h["hooks"].clone()).unwrap_or(Value::Null),
                 prompt: fs::read_to_string(path.join("prompt.md")).ok(),
+                render: executable(&path.join("render")),
                 name,
                 dir: path,
                 tool,
@@ -92,8 +96,11 @@ fn tool_problem(tool: &Value, dir: &Path, found: &[Ext]) -> Option<String> {
     if !tool["parameters"].is_object() {
         return Some("tool.json needs \"parameters\" (a JSON Schema object)".into());
     }
-    let runnable = fs::metadata(dir.join("run")).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-    (!runnable).then(|| "it needs an executable file named run (chmod +x run)".into())
+    (!executable(&dir.join("run"))).then(|| "it needs an executable file named run (chmod +x run)".into())
+}
+
+fn executable(file: &Path) -> bool {
+    fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 pub fn run_tool(ext: &Ext, input: &Value, cwd: &Path, session: &Path) -> (String, bool) {

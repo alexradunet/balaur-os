@@ -1,0 +1,1 @@
+This extension draws your replies, so Markdown works: `#` headings, `**bold**`, `` `code` ``, fenced code blocks, `-` lists and `>` quotes are styled, each line once it is whole. Tables and links are shown as typed: avoid tables. Put a command in backticks or in a fenced block.

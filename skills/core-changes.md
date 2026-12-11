@@ -3,8 +3,9 @@ description: How to change balaur's own core (~/balaur-os/balaur/src): find the 
 # Changing balaur's core
 
 The core is small on purpose. A new capability is an extension (the `extensions` skill).
-Change the core only when no extension can reach the thing: how a reply is drawn on the
-console, the wire protocol, the agent loop, the session log. Then also tell the person
+Change the core only when no extension can reach the thing: the wire protocol, the agent
+loop, the session log, the input line. How the chat looks is not core: a renderer draws it
+(the `extensions` skill, "A renderer"; the shipped one is `look`). Then also tell the person
 whether a small hook in the core would let an extension do the rest next time.
 
 ## Where things are
@@ -12,15 +13,16 @@ whether a small hook in the core would let an extension do the rest next time.
 | File in `~/balaur-os/balaur/src` | What it holds | Look here for |
 | --- | --- | --- |
 | `main.rs` | Start-up, arguments, environment, wiring the parts together | A new flag or setting at start |
-| `agent.rs` | The loop: send, show the reply as it streams (`show`), run tools through the hooks, ask the person | What a turn prints: text, thinking, tool calls |
+| `agent.rs` | The loop: send, show the reply as it streams (through the renderer, or plainly with `show`), run tools through the hooks, ask the person | What a turn prints without a renderer, the question, balaur's notes |
 | `chat.rs` | Chat Completions: the request, `prepare` (which fields go back to which server), the stream parser | A server refuses a request, or sends a field balaur mishandles |
-| `console.rs` | Reading what the person types, cleaning text before it is printed, lending the terminal to a command | The input line, escape codes, colours |
+| `console.rs` | Reading what the person types, cleaning text before it is printed (`clean`, and `Styled` for a renderer's output), lending the terminal to a command | The input line, escape codes, colours |
 | `session.rs` | The JSONL session log and resuming it | What is stored, history |
 | `provider.rs` | Provider profiles: URL, model, where the key is | Provider settings |
 | `setup.rs` | The first-run questions | The first-run flow |
 | `tools.rs` | The `sh` tool, the process runner, and the runner for the person's `$` commands | How commands run, timeouts |
 | `tmux.rs` | Reading back from tmux what a `$` command left on the screen | What you are told about the person's own commands |
 | `ext.rs` | Extensions: scanning, tools, hooks | The extension contract |
+| `render.rs` | Running an extension's renderer: the events it gets, waiting for it, stopping it | The renderer contract |
 | `system.md` | Your instructions, compiled into the binary | What you are told at start |
 
 Find before you read. List a file's functions, then read only the lines around the one
@@ -36,9 +38,10 @@ then `sed -n` that range. Each file starts with a `//!` comment that says what i
 
 1. **Plan the lean version, and ask.** Tell the person, in a few lines: the smallest
    change that gives what they asked for; a `Cut:` list of what you leave out (offer each
-   one later); the files you will change; the test you will add. Wait for their yes. For
-   "hide the thinking and render markdown", the lean version is thinking off plus bold
-   headings, code and lists; tables, links and a settings file are cut.
+   one later); the files you will change; the test you will add. Wait for their yes. When
+   "hide the thinking and render markdown" was still a core change, the lean version was
+   thinking off plus bold headings, code and lists; tables and links were cut. (Today that
+   request is a setting in a copy of `look`, and no core change.)
 2. **Start from a known state.** `git -C ~/balaur-os status --short`. Commit the
    current state before you start, as PLAN.md's change loop says, so your change is one
    step that `git revert` can undo.

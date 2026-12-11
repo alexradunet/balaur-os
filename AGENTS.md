@@ -55,7 +55,7 @@ balaur is meant to grow by its own hand, without changes to its core and without
 
 | Surface | What it adds | Where it lives | Its skill |
 | --- | --- | --- | --- |
-| Extension | A tool, hooks, prompt text | A folder in `~/.balaur/extensions/` (shipped ones: `extensions/` here) | `extensions`, `rust-extensions` |
+| Extension | A tool, hooks, prompt text, a renderer that draws the chat | A folder in `~/.balaur/extensions/` (shipped ones: `extensions/` here) | `extensions`, `rust-extensions` |
 | Skill | Instructions for a task | A markdown file in `~/.balaur/skills/` (shipped ones: `skills/` here) | `extensions` |
 | tmux | Options, hooks, keys, logging for the terminals it works in | `tmux.conf` and `tmux.off.conf` inside an extension folder | `terminals`, `tmux-extensions` |
 | The system | Packages, services, files in `/etc` | apk, OpenRC, etckeeper | `upgrades` |
@@ -70,12 +70,12 @@ Three things hold for every surface:
 
 balaur's chat runs on the Linux kernel console, or over SSH in the person's own terminal. Write balaur's output, prompts and skills for the console:
 
-- The model's reply is printed as raw text as it streams. balaur renders no Markdown. A change to how replies are drawn is a core change (`show` in `agent.rs`); ROADMAP.md has a render hook for the day one is needed.
+- The core prints the model's reply as raw text as it streams, and renders no Markdown (`show` in `agent.rs`). A renderer, an extension's executable `render`, draws replies, unasked tool calls and results in its place: it gets them as JSON lines and prints text with styles (`balaur/src/render.rs`). The shipped one is `look` (Markdown line by line; settings in `look.conf`). A change to how the chat looks is a change to `look` or a copy of it, not to the core.
 - Tried in the VM with the kernel's own font (SOURCES.md): ASCII, Latin-1 accents, `â î`, box drawing, `•` and `→` show. `ă ș ț` and their capitals lose their marks; `▸ … — ✓ ✗` become `> . - v x`; emoji, CJK and `⚠` become `■`, one cell each. 16 colours, dim and bold work; 256 colours and truecolour are rounded to the 16. Use ASCII and common accented letters.
-- `console::clean` prints control characters as `?`. Text from the model or a command can't move the cursor or change colours. balaur's own colours (dim, cyan, red) are the only escape codes.
+- `console::clean` prints control characters as `?`. Text from the model or a command can't move the cursor or change colours. The escape codes on the screen are balaur's own colours (dim, cyan, red) and what a renderer prints, of which `console::Styled` lets through styles and the 16 colours only: no renderer can move the cursor or redraw a line. The question balaur asks, the call it is about and balaur's notes never go to a renderer. Keep both rules when you change either file.
 - The head balaur runs inside tmux, in the session `balaur` (`tmux -u`: without `-u`, tmux draws every non-ASCII character as `_`). The `hints` extension adds a second status row with the keys to know and a spinner while balaur works, lists the other tmux sessions (the agent's jobs, sub-agents) in the first row, and binds Ctrl+B then B to come back to balaur. Inside tmux, `─` showed as `-`.
 - No images and no mouse. balaur draws no full-screen program in the chat: one the agent starts runs in its own tmux session, and the person switches to it (Ctrl+B then S). One the person starts with `$` (`$ vi notes`, or `$` alone for a shell) gets the chat's terminal until it ends; balaur then reads what it left on the screen back from tmux (`balaur/src/tmux.rs`).
-- `balaur/src/system.md` tells the model the same in "The screen". Change them together.
+- `balaur/src/system.md` tells the model the same in "The screen", and `extensions/look/prompt.md` tells it what `look` draws. Change them together.
 
 ## Editing the design files
 
@@ -86,7 +86,7 @@ balaur's chat runs on the Linux kernel console, or over SSH in the person's own 
 - Resolve an open decision by ticking it (`- [x]`) with a one-line outcome, or removing it once the decision text above reflects it.
 - Write plainly: short sentences, no marketing language. LEARN.md is for a reader new to OS internals.
 - Tables use GitHub-flavoured Markdown. Don't put `|` inside cells.
-- `skills/extensions.md` is the extension contract as its author reads it; `balaur/src/ext.rs` is the contract as it runs. Change them together.
+- `skills/extensions.md` is the extension contract as its author reads it; `balaur/src/ext.rs` and `balaur/src/render.rs` are the contract as it runs. Change them together.
 
 ## Safety rules for the system itself
 

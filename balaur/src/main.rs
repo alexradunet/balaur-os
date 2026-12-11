@@ -9,6 +9,7 @@ mod chat;
 mod console;
 mod ext;
 mod provider;
+mod render;
 mod session;
 mod setup;
 mod tmux;

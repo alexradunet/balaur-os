@@ -9,8 +9,8 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console, inside tmux; seven shipped extensions (`permission-gate`,
-`skills`, `read`, `write`, `edit`, `manuals`, `hints`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
+line-based chat on the plain Linux console, inside tmux; eight shipped extensions (`permission-gate`,
+`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
@@ -106,7 +106,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | Agent loop | Model, tool calls, results, repeat | A few hundred lines | Built |
 | `sh` tool | Runs one command | Its own bash process in its own process group; the terminal is lent to it while it runs, so doas can ask for the password and Ctrl+C stops the command, not balaur; a timeout kills the group; only the end of long output is kept | Built |
 | `$` at the prompt | Runs a command the person types | `$ vi notes` gets the terminal itself, without hooks: output streams and a full-screen program works. `$` alone is the person's shell until they leave it. Ctrl+Z does not stop the command: balaur keeps no stopped jobs. Inside tmux, what the command left on the screen is read back from tmux (`capture-pane`) and goes to the model with the next message; outside tmux the model learns only how it ended. Where the command ends (`$ cd src`) is the session's working folder from then on, for the model's tools too | Built |
-| Extensions | Tools, hooks, prompt text without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
+| Extensions | Tools, hooks, prompt text and a renderer without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
 | `read` tool | Prints a text file, or a range of its lines | A shipped extension in shell, jq and awk. One result holds at most 28,000 characters of whole lines and ends with the offset to go on from, because only the end of a long result is kept | Built |
 | `write` tool | Writes a whole file, new or replaced | A shipped extension in shell and jq: the text lands exactly as given, and missing folders are made. The gate asks before a write to the core or a shipped extension | Built |
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
@@ -115,7 +115,9 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | Skills | Task instructions | Markdown files loaded on demand | Built |
 | Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
 | Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary; a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
-| Console | The chat | Line input on the kernel console (inside tmux) or over SSH; text from the model and from commands is printed with control characters made harmless; Markdown is not rendered, and the system prompt tells the model so ("The screen") | Built |
+| Console | The chat | Line input on the kernel console (inside tmux) or over SSH; text from the model and from commands is printed with control characters made harmless. The core renders no Markdown; a renderer does | Built |
+| Renderer | An extension draws the chat | An extension's executable `render` gets each reply, each unasked tool call and each result as JSON lines, and what it prints is shown with styles and the 16 colours let through and every other escape code made harmless, so it cannot move the cursor. The question, the call it is about and balaur's notes stay the core's. A renderer that fails is said once and the piece is drawn plainly | Built |
+| `look` | Markdown, colours and marks in the chat | The shipped renderer, in shell, jq and awk: headings, bold, code, lists and quotes are styled line by line; a table stays as typed. Settings in `look.conf`; a copy under another name in `~/.balaur/extensions` draws in its place | Built |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill; the core's only tmux code reads back what a `$` command printed (`tmux.rs`) | Built |
 | Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), and `tmux wait-for` tells the parent it is done. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
 
