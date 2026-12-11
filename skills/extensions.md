@@ -92,14 +92,17 @@ and `git config --global user.email "<email>"`. Never copy them from earlier com
 }
 ```
 
-Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`.
+Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `ModelChange`.
 `matcher` (tool events only) is a tool name, names joined by `|`, or `*`; it is compared
 as text, not as a pattern. The command runs with `sh -c` inside the extension's folder
 and sees `BALAUR_EXT_DIR`. `timeout` is in seconds (default 30, at most 600).
 
 The event arrives as one JSON object on stdin. Every event has `hook_event_name`,
 `balaur_version`, `session_id` and `transcript_path` (both are the path of the session's
-JSONL log) and `cwd`. Tool events add `tool_name`, `tool_input`, `tool_use_id` and
+JSONL log), `cwd`, and the model that answers: `model`, `provider` (the name of its profile),
+`context_tokens` (what the server read for the last request, so how full the context is;
+null until a reply said it, and again after `/new`, `/resume` and a compaction) and
+`context_window` (null when the provider's file gives none). Tool events add `tool_name`, `tool_input`, `tool_use_id` and
 `extension` (`{name, dir}` of the tool's owner, or null for `sh`); `PostToolUse` adds
 `tool_response` (`{content, is_error}`) and also runs for a call that was refused, with
 the refusal as its content; `UserPromptSubmit` adds `prompt`; `SessionStart` adds
@@ -107,6 +110,9 @@ the refusal as its content; `UserPromptSubmit` adds `prompt`; `SessionStart` add
 at every end of a turn, and `reason` says which: `stop` (the model finished), `error` (the
 request failed), `not_sent` (a hook kept the prompt back), or why a reply stopped early
 (`length`, say). So what a `UserPromptSubmit` hook switches on, a `Stop` hook switches off.
+`SessionStart` runs when balaur starts and for each conversation the person comes into
+(`/new`: `startup`; `/resume`: `resume`). `ModelChange` runs when the person changed the
+model with `/model`, with the new `model` and `provider`; it adds nothing else.
 
 Answer by exit code and, optionally, one JSON object on stdout:
 
@@ -119,8 +125,8 @@ Answer by exit code and, optionally, one JSON object on stdout:
     last wins. A call whose input was replaced is never run on "allow": the person is
     shown the new input and asked.
   - `{"hookSpecificOutput": {"additionalContext": "..."}}`: text for the model. From a
-    tool event it is added to that tool's result; from `SessionStart` and `Stop` it is
-    added to the person's next message; from `UserPromptSubmit`, to that message.
+    tool event it is added to that tool's result; from `SessionStart`, `Stop` and
+    `ModelChange` it is added to the person's next message; from `UserPromptSubmit`, to that message.
   - `{"decision": "block", "reason": "..."}`: for PreToolUse the call is refused; for
     UserPromptSubmit the prompt is not sent; for PostToolUse the reason replaces the
     result; for Stop the model keeps working with the reason as its next instruction (at

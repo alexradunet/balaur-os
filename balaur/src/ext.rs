@@ -11,6 +11,8 @@
 //! on stdin; exit 0 is success, with an optional JSON object on stdout; exit 2 blocks, with the
 //! reason on stderr; any other exit is a non-blocking error. One rule is stricter (from pi):
 //! a PreToolUse hook that crashes or times out blocks the call. Safety fails closed.
+//! Every event says which model answers and how full its context is (`model`, `provider`,
+//! `context_tokens`, `context_window`); ModelChange runs when the person changes the model.
 //! Stop runs at every end of a turn, and says how it ended in `reason`: "stop" when the model
 //! finished (only then can a block send it back to work), "error", "not_sent", or the reason a
 //! reply stopped early.

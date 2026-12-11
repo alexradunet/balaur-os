@@ -315,7 +315,16 @@ impl Agent {
         p.context_window = None;
         println!("{DIM}[the model is now {} via {}, until balaur is quit. Its context window is not known,", clean(&p.model), clean(&p.name));
         println!(" so nothing is compacted by itself: /compact does it]{RESET}");
+        self.model_changed();
         Ok(())
+    }
+
+    /// Tells the ModelChange hooks that another model answers from now on: what shows the
+    /// model (a status row) is right before the next message, not after it.
+    fn model_changed(&mut self) {
+        let payload = self.payload("ModelChange", json!({}));
+        let o = ext::run_hooks(&self.exts, "ModelChange", None, &payload);
+        self.pending.extend(o.context);
     }
 
     /// Changes to the saved provider `name`, as its file describes it. BALAUR_MODEL and
@@ -333,6 +342,7 @@ impl Agent {
         self.client.attempts = attempts;
         let p = &self.client.profile;
         println!("{DIM}[the model is now {} via {}, until balaur is quit]{RESET}", clean(&p.model), clean(&p.name));
+        self.model_changed();
         Ok(())
     }
 
@@ -629,13 +639,22 @@ impl Agent {
         self.read = Some(read);
     }
 
+    /// What every hook is told, and `extra` for its event. `context_tokens` is what the
+    /// server read for the last request, so how full the context is; null until a reply said
+    /// it, and again after /new, /resume and a compaction. `context_window` is null when the
+    /// provider's file does not give one.
     fn payload(&self, event: &str, extra: Value) -> Value {
+        let profile = &self.client.profile;
         let mut p = json!({
             "hook_event_name": event,
             "balaur_version": env!("CARGO_PKG_VERSION"),
             "session_id": self.session.path,
             "transcript_path": self.session.path,
             "cwd": self.cwd,
+            "model": profile.model,
+            "provider": profile.name,
+            "context_tokens": self.read,
+            "context_window": profile.context_window,
         });
         if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
             p.extend(e.clone());
@@ -1352,6 +1371,39 @@ mod tests {
         // The conversation went on across the change.
         assert_eq!(requests[4]["messages"].as_array().unwrap().len(), 4);
         assert_eq!(agent.session.origins[3], Some(json!({"provider": "other", "model": "m2"})));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hooks_are_told_the_model_and_the_context_use() {
+        let counted = format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "one"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 500, "completion_tokens": 3}}));
+        let (url, requests) = answering(vec![Answer(200, "", counted), lists(&["m", "big"])]);
+        let (mut agent, base) = agent("told", url.clone(), "true");
+        let config = providers(&base, &[("test", json!({"base_url": url, "model": "m", "context_window": 1000}))]);
+        agent.client.profile.context_window = Some(1000);
+        let tell = "jq -c '[.hook_event_name, .model, .provider, .context_tokens, .context_window]' >> told";
+        let events = ["SessionStart", "UserPromptSubmit", "Stop", "ModelChange"].map(|e| hook(e, tell)).join(",");
+        hooks(&base, &format!("{{{events}}}"));
+        agent.rescan();
+        agent.start();
+        agent.user("hi").unwrap();
+        agent.model("big", &config, &|_| None).unwrap();
+        agent.model("test", &config, &|_| None).unwrap();
+        agent.fresh().unwrap();
+        requests.join().unwrap();
+        let told = std::fs::read_to_string(base.join("ext/gate/told")).unwrap();
+        let want = [
+            r#"["SessionStart","m","test",null,1000]"#,
+            r#"["UserPromptSubmit","m","test",null,1000]"#,
+            // What the reply said the server read: half of the window.
+            r#"["Stop","m","test",500,1000]"#,
+            // A model from the server's list has no window that is known.
+            r#"["ModelChange","big","test",500,null]"#,
+            r#"["ModelChange","m","test",500,1000]"#,
+            // A new conversation has read nothing yet.
+            r#"["SessionStart","m","test",null,1000]"#,
+        ];
+        assert_eq!(told.lines().collect::<Vec<_>>(), want);
         let _ = std::fs::remove_dir_all(&base);
     }
 
