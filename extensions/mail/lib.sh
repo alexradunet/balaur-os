@@ -1,4 +1,4 @@
-# Shared by ./run (the tell tool) and ./deliver (the hooks); sourced, never run.
+# Shared by ./run (the tell tool), ./deliver and ./parent (the hooks); sourced, never run.
 # Who a balaur is for mail, and how a message gets into an inbox. Everything is a file in
 # one folder, so `ls` and `cat` show all of it:
 #   NAME.inbox   the mail for NAME: one JSON object on each line ({from, at, text}). Lines

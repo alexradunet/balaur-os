@@ -1,0 +1,18 @@
+#!/bin/sh
+# Hook (SessionStart): notes on a sub-agent's tmux pane who started it, in the pane option
+# @balaur_parent. The first status row shows it after the session's name: "[sub1] of head"
+# (tmux.conf). The head, and a balaur without a mail name (lib.sh), get no note.
+# It prints nothing: what a SessionStart hook prints goes to the model.
+set -eu
+. "${BALAUR_EXT_DIR:-$(dirname "$0")}/lib.sh"
+log=$(jq -r '.session_id // ""')
+[ -n "${TMUX_PANE:-}" ] || exit 0    # not inside tmux: nothing to show
+me=$(name_of "$log")
+parent=
+[ -z "$me" ] || parent=$(parent_of "$me") || parent=
+if [ -n "$parent" ]; then
+	tmux set-option -p -t "$TMUX_PANE" @balaur_parent "$parent" 2> /dev/null || true
+else
+	tmux set-option -pu -t "$TMUX_PANE" @balaur_parent 2> /dev/null || true
+fi
+exit 0

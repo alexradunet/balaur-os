@@ -20,7 +20,7 @@ Then wait in steps of at most two minutes, so you notice a question:
 
     timeout 120 tmux wait-for mail-head; a=~/.balaur/agents/sub1
     if [ -e $a.exit ]; then echo "ended, exit $(cat $a.exit)"
-    elif tmux capture-pane -p -J -t sub1 | grep -q '\[y/N\]'; then echo asking
+    elif [ -n "$(tmux display-message -p -t sub1 '#{@balaur_asking}')" ]; then echo asking
     else echo working; fi
 
 - `--session FILE` gives the child its own log; `--task TEXT` runs one task and exits.
@@ -35,8 +35,10 @@ Then wait in steps of at most two minutes, so you notice a question:
 - `working`: run the wait again. `asking`: see below. The `.exit` file is the sign that
   the child is done: `timeout` ends the wait with exit 0 either way, and a ring that came
   before you waited ends the next wait at once.
-- Keep `-J`: it joins lines the pane wrapped. Without it, `[y/N]` can be split across two
-  lines and the check misses the question.
+- `asking` is read from a mark on the child's pane, `@balaur_asking`. The child's `hints`
+  extension sets it while its question to the person stands and removes it with the
+  answer. The person sees the same in the top row: `sub1?`, in red. Do not look for
+  `[y/N]` on the child's screen: a question that was answered stays there.
 - Write the task so it stands alone: the child knows nothing of your conversation. Say
   what to look at, what to leave unchanged, and the form of the answer.
 - The gate reads your `tmux new-session` line too. If the task names a command it asks
@@ -75,6 +77,9 @@ then Ctrl+B then B to come back and tell me." (From another console it is `tmux 
 -t sub1`, and Ctrl+B then D to leave.) Never answer the child's question with `send-keys`: that would
 be you approving your own command. When the person is back, wait again.
 
+The top row of the child's screen says whose child it is: `[sub1] of head`. So the
+person sees who is asking before they answer.
+
 ## Stop one, clean up
 
     tmux kill-session -t sub1                        # stops the child
@@ -95,5 +100,6 @@ one child that started one of its own.
 
 Such a child is the parent of its own child, not you: before it starts `sub2` it runs
 `echo sub1 > ~/.balaur/agents/sub2.parent`, and it rings and waits on `mail-sub1`, its own
-name, where this page says `mail-head`. Tried with the file written by hand and a parent
+name, where this page says `mail-head`. The top row of `sub2` then reads `[sub2] of sub1`;
+without the file it reads `of head`. Tried with the file written by hand and a parent
 that was not the head; not tried with a child that did these steps itself.

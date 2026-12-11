@@ -22,6 +22,11 @@ ends. Nothing is typed into anyone's terminal, and no mail answers a question of
   turn (stop). Its last reply: ..." in its parent's inbox (the reply cut at 4,000
   characters). It does not ring: the line that started the sub-agent rings after it wrote
   the exit code (the `sub-agents` skill).
+- **The parent.** In a sub-agent's tmux session, the left of the first row says who
+  started it: `[sub1] of head`. `./parent` runs on `SessionStart` and notes the parent on
+  the sub-agent's pane (the pane option `@balaur_parent`). It is as right as the
+  `.parent` file: a sub-agent started by another sub-agent shows `of head` when that file
+  was not written.
 - **The count.** Mail that waits for the head shows at the left of tmux's first row:
   `[balaur] mail 2`. Sending sets the tmux server option `@balaur_mail`; handing the
   mail over removes it.
@@ -43,7 +48,8 @@ is gone until the next mail comes, though the mail still waits.
     ./check
 
 It sends and delivers in a throwaway folder: names, refusals, each hook, the end of a
-turn, twelve senders at once, and, with tmux, the count and the ring.
+turn, twelve senders at once, and, with tmux, the count, the ring and the parent in the
+row.
 
 ## Needs
 
@@ -55,7 +61,8 @@ turn, twelve senders at once, and, with tmux, the count and the ring.
 ## Remove
 
 1. `tmux source-file <this folder>/tmux.off.conf`: the left of the status row goes back to
-   tmux's default.
+   tmux's default. A sub-agent's pane keeps its `@balaur_parent` until it ends; nothing
+   shows it then.
 2. Delete the folder from `extensions/` in the repository and run `doas balaur-ship`.
 3. `rm ~/.balaur/agents/*.inbox ~/.balaur/agents/*.read ~/.balaur/agents/*.parent`: the
    mail that was sent.
