@@ -4,6 +4,11 @@ Where the claims in [PLAN.md](PLAN.md) and [ROADMAP.md](ROADMAP.md) come from, n
 first. An *(unverified)* marker in those files is removed only when its source is listed
 here. "Development VM" means the claim was tried on the installed system, not only read.
 
+## Who started a sub-agent, in its own row, Dec 11, 2026
+
+- The person asked for a sub-agent's screen to show its parent. `mail` already works out the parent (`parent_of` in `lib.sh`) and owns the left of the first row, so a `SessionStart` hook of `mail` notes it on the pane (`@balaur_parent`) and the row shows it. The core did not change. The other way considered was a window name given in the skill's start line (`-n 'of head'`): no code, and only as right as what the model types each time
+- Development VM, shipped with `doas -n balaur-ship`, each child a `--task` balaur on the local model that stopped at a question, drawn through an attached inner client at 80 columns. A child with its log in `~/.balaur/agents`: `[trialp] of head 0:sh*`. A second child, after `echo trialp > ~/.balaur/agents/trialc.parent`: `[trialc] of trialp 0:sh*`, with `sessions: trialp?` at the right. A head balaur in a tmux server of its own with a scratch `HOME`: `[balaur] 0:balaur*`, no parent. `extensions/mail/check` has the same cases with a throwaway server, and that the hook prints nothing
+
 ## A sign that balaur asks: the Notification hook, Dec 11, 2026
 
 - The ask came from a comparison with two terminal runtimes for agents, read and not run. Both keep a state for each terminal (working, blocked, done, error) that the program itself reports with the escape sequence OSC 7501; herdr-core "does not guess from screen text" (https://github.com/herdrdev/herdr-core, https://herdr.dev/core/; Rex: https://www.superlogical.com/rex/docs/llms-full.txt, read in part, and https://flaviocopes.com/rex/). Here, working was shown already (`@balaur_busy`) and a child's end comes as mail; only "asks the person" was missing, and no hook ran at the question. The person chose that one piece: one event in the core, shown by `hints`. Not built: reading OSC 7501, a state for programs other than balaur, a view of its own
