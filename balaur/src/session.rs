@@ -38,23 +38,11 @@ impl Session {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(err)?;
         }
-        // Two balaurs on one log (the console and an SSH login) would mix their messages.
-        let locked = || {
-            let file = OpenOptions::new().create(true).append(true).mode(0o600).open(path).map_err(err)?;
-            match file.try_lock() {
-                Ok(()) => Ok(file),
-                Err(_) => Err(format!("{} is in use by another balaur; only one at a time can write to a session", path.display())),
-            }
-        };
-        let mut file = locked()?;
+        let mut file = locked(path)?;
         // The lock comes first: a session another balaur is writing to is never moved aside.
         if fresh && file.metadata().map_err(err)?.len() > 0 {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            fs::rename(path, path.with_extension(format!("{stamp}.jsonl"))).map_err(err)?;
-            file = locked()?;
+            set_aside(path).map_err(err)?;
+            file = locked(path)?;
         }
         let mut session = Session { path: path.to_path_buf(), file, messages: Vec::new(), origins: Vec::new() };
         let bytes = fs::read(path).map_err(err)?;
@@ -99,6 +87,23 @@ impl Session {
         Ok(())
     }
 
+    /// Starts an empty session in place of this one, for a balaur that is already running
+    /// (/new): what `open` does with `fresh`. The log so far is moved aside and kept; the
+    /// file it went to is returned. A session with nothing in it stays as it is.
+    pub fn fresh(&mut self) -> Result<Option<PathBuf>, String> {
+        let path = self.path.clone();
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let mut kept = None;
+        if self.file.metadata().map_err(err)?.len() > 0 {
+            kept = Some(set_aside(&path).map_err(err)?);
+            // The old log stays locked until the new one is: there is no moment without a lock.
+            self.file = locked(&path)?;
+        }
+        self.messages.clear();
+        self.origins.clear();
+        Ok(kept)
+    }
+
     /// Replaces the history with `summary`: the line goes to the file, and the messages before
     /// it are no longer sent.
     pub fn compact(&mut self, summary: &str) -> Result<(), String> {
@@ -140,6 +145,24 @@ impl Session {
         self.origins.push(origin);
         Ok(())
     }
+}
+
+/// Opens the log at `path` for appending and locks it. Two balaurs on one log (the console
+/// and an SSH login) would mix their messages.
+fn locked(path: &Path) -> Result<File, String> {
+    let file = OpenOptions::new().create(true).append(true).mode(0o600).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(_) => Err(format!("{} is in use by another balaur; only one at a time can write to a session", path.display())),
+    }
+}
+
+/// Moves the log at `path` aside, under a name with the time in it: kept, never deleted.
+fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let kept = path.with_extension(format!("{stamp}.jsonl"));
+    fs::rename(path, &kept)?;
+    Ok(kept)
 }
 
 /// The tool calls in an assistant message.
@@ -192,6 +215,27 @@ mod tests {
         assert_eq!(open(&path, false).messages.len(), 4, "nothing more to answer");
         let fresh = open(&path, true);
         assert!(fresh.messages.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_running_session_starts_fresh_and_keeps_the_log_it_had() {
+        let dir = std::env::temp_dir().join(format!("balaur-fresh-{}", std::process::id()));
+        let path = dir.join("session.jsonl");
+        let _ = fs::remove_dir_all(&dir);
+        let mut s = open(&path, false);
+        assert_eq!(s.fresh().unwrap(), None, "an empty session is not moved aside");
+        s.push(json!({"role": "user", "content": "the old talk"})).unwrap();
+        let kept = s.fresh().unwrap().expect("the log is moved aside");
+        assert!(s.messages.is_empty() && s.origins.is_empty());
+        assert!(fs::read_to_string(&kept).unwrap().contains("the old talk"), "the old log is kept whole");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "", "the new log starts empty");
+        // The new log is this balaur's, and locked like the old one was.
+        assert!(Session::open(&path, false).is_err_and(|e| e.contains("in use")));
+        s.push(json!({"role": "user", "content": "the new talk"})).unwrap();
+        drop(s);
+        let again = open(&path, false);
+        assert_eq!(again.messages, vec![json!({"role": "user", "content": "the new talk"})]);
         let _ = fs::remove_dir_all(&dir);
     }
 

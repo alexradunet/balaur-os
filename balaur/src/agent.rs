@@ -32,7 +32,8 @@ const COMPACT: &str = "Write a summary of this conversation so far, for yourself
 /// Alpine's own rules in /etc/doas.d, so it wins; it exists only while yolo is on.
 pub const YOLO_RULE: &str = "/etc/doas.d/balaur-yolo.conf";
 
-/// What the model is told when yolo is on, with the person's next message after /yolo.
+/// What the model is told when yolo is on: with the person's next message after /yolo, and
+/// at the start of a conversation begun in yolo (/new).
 const YOLO_ON: &str = "The person switched yolo on: every tool call runs without asking, and doas needs no password. Do the task without asking first, root included, and say what you did. Never add or remove the yolo rule yourself: only the person switches yolo.";
 
 pub struct Agent {
@@ -186,6 +187,26 @@ impl Agent {
             self.pending.push("Yolo is off: its doas rule was removed, which happens when the person leaves. doas asks for the password again, and the usual questions are back. Ask before the changes your instructions name.".into());
         }
         self.yolo
+    }
+
+    /// Starts a fresh conversation for the person, who typed /new, as `--new` does when
+    /// balaur starts: the log so far is moved aside and kept, and the SessionStart hooks run
+    /// as for a new session. What was waiting to go with the next message of the old
+    /// conversation is dropped; that yolo is on is said again.
+    pub fn fresh(&mut self) -> Result<(), String> {
+        let kept = self.session.fresh()?;
+        self.read = None;
+        self.pending.clear();
+        if self.yolo_holds() {
+            self.pending.push(YOLO_ON.into());
+        }
+        self.rescan();
+        self.start();
+        match kept {
+            Some(file) => println!("{DIM}[a new conversation; the one before it is kept in {}]{RESET}", clean(&file.display().to_string())),
+            None => println!("{DIM}[a new conversation]{RESET}"),
+        }
+        Ok(())
     }
 
     /// Whether the last request used 80% or more of the context window, when the provider
@@ -868,6 +889,33 @@ mod tests {
         agent.set_yolo(false);
         assert!(!agent.yolo);
         requests.join().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn new_starts_a_fresh_conversation_and_keeps_the_old_log() {
+        let (url, requests) = server(vec![chunk(json!({"content": "one"}), "stop"), chunk(json!({"content": "two"}), "stop")]);
+        let (mut agent, base) = agent("fresh", url, "true");
+        hooks(&base, &format!("{{{}}}", hook("SessionStart", "echo from the start")));
+        agent.rescan();
+        agent.start();
+        agent.user("the old talk").unwrap();
+        agent.yolo = true;
+        agent.shell("echo left over");
+
+        agent.fresh().unwrap();
+        assert!(agent.session.messages.is_empty());
+        agent.user("the new talk").unwrap();
+        let requests = requests.join().unwrap();
+        let sent = requests[1]["messages"].as_array().unwrap();
+        assert_eq!(sent.len(), 2, "the system prompt and the new message: {sent:?}");
+        let prompt = content(&sent[1]);
+        assert!(prompt.starts_with("the new talk") && !prompt.contains("left over"), "what waited for the old conversation is dropped: {prompt}");
+        assert!(prompt.contains("from the start"), "the SessionStart hooks ran again: {prompt}");
+        assert!(prompt.contains("switched yolo on"), "a conversation begun in yolo is told so: {prompt}");
+        let kept: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).filter(|n| n.starts_with("session.") && n != "session.jsonl").collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(std::fs::read_to_string(base.join(&kept[0])).unwrap().contains("the old talk"));
         let _ = std::fs::remove_dir_all(&base);
     }
 

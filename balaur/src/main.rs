@@ -28,8 +28,8 @@ const SYSTEM: &str = include_str!("system.md");
 const USAGE: &str = "usage: balaur [--new] [--safe] [--provider NAME] [--setup] | --providers
 
 Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl and
-resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
-Ctrl+D quits; Ctrl+C stops the command that is running.
+resumes where it stopped; --new starts a fresh one (the old file is kept beside it), and
+so does /new typed at the prompt. Ctrl+D quits; Ctrl+C stops the command that is running.
 Typed at the prompt, /yolo runs every tool call without asking and gives root without a
 password (doas asks for it once); /yolo off and quitting end it, and so does the removal
 of its rule, which the head extension does when you leave. $ COMMAND runs COMMAND
@@ -194,6 +194,7 @@ fn real_main() -> Result<(), String> {
             "/yolo" => agent.set_yolo(true),
             "/yolo off" => agent.set_yolo(false),
             "/compact" => report(agent.compact()),
+            "/new" => report(agent.fresh()),
             t if t.starts_with('$') => agent.shell(t[1..].trim()),
             _ => report(agent.user(&text).map(drop)),
         }
