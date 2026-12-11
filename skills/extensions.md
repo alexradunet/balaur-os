@@ -103,7 +103,10 @@ JSONL log) and `cwd`. Tool events add `tool_name`, `tool_input`, `tool_use_id` a
 `extension` (`{name, dir}` of the tool's owner, or null for `sh`); `PostToolUse` adds
 `tool_response` (`{content, is_error}`) and also runs for a call that was refused, with
 the refusal as its content; `UserPromptSubmit` adds `prompt`; `SessionStart` adds
-`source` (`startup` or `resume`); `Stop` adds `stop_hook_active`.
+`source` (`startup` or `resume`); `Stop` adds `stop_hook_active` and `reason`. `Stop` runs
+at every end of a turn, and `reason` says which: `stop` (the model finished), `error` (the
+request failed), `not_sent` (a hook kept the prompt back), or why a reply stopped early
+(`length`, say). So what a `UserPromptSubmit` hook switches on, a `Stop` hook switches off.
 
 Answer by exit code and, optionally, one JSON object on stdout:
 
@@ -121,7 +124,7 @@ Answer by exit code and, optionally, one JSON object on stdout:
   - `{"decision": "block", "reason": "..."}`: for PreToolUse the call is refused; for
     UserPromptSubmit the prompt is not sent; for PostToolUse the reason replaces the
     result; for Stop the model keeps working with the reason as its next instruction (at
-    most three times in a row).
+    most three times in a row, and only when the turn's `reason` is `stop`).
 - exit 0 with plain text: for `SessionStart` and `UserPromptSubmit` it is context for the
   model; for the other events it is ignored.
 - exit 2: block, with stderr as the reason.
@@ -170,7 +173,8 @@ copy; its `README.md` has the steps. Write a new one only when a copy can't do i
   event has its control characters already made harmless (`?`).
 - **When it fails.** If `render` cannot start, exits with an error, or has not exited 10
   seconds after its input ended, balaur says so once, draws that piece plainly, and leaves
-  the renderer out until a file in its folder changes. Printing nothing is not a failure: a
+  the renderer out until its folder is taken out and plugged in again (the way to change
+  an extension, above). Printing nothing is not a failure: a
   renderer may hide a piece. stderr is dropped.
 - **Where it runs.** Only when balaur's output is a terminal.
 - **Later kinds of events.** Draw the `text` of an event whose `type` you do not know as

@@ -68,8 +68,9 @@ host it needs `qemu-system-x86`, `qemu-utils`, `ovmf`, `socat`, `jq`, `openssh-c
     vm/vm.sh run            # afterwards: boots the installed system
     vm/vm.sh ssh            # a shell in it
 
-`vm/vm.sh` with no arguments lists everything it does. Rust is built and tested inside
-the VM (see [AGENTS.md](AGENTS.md)).
+`vm/vm.sh` with no arguments lists everything it does. `./check` runs every test and
+exits 0 only when all of them pass; Rust is built and tested inside the VM, so run it
+there after a change (see [AGENTS.md](AGENTS.md)).
 
 ## Read more
 

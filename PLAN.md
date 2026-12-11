@@ -9,8 +9,8 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console, inside tmux; nine shipped extensions (`permission-gate`,
-`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`, `git`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
+line-based chat on the plain Linux console, inside tmux; eight shipped extensions (`permission-gate`,
+`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`) and nine skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
@@ -105,7 +105,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | First-run setup | Asks URL, key and model; tests them | `balaur --setup`; explains a failure by its kind | Built |
 | Agent loop | Model, tool calls, results, repeat | A few hundred lines | Built |
 | `sh` tool | Runs one command | Its own bash process in its own process group; the terminal is lent to it while it runs, so doas can ask for the password and Ctrl+C stops the command, not balaur; a timeout kills the group; only the end of long output is kept | Built |
-| `$` at the prompt | Runs a command the person types | `$ vi notes` gets the terminal itself, without hooks: output streams and a full-screen program works. `$` alone is the person's shell until they leave it. Ctrl+Z does not stop the command: balaur keeps no stopped jobs. Inside tmux, what the command left on the screen is read back from tmux (`capture-pane`) and goes to the model with the next message; outside tmux the model learns only how it ended. Where the command ends (`$ cd src`) is the session's working folder from then on, for the model's tools too | Built |
+| `$` at the prompt | Runs a command the person types | `$ vi notes` gets the terminal itself, without hooks: output streams and a full-screen program works. `$` alone is the person's shell until they leave it. Ctrl+Z does not stop the command: balaur keeps no stopped jobs. Inside tmux, what the command left on the screen is read back from tmux (`capture-pane`) and goes to the model with the next message; outside tmux the model learns only how it ended. Each starts in the folder balaur was started in, like the model's commands: a `cd` ends with its command | Built |
 | Extensions | Tools, hooks, prompt text and a renderer without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
 | `read` tool | Prints a text file, or a range of its lines | A shipped extension in shell, jq and awk. One result holds at most 28,000 characters of whole lines and ends with the offset to go on from, because only the end of a long result is kept | Built |
 | `write` tool | Writes a whole file, new or replaced | A shipped extension in shell and jq: the text lands exactly as given, and missing folders are made. The gate asks before a write to the core or a shipped extension | Built |
@@ -114,13 +114,13 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | `hints` | The keys to know, what else runs, and a sign that balaur is working | A shipped extension: a second tmux status row with the keys, which changes after Ctrl+B, in scroll mode and in a window list, and a spinner on it while balaur answers (hooks set a tmux pane option at `UserPromptSubmit` and clear it at `Stop`). tmux's first row lists the other sessions (the agent's jobs and sub-agents), and Ctrl+B then B comes back to balaur | Built |
 | Skills | Task instructions | Markdown files loaded on demand | Built |
 | Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
-| Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary; a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
+| Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary (an empty or cut-off reply is not taken for one); a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
 | Console | The chat | Line input on the kernel console (inside tmux) or over SSH; text from the model and from commands is printed with control characters made harmless. The core renders no Markdown; a renderer does | Built |
-| Renderer | An extension draws the chat | An extension's executable `render` gets each reply, each unasked tool call and each result as JSON lines, and what it prints is shown with styles and the 16 colours let through and every other escape code made harmless, so it cannot move the cursor. The question, the call it is about and balaur's notes stay the core's. A renderer that fails is said once and the piece is drawn plainly | Built |
+| Renderer | An extension draws the chat | An extension's executable `render` gets each reply, each unasked tool call and each result as JSON lines, and what it prints is shown with styles and the 16 colours let through and every other escape code made harmless, so it cannot move the cursor. The question, the call it is about and balaur's notes stay the core's. A renderer that fails is said once, the piece is drawn plainly, and the renderer is left out until its folder is plugged in again | Built |
 | `look` | Markdown, colours and marks in the chat | The shipped renderer, in shell, jq and awk: headings, bold, code, lists and quotes are styled line by line; a table stays as typed. Settings in `look.conf`; a copy under another name in `~/.balaur/extensions` draws in its place | Built |
-| `git` | Sends a change of the repository out: a pull request the person opens, or a push straight to `main`, as they choose each time | A shipped extension in shell and jq, with no provider in the code. `propose` pushes the branch and prints the host's answer, the page and the title and body for the request the person opens by hand; it never pushes `main`. `direct` pushes the commits to `main`, never forced, and the extension's hook asks the person about that call every time. `sync` fast-forwards `main`. `key` makes the ssh key, leaves the host's own key for the person to vouch for, and points origin at ssh once the host lets the key in. No token, no app: it cannot open, read or merge a pull request. It needs openssh's client, which an install without SSH lacks: `key` says what to add | Built |
+| Sending a change out | A change of the repository reaches its git host: a pull request the person opens, or a push straight to `main`, as they choose each time | The `git` skill, and plain git over ssh through `sh`: no tool of its own, no token, no provider. The branch is pushed and the person opens and merges the request by hand; or the commits go to `main`, never forced, and the gate asks about a push that names `main`. The skill also covers the ssh key and bringing `main` even afterwards | Built (a skill) |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill; the core's only tmux code reads back what a `$` command printed (`tmux.rs`) | Built |
-| Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), and `tmux wait-for` tells the parent it is done. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
+| Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), a task that did not finish exits 1, and `tmux wait-for` tells the parent it is done. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
 
 | Need | Choice | Why not the alternative |
 | --- | --- | --- |
@@ -141,11 +141,12 @@ Read this as what holds today, not as intent.
 - **What you approve is what runs.** Before the core asks "Run it?", it prints the whole call. A call that a hook rewrote is always shown and asked about. Keys typed before the question appeared don't answer it.
 - **The core asks about any tool call that no hook allowed**, and a `PreToolUse` hook that crashes or times out refuses the call (it fails closed).
 - **Yolo is the one exception, and only you switch it on.** Typed at balaur's prompt, `/yolo` adds `/etc/doas.d/balaur-yolo.conf` (`permit nopass balaur`) after your password, and commits it in `/etc`. Then no tool call is asked about, except one a hook rewrote, a hook's deny still holds, and root needs no password. `/yolo off` and quitting remove the file; a balaur that starts while it exists only says so, since another balaur may be in yolo. The gate refuses any command of the agent's that names the rule, in yolo too, but it matches text. While the file exists, the agent is root and could keep it: the removal is balaur's habit, not a guarantee. The prompt reads `yolo ›` while it is on.
-- **The permission gate only makes balaur quieter.** It allows everyday commands and asks about the usual spellings of root commands, installs, disk and boot changes, edits to balaur's core, and tools the agent wrote. It matches text, and `extensions/permission-gate/cases` lists 36 known ways past it. It catches a cooperative model's mistakes. It is not a boundary.
+- **The permission gate only makes balaur quieter.** It allows everyday commands and asks about the usual spellings of root commands, installs, disk and boot changes, edits to balaur's core, and tools the agent wrote. It matches text, and `extensions/permission-gate/cases` lists 38 known ways past it. It catches a cooperative model's mistakes. It is not a boundary.
 - **So "the agent asks before installing, changing its core or deleting outside your home" is an instruction to the model, backed by a text filter. It is not enforced.** What is enforced: root needs your password each time, and on an installed system the gate and the other shipped extensions belong to root, so the agent cannot rewrite them.
 - **Not protected at all:** your home folder (the agent can read and delete it, keys included) and the network (it can send anything anywhere). The API key is kept out of logs, command lines and the environment of commands, and is safe from other users, but not secret from the agent.
 - **Keys typed into a tmux session are not checked by anything**: the gate sees the `tmux` command, not what the keys do. The agent is told to ask first; a root command there still stops at the password, in the session's own terminal.
 - **The way out of a broken extension:** `balaur --safe` starts without the extensions the agent wrote.
+- **`install/verify` checks these lines**, where a command can, on the installed system.
 - Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
 
 ## Networking and time
@@ -178,7 +179,7 @@ with the one-line installer are that undo, so the home folder is what to back up
 | `/etc` | It is a git repository (etckeeper), readable by root only and with no remote. apk runs are committed automatically; after an edit, `doas etckeeper commit "why"` | `doas git -C /etc revert <commit>` changes the system itself, not a copy | Built |
 | The whole machine | In the VM: a snapshot taken on the host (`vm/vm.sh snap`). On hardware: nothing | USB stick and reinstall | VM only |
 
-**The installer** (`install/install.sh`, about 230 lines): one line at the stock ISO's
+**The installer** (`install/install.sh`): one line at the stock ISO's
 prompt, `setup-alpine -f <URL>`, runs it. It calls Alpine's own setup-* tools in
 setup-alpine's order, asks for the disk and a password, and erases the disk as its last
 step. Running a script as an answer file relies on setup-alpine sourcing the file, which
@@ -187,7 +188,7 @@ its source does and its documentation does not promise. We don't build our own I
 ### The change loop for balaur's own core
 
 1. Ask the person: a change to the core needs their yes.
-2. Commit the current state, edit, then `cargo test --locked` in `~/balaur-os/balaur`.
+2. Commit the current state, edit, add a test for the change, then `./check` in `~/balaur-os`.
 3. `balaur --rebuild`: the new binary is built beside the running one and replaces it only if it starts.
 4. Restart balaur. If it misbehaves, `balaur --previous`, then `git revert`.
 
@@ -195,15 +196,30 @@ its source does and its documentation does not promise. We don't build our own I
 
 **Decision:** the person chooses, for each change, how it reaches `main`: a pull request
 they open and merge on the host's page, or a push straight to `main`. balaur asks which, in
-words, before it sends a change (the `git` extension's prompt), and the extension's hook
-asks again about every `direct` call. Either way the tool's `sync` then fast-forwards
-`main`, and `doas balaur-ship` installs extensions and skills. The installer clones this
-repository, so what is on `main` is what every install gets. The loop above is how a change
-to the core is made and tried on the device; this one is how any change leaves it. The
-question and the hook are not a boundary: `sh` can run `git push` with the same key. What
-holds is a rule on the host, which is the person's to set. On GitHub, where this
-repository is, a ruleset requires a pull request for `main` (SOURCES.md), so a direct push
-is refused there today.
+words, before it sends a change (the `git` skill), and the permission gate asks again about
+a push that names `main`. Either way `main` is then fast-forwarded, and `doas balaur-ship`
+installs extensions and skills. The installer clones this repository, so what is on `main`
+is what every install gets. The loop above is how a change to the core is made and tried
+on the device; this one is how any change leaves it. The question and the gate are not a
+boundary: both go by words. What holds is a rule on the host, which is the person's to set.
+On GitHub, where this repository is, a ruleset requires a pull request for `main`
+(SOURCES.md), so a direct push is refused there today. `.github/workflows/check.yml` runs
+`./check` in Alpine on every pull request *(unverified: it has not run yet)*; made a
+required check of that ruleset, it keeps a change that fails a test out of `main`.
+
+### The checks
+
+**Decision:** one command, `./check` at the root of the repository, runs every test and
+exits 0 only when all pass; a part that cannot run where it is called is said and skipped.
+A change of behaviour comes with its test.
+
+| Check | What it covers | Status |
+| --- | --- | --- |
+| `cargo test --locked` | The core, against a model server that lives in the tests: the agent loop, every hook event, the person's yes and no, retries, the session log; and the whole program run as a sub-agent | Built |
+| `extensions/*/check` | Each shipped extension that holds a program; the gate's table of 119 commands | Built |
+| `install/check` | The `balaur` command (a new build beside the old, the way back) and `balaur-ship`, without root | Built |
+| `install/verify` | An installed system against "What keeps it safe" above | Built; the part only root can read was tried on stand-in files |
+| The installer | A whole install, by hand, in the VM | Not automated: it asks for passwords |
 
 ### Guardrails
 

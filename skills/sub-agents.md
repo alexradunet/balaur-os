@@ -25,7 +25,9 @@ Then wait in steps of at most two minutes, so you notice a question:
 
 - `--session FILE` gives the child its own log; `--task TEXT` runs one task and exits.
   The answer is `sub1.answer` beside `sub1.jsonl`. The exit code is 0 when the model
-  finished, 1 on an error (the server could not be reached, say).
+  finished. It is 1 on an error (the server could not be reached, say) and when the reply
+  stopped early (`length`): no answer file is written then, and one left by an earlier
+  task of that name is not this task's.
 - `working`: run the wait again. `asking`: see below. The `.exit` file is the sign that
   the child is done: `timeout` ends the wait with exit 0 either way.
 - Keep `-J`: it joins lines the pane wrapped. Without it, `[y/N]` can be split across two

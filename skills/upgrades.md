@@ -76,7 +76,7 @@ overwrites the running one.
 
 1. `cd ~/balaur-os && git fetch && git log --stat HEAD..origin/main`: read what would
    change before taking it. Changing your own core needs the person's yes.
-2. `git pull`, then `cd balaur && cargo test --locked`.
+2. `git pull`, then `./check`: every test of the repository, the core's among them.
 3. `balaur --rebuild` (in a shell, not through yourself: the person runs it, or you
    run it and they restart balaur). It builds, checks that the new binary starts, keeps
    the old one as `balaur.prev` and switches.
@@ -89,9 +89,18 @@ time. A `git pull` changes the repository, not the copy: the permission gate you
 under stays the reviewed one until the person installs the new one with
 `doas balaur-ship`. Before they do, show them what changed:
 `diff -r ~/balaur-os/extensions /usr/local/share/balaur/extensions`, and run
-`~/balaur-os/extensions/permission-gate/test` if the gate is among the changes.
+`~/balaur-os/extensions/permission-gate/check` if the gate is among the changes.
 
-A change of your own to `~/balaur-os` goes the other way, through the `git` tool. Ask the
-person whether it goes as a pull request (`propose`) or straight to `main` (`direct`).
-After their merge, or the push, the tool's `sync` does the fetch and the fast-forward of
-steps 1 and 2 above and lists the commits that arrived.
+`balaur-ship` installs extensions and skills only. The `balaur` command and `balaur-ship`
+itself are root's files too (`/usr/local/bin`), put there by the installer. When one of
+them differs from `install/` in the repository, `balaur` says so as it starts. The person
+reads what changed and installs it *(not tried)*:
+
+    doas install -m 755 ~/balaur-os/install/balaur /usr/local/bin/balaur
+
+`~/balaur-os/install/verify` compares the installed system with what PLAN.md says keeps it
+safe (root's files, the doas rules, SSH, `/etc` under git). Run it after any of the steps
+above; with `doas` it also reads what only root can.
+
+A change of your own to `~/balaur-os` goes the other way, with plain git: load the `git`
+skill. Ask the person whether it goes as a pull request or straight to `main`.
