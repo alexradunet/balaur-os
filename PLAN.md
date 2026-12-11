@@ -9,8 +9,8 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console, inside tmux; eight shipped extensions (`permission-gate`,
-`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`) and nine skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
+line-based chat on the plain Linux console, inside tmux, started at boot; nine shipped extensions (`permission-gate`,
+`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`, `head`) and ten skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
@@ -56,7 +56,7 @@ tool, and keeps its conversation in a log that survives restarts.
 6. **Device manager (mdev)** creates the files in `/dev` and loads drivers.
 7. **Network**: wired interfaces get an address by DHCP; BusyBox ntpd sets the clock.
 8. **Login**: Alpine's getty asks for the user `balaur` and the password you chose.
-9. **`balaur`**: on tty1 and the serial console, `/etc/profile.d/balaur.sh` runs it in place of the login shell, so quitting it (Ctrl+D) logs out. There is one head balaur, in the tmux session `balaur`: a bare `balaur` typed on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`; inside tmux, `switch-client`). Ctrl+B then D leaves it running; the next `balaur` joins it again. Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. Without tmux, balaur runs alone. The first time, it builds the agent (about a minute) and asks for a model server. tty2, SSH, tmux's other windows and root get a plain shell, where `balaur` joins the head.
+9. **`balaur`**: there is one head balaur, in the tmux session `balaur`. `/etc/local.d/balaur.start` starts it at the end of the boot (OpenRC's `local` service), and a bare `balaur` typed on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`; inside tmux, `switch-client`). On tty1 and the serial console, `/etc/profile.d/balaur.sh` runs `balaur` in place of the login shell: Ctrl+D leaves and logs out, and balaur keeps running; Ctrl+B then Q quits it. Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. Without tmux, balaur runs alone, and Ctrl+D quits it. The first time, it builds the agent (about a minute) and asks for a model server. tty2, SSH, tmux's other windows and root get a plain shell, where `balaur` joins the head.
 10. **The agent** answers on that same console.
 
 ### What the installer puts on the disk
@@ -112,8 +112,9 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
 | `manuals` | Read the manual before using a flag | A shipped extension with only `prompt.md`; it shows how to read `man` through `sh` (strip the overstrike with `sed`) and sends BusyBox commands to `--help` | Built |
 | `hints` | The keys to know, what else runs, and a sign that balaur is working | A shipped extension: a second tmux status row with the keys, which changes after Ctrl+B, in scroll mode and in a window list, and a spinner on it while balaur answers (hooks set a tmux pane option at `UserPromptSubmit` and clear it at `Stop`). tmux's first row lists the other sessions (the agent's jobs and sub-agents), and Ctrl+B then B comes back to balaur | Built |
+| `head` | The head balaur stays when you leave | A shipped extension, in tmux. Ctrl+D detaches while balaur itself has the terminal; in a `$` shell or a running command it stays Ctrl+D. Ctrl+B then Q sends the real Ctrl+D, which quits. When the last terminal detaches, a hook removes the yolo rule | Built; the removal and the start at boot were tried with stand-ins only (SOURCES.md) |
 | Skills | Task instructions | Markdown files loaded on demand | Built |
-| Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped | Built |
+| Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped. `/new` moves the log aside and starts an empty one | Built |
 | Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary (an empty or cut-off reply is not taken for one); a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
 | Console | The chat | Line input on the kernel console (inside tmux) or over SSH; text from the model and from commands is printed with control characters made harmless. The core renders no Markdown; a renderer does | Built |
 | Renderer | An extension draws the chat | An extension's executable `render` gets each reply, each unasked tool call and each result as JSON lines, and what it prints is shown with styles and the 16 colours let through and every other escape code made harmless, so it cannot move the cursor. The question, the call it is about and balaur's notes stay the core's. A renderer that fails is said once, the piece is drawn plainly, and the renderer is left out until its folder is plugged in again | Built |
@@ -140,12 +141,12 @@ Read this as what holds today, not as intent.
 - **Root is the rescue login.** The installer asks for a separate root password (or leaves root locked). It works on the console only, never over SSH; balaur does not know it and never asks for it. It is for the day the `balaur` account is broken.
 - **What you approve is what runs.** Before the core asks "Run it?", it prints the whole call. A call that a hook rewrote is always shown and asked about. Keys typed before the question appeared don't answer it.
 - **The core asks about any tool call that no hook allowed**, and a `PreToolUse` hook that crashes or times out refuses the call (it fails closed).
-- **Yolo is the one exception, and only you switch it on.** Typed at balaur's prompt, `/yolo` adds `/etc/doas.d/balaur-yolo.conf` (`permit nopass balaur`) after your password, and commits it in `/etc`. Then no tool call is asked about, except one a hook rewrote, a hook's deny still holds, and root needs no password. `/yolo off` and quitting remove the file; a balaur that starts while it exists only says so, since another balaur may be in yolo. The gate refuses any command of the agent's that names the rule, in yolo too, but it matches text. While the file exists, the agent is root and could keep it: the removal is balaur's habit, not a guarantee. The prompt reads `yolo ›` while it is on.
+- **Yolo is the one exception, and only you switch it on.** Typed at balaur's prompt, `/yolo` adds `/etc/doas.d/balaur-yolo.conf` (`permit nopass balaur`) after your password, and commits it in `/etc`. Then no tool call is asked about, except one a hook rewrote, a hook's deny still holds, and root needs no password. `/yolo off`, quitting and leaving remove the file (leaving: the `head` extension), and balaur looks for the rule before it runs a call unasked; a balaur that starts while it exists only says so, since another balaur may be in yolo. The gate refuses any command of the agent's that names the rule, in yolo too, but it matches text. While the file exists, the agent is root and could keep it: the removal is balaur's habit, not a guarantee. The prompt reads `yolo ›` while it is on.
 - **The permission gate only makes balaur quieter.** It allows everyday commands and asks about the usual spellings of root commands, installs, disk and boot changes, edits to balaur's core, and tools the agent wrote. It matches text, and `extensions/permission-gate/cases` lists 38 known ways past it. It catches a cooperative model's mistakes. It is not a boundary.
 - **So "the agent asks before installing, changing its core or deleting outside your home" is an instruction to the model, backed by a text filter. It is not enforced.** What is enforced: root needs your password each time, and on an installed system the gate and the other shipped extensions belong to root, so the agent cannot rewrite them.
 - **Not protected at all:** your home folder (the agent can read and delete it, keys included) and the network (it can send anything anywhere). The API key is kept out of logs, command lines and the environment of commands, and is safe from other users, but not secret from the agent.
 - **Keys typed into a tmux session are not checked by anything**: the gate sees the `tmux` command, not what the keys do. The agent is told to ask first; a root command there still stops at the password, in the session's own terminal.
-- **The way out of a broken extension:** `balaur --safe` starts without the extensions the agent wrote.
+- **The way out of a broken extension:** `balaur --safe` starts without the extensions the agent wrote, once the head is stopped (`tmux kill-session -t balaur`).
 - **`install/verify` checks these lines**, where a command can, on the installed system.
 - Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
 
@@ -190,7 +191,7 @@ its source does and its documentation does not promise. We don't build our own I
 1. Ask the person: a change to the core needs their yes.
 2. Commit the current state, edit, add a test for the change, then `./check` in `~/balaur-os`.
 3. `balaur --rebuild`: the new binary is built beside the running one and replaces it only if it starts.
-4. Restart balaur. If it misbehaves, `balaur --previous`, then `git revert`.
+4. Restart balaur (Ctrl+B then Q, then `balaur`). If it misbehaves, `balaur --previous`, then `git revert`.
 
 ### The change loop for the repository itself
 
@@ -217,7 +218,7 @@ A change of behaviour comes with its test.
 | --- | --- | --- |
 | `cargo test --locked` | The core, against a model server that lives in the tests: the agent loop, every hook event, the person's yes and no, retries, the session log; and the whole program run as a sub-agent | Built |
 | `extensions/*/check` | Each shipped extension that holds a program; the gate's table of 119 commands | Built |
-| `install/check` | The `balaur` command (a new build beside the old, the way back) and `balaur-ship`, without root | Built |
+| `install/check` | The `balaur` command (a new build beside the old, the way back), `balaur-ship` and the start at boot, without root | Built |
 | `install/verify` | An installed system against "What keeps it safe" above | Built; the part only root can read was tried on stand-in files |
 | The installer | A whole install, by hand, in the VM | Not automated: it asks for passwords |
 
@@ -265,15 +266,10 @@ three direct dependencies.
 - [ ] **Private certificates.** balaur trusts only public certificate authorities, so a home server with its own certificate is reachable over `http://` only.
 - [ ] **The first release tag.** The installer clones the main branch (`BALAUR_REF` picks another). Tag `v0.1.0`, and point the README and the installer at it, after an install on a real machine and a session with a real model server.
 - [ ] **A firewall.** Worth its package the day a second service listens.
-- [x] **Manual pages on the device:** the installer adds `docs` (Dec 10, 2026), after the model guessed a flag in the first session on a clean install.
-- [x] **Compaction:** built on the person's request (Dec 10, 2026), before a session ran out of context.
+- [x] **balaur as a part of the system** (Dec 11, 2026): a head that starts at boot and stays. What was left out is in ROADMAP.md.
 - [x] **One account**, for now: you and the agent are the same user, and root takes your password each time. A second user for the agent's commands would put a real boundary around your home, but a short doas list is hardly possible (even "may run apk" equals root). The sandbox above is the cheaper next step.
 - [x] **Terminals:** tmux, not our own. It already is the process that holds a terminal and the protocol to reattach, and it fits "one process per call" because the long-lived part is tmux's own server.
-- [x] **Tracking `/etc`:** etckeeper (in Alpine 3.25 main, with a hook that commits around apk runs).
-- [x] **A rescue login:** a root password, asked at install, console only.
 - [x] **Licence:** MIT.
-- [x] **Default provider:** none. The first run asks for a URL, a key and a model, and tests them.
-- [x] **Kernel pin:** none; a kernel upgrade always goes to the person (the `upgrades` skill).
 - [x] **`screen`:** postponed. The kernel console carries v0; ROADMAP.md says what would start it.
 
 ## Reviews
