@@ -77,8 +77,8 @@ balaur sends it as `authorization: Bearer <key>`. Keys never go in git, and you 
 type them into a conversation: the person does that on the console themselves.
 
 Be plain with the person about what this protects. The key is kept out of the session
-log, out of command lines, and out of the environment of the commands you run (a
-`key_env` variable is not passed on). It is safe from other users of the machine. It
+log, out of command lines, and out of the environment of the commands you run (the
+`key_env` variable of every provider file is not passed on). It is safe from other users of the machine. It
 is not secret from you: you run as the same user and can read the file. Never read,
 print or send a key file, and say so if a task would need it.
 
@@ -88,6 +88,31 @@ With one provider file, it is used. With several: `balaur --provider NAME` for o
 `echo NAME > ~/.config/balaur/provider` for the default, or `BALAUR_PROVIDER=NAME`, which
 wins over the file. `BALAUR_MODEL` and `BALAUR_BASE_URL` override the chosen file's
 fields for one run.
+
+## Changing the model in a conversation
+
+The person types `/model` at your prompt; you cannot run it. It lists the provider files,
+then the models the server in use lists at `/models`, each with a number, and marks what
+is in use:
+
+    [saved providers]
+      1 * local   local
+      2   second  local
+    [models that local lists]
+      3 * local
+
+`/model 2` or `/model second` changes to that provider, as its file describes it
+(`BALAUR_MODEL` and `BALAUR_BASE_URL` do not reach it). The conversation goes on, and the
+change lasts until balaur is quit: at the start the files decide again, so a lasting change
+is `echo NAME > ~/.config/balaur/provider`. Nothing is sent to try the new model; the next
+message shows whether it answers, and `/model` goes back. The `hints` row shows the model
+in use.
+
+Not tried on a server that lists more than one model: a number or a name from the second
+list changes only the model and keeps the server, the key and the file's other settings.
+balaur then does not know that model's context window, says so, and compacts nothing by
+itself until `/compact` is typed; a provider file for that model, with `context_window`,
+is the lasting way. (The core's tests cover this path with a server of their own.)
 
 ## What goes over the wire
 
@@ -103,7 +128,7 @@ fields for one run.
   calls with an id, a name and arguments, their ids re-issued as 9 letters and digits.
   Servers attach things they need back (reasoning, a signature on a tool call), and strict
   servers reject fields that other servers invented, so this keeps both happy. Switching
-  providers mid-conversation therefore just works.
+  providers mid-conversation (`/model`) therefore just works.
 - balaur asks for token counts (`stream_options`) and shows them after each reply:
   `[read 1200 of 32768 tokens (1000 from cache), wrote 5]`. "From cache" is the prompt
   cache at work.
