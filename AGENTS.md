@@ -44,14 +44,14 @@ These come from PLAN.md. Apply them when suggesting libraries, packages or desig
 6. **Rust, as Alpine builds it.** Alpine's own rustc (target `x86_64-alpine-linux-musl`; no rustup), linked statically (`+crt-static`, in `.cargo/config.toml`; don't remove it), no `unsafe` code (`#![forbid(unsafe_code)]`), builds with `--locked`. C inside a dependency is accepted where no mature pure-Rust option exists (aws-lc-rs under rustls); the device carries `build-base`. Every crate added is code the device compiles: keep the list short.
 7. **No D-Bus, no systemd, no udev** in the base unless a decision in PLAN.md changes that.
 8. **Stay inside Alpine's boundaries.** A Balaur-specific system setting is a file named `balaur*` in a drop-in folder; don't edit a file a package owns.
-9. **Every new feature of balaur is an extension, not core**, and no model provider is built in or suggested anywhere.
+9. **The core is fully agnostic, and every new feature of balaur is an extension, not core.** The core names and assumes no vendor or service: no model provider is built in or suggested anywhere, and neither is a git host or any other product. It is built only on open standards and on protocols many implementations share (HTTPS, JSON, JSON Schema, the Chat Completions shape, POSIX), and on libraries that are long-used and battle-tested. Whatever is tied to one service is always an extension, never core: a future GitHub extension, for example, lives in `extensions/` like any other, and the core gains no line for it.
 10. **Choose what an AI can use and control.** For the core and for development, look for technologies an agent can drive by itself: every function reachable from a command line or a text protocol, state that can be read back as text, plain-text configuration, a non-interactive mode, exact exit codes, and good coverage in agents' training data. A tool that can only be clicked or watched is a tool the agent can't operate or extend. This is why terminals are tmux (every action is a command, the screen can be printed, a program's end can be waited for) and not a program we would have to read pixels from, and why the VM is driven through `vm/vm.sh` and a serial console.
 
 The seven decision criteria (minimal, simple, capable, self-evolvable, agent-legible, terminal-only, teaches) are defined in PLAN.md's first section.
 
 ## How balaur extends itself
 
-balaur is meant to grow by its own hand, without changes to its core and without changes to anything Alpine ships. When you add a capability, add it on one of these surfaces, and teach balaur to do the same in a skill:
+balaur is meant to grow by its own hand, without changes to its core and without changes to anything Alpine ships. The core stays agnostic (rule 9): support for one provider, host or service, GitHub included, is an extension. When you add a capability, add it on one of these surfaces, and teach balaur to do the same in a skill:
 
 | Surface | What it adds | Where it lives | Its skill |
 | --- | --- | --- | --- |
