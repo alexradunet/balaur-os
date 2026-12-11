@@ -78,4 +78,12 @@ if [ -d "$shipped" ] && ! { diff -rq "$repo/extensions" "$shipped/extensions" &&
 	echo "note: the extensions or skills in $repo differ from the installed ones in $shipped."
 	echo "      After reading what changed: doas balaur-ship"
 fi
+# This command and balaur-ship are root's files too, and balaur-ship does not replace them.
+ship=$(command -v balaur-ship) || ship=""
+for pair in "balaur $0" "balaur-ship $ship"; do
+	name=${pair%% *} installed=${pair#* }
+	[ -n "$installed" ] && [ -f "$repo/install/$name" ] && ! cmp -s "$repo/install/$name" "$installed" || continue
+	echo "note: $installed differs from install/$name in $repo. After reading what changed:"
+	echo "      doas install -m 755 $repo/install/$name $installed"
+done
 exec "$bin/balaur" "$@"

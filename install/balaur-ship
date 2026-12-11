@@ -18,6 +18,15 @@ dest=/usr/local/share/balaur
 rm -rf "$dest.new" "$dest.old"
 mkdir -p "$dest.new"
 cp -R "$repo/extensions" "$repo/skills" "$dest.new/"
+# A symbolic link is copied as a link: root's copy would then point at a file the agent can
+# still write, and the gate could be changed without doas. The copy is looked at, not the
+# repository, which could change between the look and the copy.
+if [ -n "$(find "$dest.new" -type l | head -n 1)" ]; then
+	echo "balaur-ship: $repo holds symbolic links, and those are not shipped. Nothing was changed:" >&2
+	find "$dest.new" -type l | sed "s|^$dest.new|  $repo|" >&2
+	rm -rf "$dest.new"
+	exit 1
+fi
 chown -R root:root "$dest.new"
 # Home folders on Alpine carry the setgid bit, and a copy inherits it; it has no use here.
 chmod -R g-s,go-w "$dest.new"

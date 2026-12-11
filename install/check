@@ -1,0 +1,153 @@
+#!/bin/sh
+# Checks the two commands the installer puts in /usr/local/bin, without root and without
+# building anything: `balaur` (./balaur) with a stand-in for cargo, and ./balaur-ship with
+# its destination moved to a temp folder and the two steps only root can take left out.
+#   ~/balaur-os/install/check
+set -eu
+cd "$(dirname "$0")"
+here=$PWD
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+wrong=0 total=0
+# same <name> <got> <wanted>
+same() {
+	total=$((total + 1))
+	if [ "$2" != "$3" ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1: got \"$2\", wanted \"$3\""
+	fi
+}
+# said <name> <text>: the last run printed a line holding <text>.
+said() {
+	total=$((total + 1))
+	if ! grep -q -e "$2" "$dir/out"; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1: $(head -c 300 "$dir/out")"
+	fi
+}
+
+# --- balaur: the first build, a new build beside the old one, the way back ---
+
+repo=$dir/repo
+mkdir -p "$repo/balaur/src" "$repo/install" "$repo/extensions" "$repo/skills" "$dir/bin"
+cp balaur balaur-ship "$repo/install/"
+: > "$repo/balaur/Cargo.toml"
+: > "$repo/balaur/Cargo.lock"
+: > "$repo/balaur/src/main.rs"
+# The stand-in for cargo: its "build" is a copy of $dir/next, and fails when there is none.
+cat > "$dir/bin/cargo" <<END
+#!/bin/sh
+[ "\$*" = "build --release --locked" ] || { echo "cargo was called with: \$*" >&2; exit 2; }
+[ -f "$dir/next" ] || { echo "error: could not compile" >&2; exit 101; }
+mkdir -p target/x86_64-alpine-linux-musl/release
+cp "$dir/next" target/x86_64-alpine-linux-musl/release/balaur
+END
+chmod +x "$dir/bin/cargo"
+# next <version> [broken]: what cargo builds from now on, a program that prints its version
+# and its arguments. A broken one cannot start.
+next() {
+	printf '#!/bin/sh\n%s\necho "%s $*"\n' "${2:+exit 1}" "$1" > "$dir/next"
+	chmod +x "$dir/next"
+}
+# balaur_ <home> [arguments]: runs the command; its output is in $dir/out, its exit code in $code.
+balaur_() {
+	home=$1
+	shift
+	code=0
+	BALAUR_REPO=$repo BALAUR_HOME=$home PATH="$dir/bin:$PATH" sh "$here/balaur" "$@" > "$dir/out" 2>&1 < /dev/null || code=$?
+}
+h=$dir/home
+
+balaur_ "$dir/none" hello
+same "no build and a source that does not compile: nothing to run" "$code" 1
+same "and no binary is left behind" "$(ls "$dir/none/bin" 2> /dev/null)" ""
+
+next v1
+balaur_ "$h" hello
+said "the first run says that it builds" 'First run'
+same "the first run builds and runs with its arguments" "$code $(tail -n 1 "$dir/out")" "0 v1 hello"
+balaur_ "$h" --previous
+same "no earlier build yet" "$code" 1
+said "and it says so" 'no earlier build'
+
+next v2
+balaur_ "$h" --rebuild
+same "a new build switches" "$code" 0
+said "and says where the old one is" 'balaur --previous'
+balaur_ "$h" again
+same "the new build runs" "$(tail -n 1 "$dir/out")" "v2 again"
+balaur_ "$h" --previous back
+same "the build before it still runs" "$code $(tail -n 1 "$dir/out")" "0 v1 back"
+
+next v3 broken
+balaur_ "$h" --rebuild
+same "a build that cannot start is refused" "$code" 1
+said "and it says so" 'does not start'
+balaur_ "$h" still
+same "the build that works stays" "$(tail -n 1 "$dir/out")" "v2 still"
+balaur_ "$h" --previous still
+same "and so does the one before it" "$(tail -n 1 "$dir/out")" "v1 still"
+
+rm "$dir/next"
+balaur_ "$h" --rebuild
+same "a source that does not compile changes nothing" "$code" 1
+balaur_ "$h" still
+same "the build that works stays again" "$(tail -n 1 "$dir/out")" "v2 still"
+
+# The reminders: a source newer than the build, and an installed command that is not the
+# repository's.
+total=$((total + 1))
+if grep -q -e 'newer than the running build' -e "differs from install/balaur " "$dir/out"; then
+	wrong=$((wrong + 1))
+	echo "WRONG: a reminder with nothing to remind of: $(cat "$dir/out")"
+fi
+sleep 1
+touch "$repo/balaur/src/main.rs"
+echo "# changed" >> "$repo/install/balaur"
+balaur_ "$h" still
+said "a source newer than the build is said" 'newer than the running build'
+said "a changed balaur command is said" "differs from install/balaur in $repo"
+same "and balaur still runs" "$(tail -n 1 "$dir/out")" "v2 still"
+
+# --- balaur-ship: a whole copy or none, and nothing in it the agent can still write ---
+
+dest=$dir/dest src=$dir/src
+sed -e "s|^dest=.*|dest=$dest|" -e '/id -u/d' -e '/^chown /d' balaur-ship > "$dir/ship"
+if ! grep -q "^dest=$dest\$" "$dir/ship" || grep -q -e 'id -u' -e '^chown ' "$dir/ship"; then
+	echo "install/check no longer fits balaur-ship: look at how it takes the root-only steps out"
+	exit 1
+fi
+# ship_: runs it on $src; its output is in $dir/out, its exit code in $code.
+ship_() {
+	code=0
+	sh "$dir/ship" "$src" > "$dir/out" 2>&1 || code=$?
+}
+mkdir -p "$src/extensions/gate" "$src/skills"
+echo one > "$src/extensions/gate/gate"
+echo old > "$src/extensions/gate/gone"
+echo skill > "$src/skills/a.md"
+chmod 777 "$src/extensions/gate/gate"
+ship_
+same "the first copy" "$code $(cat "$dest/extensions/gate/gate" "$dest/skills/a.md" | tr '\n' ' ')" "0 one skill "
+same "nothing in it can be written by group or others" "$(find "$dest" -perm -020 -o -perm -002)" ""
+
+echo two > "$src/extensions/gate/gate"
+rm "$src/extensions/gate/gone"
+ship_
+same "the next copy replaces the whole folder" "$code $(cat "$dest/extensions/gate/gate") $(ls "$dest/extensions/gate")" "0 two gate"
+same "and leaves nothing beside it" "$(ls "$dir" | grep -c '^dest')" 1
+
+ln -s "$dir/elsewhere" "$src/extensions/gate/link"
+echo three > "$src/extensions/gate/gate"
+ship_
+same "a symbolic link in the repository stops it" "$code" 1
+said "and it names the link" 'extensions/gate/link'
+same "the copy from before stays" "$(cat "$dest/extensions/gate/gate") $(ls "$dir" | grep -c '^dest')" "two 1"
+
+rm "$src/extensions/gate/link"
+rm -r "$src/skills"
+ship_
+same "a repository without skills stops it" "$code $(cat "$dest/extensions/gate/gate")" "1 two"
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]

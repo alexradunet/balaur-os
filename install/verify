@@ -1,0 +1,88 @@
+#!/bin/sh
+# Checks an installed Balaur OS against what PLAN.md says keeps it safe ("What keeps it
+# safe, and what does not"): each claim there that a command can check is checked here, on
+# the system itself. A plan that described guardrails the installed system did not have
+# was this project's most damaging mistake; this is how the two are compared.
+#   ~/balaur-os/install/verify          as the user: what that user can see
+#   doas ~/balaur-os/install/verify     as root: the doas rules and /etc's repository too
+# Exit 0 when every claim holds, 1 when one does not, 2 when this is no installed system.
+set -u
+shipped=/usr/local/share/balaur
+[ -d "$shipped" ] || { echo "verify: no $shipped here: this is not an installed Balaur OS" >&2; exit 2; }
+user=${DOAS_USER:-$(id -un)}
+home=$(getent passwd "$user" | cut -d: -f6)
+root=0
+[ "$(id -u)" != 0 ] || root=1
+wrong=0 held=0 skipped=0
+# claim <what must hold> <command...>: it holds when the command succeeds.
+claim() {
+	what=$1
+	shift
+	if "$@" > /dev/null 2>&1; then
+		echo "ok     $what"
+		held=$((held + 1))
+	else
+		echo "WRONG  $what"
+		wrong=$((wrong + 1))
+	fi
+}
+# none <command...>: succeeds when the command prints nothing.
+none() { [ -z "$("$@" 2> /dev/null | head -n 1)" ]; }
+skip() {
+	echo "skip   $1 (run this with doas to check it)"
+	skipped=$((skipped + 1))
+}
+
+# Root takes the person's password, for every command.
+if [ "$root" = 0 ]; then
+	claim "doas gives $user nothing without a password (no yolo rule in place)" sh -c '! doas -n true'
+	skip "no doas rule has persist or nopass"
+else
+	dev='^/etc/doas.d/balaur-dev.conf:.* cmd balaur-ship$'
+	rules() { grep -Es "^[^#]*$1" /etc/doas.conf /etc/doas.d/*.conf; }
+	nopass() { rules nopass | grep -v "$dev"; }
+	claim "no doas rule has persist (a password approves one command)" none rules persist
+	# The development VM's one rule, for balaur-ship alone, is said and not counted.
+	if rules nopass | grep -q "$dev"; then
+		echo "note   /etc/doas.d/balaur-dev.conf lets balaur-ship run unasked: right on the development VM only"
+	fi
+	claim "no doas rule has nopass (the yolo rule is not in place)" none nopass
+fi
+
+# The shipped extensions and the two commands are root's: the agent cannot rewrite the gate.
+ours="$shipped /usr/local/bin/balaur /usr/local/bin/balaur-ship"
+claim "the shipped extensions, skills and commands belong to root" none find $ours ! -user root
+writable() {
+	find $ours \( -perm -020 -o -perm -002 \) ! -type l
+	find /usr/local /usr/local/share /usr/local/bin -maxdepth 0 \( -perm -020 -o -perm -002 \)
+}
+claim "nobody but root can write to them, or to the folders they are in" none writable
+claim "none of them is a symbolic link" none find $ours -type l
+
+# Root's rescue login is on the console only, and SSH takes keys only.
+conf=/etc/ssh/sshd_config.d/balaur.conf
+for line in "PasswordAuthentication no" "KbdInteractiveAuthentication no" "PermitRootLogin no"; do
+	claim "SSH: $line" grep -qx "$line" "$conf"
+done
+if [ -f /etc/ssh/sshd_config ]; then
+	claim "sshd reads that file" grep -q '^Include /etc/ssh/sshd_config.d/\*\.conf' /etc/ssh/sshd_config
+fi
+claim "tty2 has Alpine's getty: the plain shell when balaur cannot start" grep -q '^tty2::respawn:/sbin/getty ' /etc/inittab
+
+# /etc is a git repository that only root reads (it holds /etc/shadow), with no remote.
+claim "/etc is a git repository only root can read" test "$(stat -c '%U %a' /etc/.git)" = "root 700"
+if [ "$root" = 1 ]; then
+	claim "/etc's repository has no remote" none git -C /etc remote
+else
+	skip "/etc's repository has no remote"
+fi
+
+# What the agent read and ran, and the API keys, are their owner's alone.
+for f in "$home/.balaur/session.jsonl" "$home"/.config/balaur/keys/*; do
+	[ -f "$f" ] || continue
+	claim "$f is mode 600" test "$(stat -c %a "$f")" = 600
+done
+claim "$user is not in the input group (it reads every keystroke)" sh -c "! id -nG '$user' | grep -qw input"
+
+[ "$wrong" -eq 0 ] || { echo "$wrong of these do not hold, and PLAN.md says they do: fix the system or the plan."; exit 1; }
+echo "$held claims hold, $skipped skipped."
