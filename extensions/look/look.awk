@@ -1,5 +1,5 @@
 # look.awk: styles the lines that ./render hands over. A line that starts with the byte 01
-# says what the lines after it are: thinking, text, call or result.
+# says what the lines after it are: thinking, text, call, result or user.
 # What it prints may hold styles and the 16 colours only: balaur shows any other escape code
 # as text. It never goes back on the screen, so each line is styled when it is whole.
 
@@ -17,6 +17,7 @@ BEGIN {
 	set("codeblock", "yellow"); set("quote", "dim"); set("bullet", "•")
 	set("thinking", "dim"); set("call", "cyan"); set("call_mark", "▸")
 	set("result", "dim"); set("error", "red"); set("result_lines", "6")
+	set("user", "bold"); set("user_mark", "›")
 	while ((getline line < conf) > 0)
 		if (line !~ /^[ \t]*(#|$)/ && match(line, /^[ \t]*[a-z_]+[ \t]+/)) {
 			name = substr(line, 1, RLENGTH)
@@ -125,6 +126,15 @@ kind == "call" { held[++lines] = $0; next }
 kind == "result" {
 	if (++lines <= text["result_lines"] + 0)
 		say(in_style(paint, "  " cut($0, 160), ""))
+	next
+}
+
+# What the person typed, in a conversation shown again: an empty line, then the mark of the
+# prompt and the text. It is drawn as typed, not as Markdown.
+kind == "user" {
+	if (++lines == 1)
+		say("")
+	say(in_style("user", (lines == 1 ? text["user_mark"] " " : "  ") $0, ""))
 	next
 }
 

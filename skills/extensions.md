@@ -92,14 +92,17 @@ and `git config --global user.email "<email>"`. Never copy them from earlier com
 }
 ```
 
-Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`.
+Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `ModelChange`.
 `matcher` (tool events only) is a tool name, names joined by `|`, or `*`; it is compared
 as text, not as a pattern. The command runs with `sh -c` inside the extension's folder
 and sees `BALAUR_EXT_DIR`. `timeout` is in seconds (default 30, at most 600).
 
 The event arrives as one JSON object on stdin. Every event has `hook_event_name`,
 `balaur_version`, `session_id` and `transcript_path` (both are the path of the session's
-JSONL log) and `cwd`. Tool events add `tool_name`, `tool_input`, `tool_use_id` and
+JSONL log), `cwd`, and the model that answers: `model`, `provider` (the name of its profile),
+`context_tokens` (what the server read for the last request, so how full the context is;
+null until a reply said it, and again after `/new`, `/resume` and a compaction) and
+`context_window` (null when the provider's file gives none). Tool events add `tool_name`, `tool_input`, `tool_use_id` and
 `extension` (`{name, dir}` of the tool's owner, or null for `sh`); `PostToolUse` adds
 `tool_response` (`{content, is_error}`) and also runs for a call that was refused, with
 the refusal as its content; `UserPromptSubmit` adds `prompt`; `SessionStart` adds
@@ -107,6 +110,9 @@ the refusal as its content; `UserPromptSubmit` adds `prompt`; `SessionStart` add
 at every end of a turn, and `reason` says which: `stop` (the model finished), `error` (the
 request failed), `not_sent` (a hook kept the prompt back), or why a reply stopped early
 (`length`, say). So what a `UserPromptSubmit` hook switches on, a `Stop` hook switches off.
+`SessionStart` runs when balaur starts and for each conversation the person comes into
+(`/new`: `startup`; `/resume`: `resume`). `ModelChange` runs when the person changed the
+model with `/model`, with the new `model` and `provider`; it adds nothing else.
 
 Answer by exit code and, optionally, one JSON object on stdout:
 
@@ -119,8 +125,8 @@ Answer by exit code and, optionally, one JSON object on stdout:
     last wins. A call whose input was replaced is never run on "allow": the person is
     shown the new input and asked.
   - `{"hookSpecificOutput": {"additionalContext": "..."}}`: text for the model. From a
-    tool event it is added to that tool's result; from `SessionStart` and `Stop` it is
-    added to the person's next message; from `UserPromptSubmit`, to that message.
+    tool event it is added to that tool's result; from `SessionStart`, `Stop` and
+    `ModelChange` it is added to the person's next message; from `UserPromptSubmit`, to that message.
   - `{"decision": "block", "reason": "..."}`: for PreToolUse the call is refused; for
     UserPromptSubmit the prompt is not sent; for PostToolUse the reason replaces the
     result; for Stop the model keeps working with the reason as its next instruction (at
@@ -154,6 +160,11 @@ copy; its `README.md` has the steps. Write a new one only when a copy can't do i
   reply, one tool call, one result. The piece arrives on stdin as events, one JSON object on
   each line, and stdin ends when the piece ends. balaur waits for `render` to exit before it
   draws anything else. `render` sees `BALAUR_EXT_DIR`.
+- **A conversation shown again.** When balaur starts with a conversation, and after `/resume`,
+  it shows the conversation again in one run of `render`: all its events, then the end of
+  stdin. There each `user`, `call` and `result` event is a whole piece, also when two of a
+  kind follow each other, and each reply is one `text` event that ends its line. Your
+  reasoning is not sent again, and `is_error` is always false: the log does not hold it.
 
 | Event | What it is |
 | --- | --- |
@@ -161,6 +172,7 @@ copy; its `README.md` has the steps. Write a new one only when a copy can't do i
 | `{"type":"text","text":"..."}` | Your reply, piece by piece in the same way |
 | `{"type":"call","name":"sh","text":"..."}` | A tool call that runs without a question: the command of `sh`, or the input of another tool as JSON |
 | `{"type":"result","name":"sh","text":"...","is_error":false}` | What a tool returned, whole |
+| `{"type":"user","text":"..."}` | What the person typed, whole. Only in a conversation shown again: a line typed now is already on the screen |
 
 - **What it may draw.** What `render` prints is shown as it comes. Styles and the 16 colours
   pass (`ESC [ ... m` with 0 to 4, 7, 22 to 24, 27, 30 to 37, 39, 40 to 47, 49, 90 to 97, 100
@@ -169,10 +181,12 @@ copy; its `README.md` has the steps. Write a new one only when a copy can't do i
   whole, and print it. After `render` exits, balaur ends its last line and resets the
   colours.
 - **What it never gets.** A call the person is asked about or that is refused, the question
-  itself, balaur's own notes in `[...]`, and the prompt. balaur draws those. The text in an
+  itself, balaur's own notes in `[...]`, and the prompt. balaur draws those. (A conversation
+  shown again holds every past call: nothing runs there, and nothing is asked.) The text in an
   event has its control characters already made harmless (`?`).
 - **When it fails.** If `render` cannot start, exits with an error, or has not exited 10
-  seconds after its input ended, balaur says so once, draws that piece plainly, and leaves
+  seconds after its input ended, balaur says so once, draws that piece plainly (a conversation
+  shown again: all of it), and leaves
   the renderer out until its folder is taken out and plugged in again (the way to change
   an extension, above). Printing nothing is not a failure: a
   renderer may hide a piece. stderr is dropped.

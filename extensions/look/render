@@ -1,17 +1,19 @@
 #!/bin/sh
-# look: draws balaur's replies, tool calls and results (the renderer contract is in the
-# `extensions` skill). The events come in on stdin, one JSON object on a line. jq turns them
+# look: draws balaur's replies, tool calls and results, and what the person typed when a
+# conversation is shown again (the renderer contract is in the `extensions` skill). The events come in on stdin, one JSON object on a line. jq turns them
 # into plain lines for look.awk, which styles them with the settings in look.conf:
 #   - the pieces of one kind are joined into running text, so awk sees whole lines;
 #   - where the kind changes, a line starting with the byte 01 names the new kind, the tool and
 #     whether its result is an error. No text can hold that byte: balaur makes control
-#     characters harmless before a renderer sees them.
+#     characters harmless before a renderer sees them. A call, a result and what the person
+#     typed each come whole in one event, so each such event starts a piece of its own: in a
+#     conversation shown again, two of a kind can follow each other.
 # Both programs write each line as soon as it is whole, so a reply is drawn while it streams.
 cd "$(dirname "$0")"
 jq --unbuffered -nrj '
 	foreach (inputs, {type: "end"}) as $e ({type: "", open: false};
 		($e.text // "") as $text
-		| ($e.type != .type) as $new
+		| ($e.type != .type or $e.type == "user" or $e.type == "call" or $e.type == "result") as $new
 		| {
 			type: $e.type,
 			open: (if $text != "" then ($text | endswith("\n") | not) elif $new then false else .open end),

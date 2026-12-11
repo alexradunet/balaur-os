@@ -8,20 +8,24 @@
 //!   {"type":"text","text":"..."}       the model's reply, piece by piece as it streams
 //!   {"type":"call","name":"sh","text":"..."}                     a tool call that runs unasked
 //!   {"type":"result","name":"sh","text":"...","is_error":false}  what a tool returned
+//!   {"type":"user","text":"..."}       what the person typed, in a conversation shown again
 //! One reply is one run of the renderer, and so is each call and each result. Its stdin ends
 //! when the piece ends; balaur then waits for it to exit before it draws anything else.
+//! A conversation shown again (as balaur starts, after /resume) is one run for all of it:
+//! each `user`, `call` and `result` event is a whole piece, and each reply is one `text` event.
 //!
 //! Two rules keep the screen the person's. The text in an event has its control characters
 //! made harmless before the renderer sees it, and the renderer's output passes
 //! `console::Styled`: styles and the 16 colours, nothing that moves the cursor. And the
 //! renderer never gets the call the person is asked about, the question, or balaur's own
-//! notes: balaur draws those itself. A renderer that cannot start, exits with an error or
+//! notes: balaur draws those itself. (In a conversation shown again nothing runs and nothing
+//! is asked, so there every past call is the renderer's.) A renderer that cannot start, exits with an error or
 //! does not end makes its piece be drawn plainly (agent.rs decides that).
 //! skills/extensions.md is the contract as an extension's author reads it; keep the two in step.
 
 use crate::console::Styled;
 use crate::ext::Ext;
-use crate::tools::HIDDEN_ENV;
+use crate::tools;
 use nix::sys::signal::{killpg, Signal};
 use nix::unistd::Pid;
 use serde_json::Value;
@@ -57,9 +61,7 @@ impl Stream {
     pub fn start(dir: &Path, mut screen: Box<dyn Write + Send>) -> Option<Stream> {
         let mut cmd = Command::new(dir.join("render"));
         cmd.current_dir(dir).env("BALAUR_EXT_DIR", dir);
-        if let Some(key) = HIDDEN_ENV.get() {
-            cmd.env_remove(key);
-        }
+        tools::without_keys(&mut cmd);
         // Its own process group, so that it and what it started can be stopped together.
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
         let mut child = cmd.spawn().ok()?;

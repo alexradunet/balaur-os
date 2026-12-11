@@ -67,6 +67,9 @@ impl From<Error> for String {
     }
 }
 
+/// How long a server has to list its models.
+const MODELS_PATIENCE: Duration = Duration::from_secs(10);
+
 pub struct Client {
     pub profile: Profile,
     http: ureq::Agent,
@@ -91,12 +94,26 @@ impl Client {
         Client { profile, http, attempts: 5 }
     }
 
-    /// The model names the server lists at `/models`, if it lists any.
+    /// The headers of every request: the profile's own, and the key unless they carry one.
+    fn headers(&self) -> Vec<(&str, String)> {
+        let p = &self.profile;
+        let mut headers: Vec<(&str, String)> = p.headers.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        if let Some(key) = &p.key {
+            if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")) {
+                headers.push(("authorization", format!("Bearer {key}")));
+            }
+        }
+        headers
+    }
+
+    /// The model names the server lists at `/models`, if it lists any. The person waits for
+    /// this at the prompt (/model), so it gets ten seconds in all, not a reply's patience.
     pub fn models(&self) -> Option<Vec<String>> {
         let mut req = self.http.get(format!("{}/models", self.profile.base_url));
-        if let Some(key) = &self.profile.key {
-            req = req.header("authorization", format!("Bearer {key}"));
+        for (name, value) in self.headers() {
+            req = req.header(name, value);
         }
+        let req = req.config().timeout_global(Some(MODELS_PATIENCE)).build();
         let text = req.call().ok()?.into_body().read_to_string().ok()?;
         let list: Value = serde_json::from_str(&text).ok()?;
         let ids: Vec<String> = list["data"].as_array()?.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
@@ -108,12 +125,7 @@ impl Client {
     pub fn send(&self, system: &str, tools: &[Value], history: &[Value], on: &mut dyn FnMut(Event)) -> Result<Reply, Error> {
         let p = &self.profile;
         let body = body(p, system, tools, history).to_string();
-        let mut headers: Vec<(&str, String)> = p.headers.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-        if let Some(key) = &p.key {
-            if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")) {
-                headers.push(("authorization", format!("Bearer {key}")));
-            }
-        }
+        let headers = self.headers();
         let url = format!("{}/chat/completions", p.base_url);
         let mut pause = |secs: f64| sleep(Duration::from_secs_f64(secs));
         let res = post(&self.http, &url, &headers, &body, p.idle_timeout, self.attempts, &mut pause).map_err(|e| match e {

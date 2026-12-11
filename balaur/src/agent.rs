@@ -4,8 +4,9 @@
 use crate::chat::{self, Client, Event};
 use crate::console::{self, clean};
 use crate::ext::{self, Ext};
+use crate::provider;
 use crate::render;
-use crate::session::{tool_calls, tool_message, Session};
+use crate::session::{self, tool_calls, tool_message, Session, SUMMARY_HEAD};
 use crate::tmux::Pane;
 use crate::tools;
 use serde_json::{json, Value};
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
@@ -21,6 +23,10 @@ const RESET: &str = "\x1b[0m";
 /// Logged before a prompt that would otherwise follow a tool result or another prompt (what an
 /// interrupted turn leaves behind): some servers accept a prompt only after the model's turn.
 const INTERRUPTED: &str = "(no reply: the turn was interrupted)";
+
+/// What opens each piece of context added to a prompt after what the person typed: from
+/// hooks, a `$` command, a yolo note. It is the model's to read, and is not shown again.
+const CONTEXT: &str = "\n\n<extension-context>\n";
 
 /// What the model is asked when the history is compacted.
 const COMPACT: &str = "Write a summary of this conversation so far, for yourself: it will replace the \
@@ -109,12 +115,13 @@ impl Agent {
         (self.render_failed.as_ref() != Some(&ext.dir)).then(|| (ext.name.clone(), ext.dir.clone()))
     }
 
-    /// Draws one piece (a tool call, a result) through the renderer. False when there is none
-    /// or it failed: the caller then draws the piece plainly.
-    fn draw(&mut self, event: Value) -> bool {
+    /// Draws whole pieces through one run of the renderer: a tool call, a result, or a
+    /// conversation shown again. False when there is none or it failed: the caller then draws
+    /// them plainly.
+    fn draw(&mut self, events: &[Value]) -> bool {
         let Some((name, dir)) = self.renderer() else { return false };
         let drawn = render::Stream::start(&dir, Box::new(io::stdout())).and_then(|stream| {
-            stream.send(&event);
+            events.iter().for_each(|e| stream.send(e));
             stream.finish(render::PATIENCE)
         });
         match drawn {
@@ -195,17 +202,147 @@ impl Agent {
     /// conversation is dropped; that yolo is on is said again.
     pub fn fresh(&mut self) -> Result<(), String> {
         let kept = self.session.fresh()?;
+        self.changed();
+        self.start();
+        match kept {
+            Some(file) => println!("{DIM}[a new conversation; the one before it is kept in {}]{RESET}", clean(&file.display().to_string())),
+            None => println!("{DIM}[a new conversation]{RESET}"),
+        }
+        Ok(())
+    }
+
+    /// The session holds another conversation now (/new, /resume). What was waiting to go
+    /// with the next message of the one before is dropped, and so is how full its context
+    /// was; that yolo is on is said again, to a model that may not have been told.
+    fn changed(&mut self) {
         self.read = None;
         self.pending.clear();
         if self.yolo_holds() {
             self.pending.push(YOLO_ON.into());
         }
         self.rescan();
-        self.start();
-        match kept {
-            Some(file) => println!("{DIM}[a new conversation; the one before it is kept in {}]{RESET}", clean(&file.display().to_string())),
-            None => println!("{DIM}[a new conversation]{RESET}"),
+    }
+
+    /// For the person, who typed /resume: lists the conversations set aside, the one left last
+    /// first. With a number from that list (`which`), goes back to that conversation: the one
+    /// so far is set aside and kept, the chosen one is shown again, and the SessionStart hooks
+    /// run as for a session that is resumed.
+    pub fn resume(&mut self, which: &str) -> Result<(), String> {
+        let kept = session::kept(&self.session.path);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if which.is_empty() {
+            if kept.is_empty() {
+                println!("{DIM}[no other conversation is kept. /new sets this one aside and starts another]{RESET}");
+                return Ok(());
+            }
+            for (i, k) in kept.iter().take(LISTED).enumerate() {
+                let (first, count) = k.summary();
+                let first = clean(typed(&first)).split_whitespace().collect::<Vec<_>>().join(" ");
+                let began: String = first.chars().take(60).collect();
+                let cut = if first.chars().count() > 60 { " ..." } else { "" };
+                println!("{:>3}  {:>10}  {count:>4} messages  {began}{cut}", i + 1, age(now.saturating_sub(k.stamp)));
+            }
+            if kept.len() > LISTED {
+                println!("{DIM}[and {} older ones, beside {}]{RESET}", kept.len() - LISTED, clean(&self.session.path.display().to_string()));
+            }
+            println!("{DIM}[/resume 1 goes back to the first; the conversation you are in is set aside and kept]{RESET}");
+            return Ok(());
         }
+        let chosen = which.parse::<usize>().ok().and_then(|n| kept.get(n.checked_sub(1)?));
+        let chosen = chosen.ok_or_else(|| format!("there is no conversation {which}; /resume lists them"))?;
+        let left = self.session.resume(&chosen.path)?;
+        self.changed();
+        let back = format!("back in the conversation left {}", age(now.saturating_sub(chosen.stamp)));
+        match left {
+            Some(file) => println!("{DIM}[{back}; the one you were in is kept in {}]{RESET}", clean(&file.display().to_string())),
+            None => println!("{DIM}[{back}]{RESET}"),
+        }
+        self.enter();
+        Ok(())
+    }
+
+    /// For the person, who typed /model: lists what the model can be changed to, or changes
+    /// it to `which`, a number from that list or a name. The list is the saved provider
+    /// profiles (each a server and a model), then the models the server in use lists itself.
+    /// The change lasts until balaur is quit: at the start, the provider files decide.
+    /// Nothing is sent to try the new model: the next message shows whether it answers, and
+    /// the conversation goes on with it (chat::prepare gives each server only what is its own).
+    pub fn model(&mut self, which: &str, config: &str, env: provider::Env) -> Result<(), String> {
+        let saved = provider::profiles(config);
+        let current = self.client.profile.name.clone();
+        let mark = |in_use: bool| if in_use { '*' } else { ' ' };
+        if which.is_empty() {
+            let width = saved.iter().map(|(name, _)| name.chars().count()).max().unwrap_or(0);
+            println!("{DIM}[saved providers]{RESET}");
+            for (i, (name, p)) in saved.iter().enumerate() {
+                let model = clean(p["model"].as_str().unwrap_or("?"));
+                println!("{:>3} {} {:width$}  {model}", i + 1, mark(*name == current), clean(name));
+            }
+            let served = self.client.models().unwrap_or_default();
+            if served.is_empty() {
+                println!("{DIM}[{} lists no models of its own]{RESET}", clean(&current));
+            } else {
+                println!("{DIM}[models that {} lists]{RESET}", clean(&current));
+                for (i, id) in served.iter().take(SERVED).enumerate() {
+                    println!("{:>3} {} {}", saved.len() + i + 1, mark(*id == self.client.profile.model), clean(id));
+                }
+                if served.len() > SERVED {
+                    println!("{DIM}[and {} more: /model NAME takes any of them]{RESET}", served.len() - SERVED);
+                }
+            }
+            let p = &self.client.profile;
+            println!("{DIM}[in use: {} via {}. /model N or /model NAME changes it, until balaur is quit]{RESET}", clean(&p.model), clean(&p.name));
+            return Ok(());
+        }
+        // A saved provider, by its number or its name: no server is asked.
+        let number = which.parse::<usize>().ok();
+        let numbered = number.and_then(|n| n.checked_sub(1)).filter(|i| *i < saved.len());
+        if let Some(i) = numbered.or_else(|| saved.iter().position(|(name, _)| name == which)) {
+            return self.use_profile(&saved[i].0, config, env);
+        }
+        let served = self.client.models().unwrap_or_default();
+        let numbered = number.and_then(|n| n.checked_sub(saved.len() + 1)).filter(|i| *i < SERVED).and_then(|i| served.get(i));
+        let Some(id) = numbered.or_else(|| served.iter().find(|id| *id == which)).cloned() else {
+            let lists = if served.is_empty() { " (the server in use lists no models: another model of it needs a provider file)" } else { "" };
+            return Err(format!("there is no provider or model {which}; /model lists them{lists}"));
+        };
+        // The model the provider's file names comes with the file's other settings.
+        if saved.iter().any(|(name, p)| *name == current && p["model"] == id.as_str()) {
+            return self.use_profile(&current, config, env);
+        }
+        let p = &mut self.client.profile;
+        p.model = id;
+        p.context_window = None;
+        println!("{DIM}[the model is now {} via {}, until balaur is quit. Its context window is not known,", clean(&p.model), clean(&p.name));
+        println!(" so nothing is compacted by itself: /compact does it]{RESET}");
+        self.model_changed();
+        Ok(())
+    }
+
+    /// Tells the ModelChange hooks that another model answers from now on: what shows the
+    /// model (a status row) is right before the next message, not after it.
+    fn model_changed(&mut self) {
+        let payload = self.payload("ModelChange", json!({}));
+        let o = ext::run_hooks(&self.exts, "ModelChange", None, &payload);
+        self.pending.extend(o.context);
+    }
+
+    /// Changes to the saved provider `name`, as its file describes it. BALAUR_MODEL and
+    /// BALAUR_BASE_URL do not reach it: they were for the provider balaur started with. A
+    /// file that cannot be used is an error, and the model stays what it was.
+    fn use_profile(&mut self, name: &str, config: &str, env: provider::Env) -> Result<(), String> {
+        let file_only = |k: &str| if matches!(k, "BALAUR_MODEL" | "BALAUR_BASE_URL") { None } else { env(k) };
+        let profile = provider::profile(name, config, &file_only)?;
+        if let Some(key) = &profile.key_env {
+            tools::hide_env(key);
+        }
+        // A new client: how long a server may stay silent is built into it.
+        let attempts = self.client.attempts;
+        self.client = Client::new(profile);
+        self.client.attempts = attempts;
+        let p = &self.client.profile;
+        println!("{DIM}[the model is now {} via {}, until balaur is quit]{RESET}", clean(&p.model), clean(&p.name));
+        self.model_changed();
         Ok(())
     }
 
@@ -268,6 +405,33 @@ impl Agent {
         self.pending.extend(run_for_person(command, &self.cwd, on_terminal));
     }
 
+    /// Shows the session's conversation again, as it was read: what the person typed, what the
+    /// model answered, each tool call and its result. A compacted conversation is shown from
+    /// its summary on. The renderer draws all of it in one run; without one, or when it fails,
+    /// balaur draws it plainly.
+    pub fn replay(&mut self) {
+        let messages = &self.session.messages;
+        let compacted = messages.first().is_some_and(|m| chat::text(m).starts_with(SUMMARY_HEAD));
+        if compacted {
+            let log = clean(&self.session.path.display().to_string());
+            println!("{DIM}[earlier messages were compacted into a summary; the whole log is in {log}]{RESET}");
+        }
+        // The summary and the short answer to it stand for the history: they are not shown.
+        let events = pieces(&messages[if compacted { 2.min(messages.len()) } else { 0 }..]);
+        if !events.is_empty() && !self.draw(&events) {
+            events.iter().for_each(plain);
+        }
+    }
+
+    /// Comes into the session's conversation, when balaur starts and after /resume: shows it
+    /// again, runs the SessionStart hooks, and says when its last turn was interrupted.
+    pub fn enter(&mut self) {
+        self.replay();
+        if self.start() {
+            println!("[the last turn was interrupted before the model answered; your next message continues from there]");
+        }
+    }
+
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-turn: its last
     /// message is a prompt or a tool result the model never answered. balaur does not go on by
     /// itself (the person may have stopped it on purpose); the next prompt picks it up.
@@ -307,7 +471,7 @@ impl Agent {
         }
         let mut content = text.to_string();
         for c in self.pending.drain(..).chain(context) {
-            content.push_str(&format!("\n\n<extension-context>\n{c}\n</extension-context>"));
+            content.push_str(&format!("{CONTEXT}{c}\n</extension-context>"));
         }
         if self.session.messages.last().is_some_and(|m| m["role"] != "assistant") {
             self.session.push(json!({"role": "assistant", "content": INTERRUPTED}))?;
@@ -415,8 +579,9 @@ impl Agent {
             let decision = settle(decision, yolo, pre.updated_input.is_some());
             // A call the person is asked about, or one that is refused, is drawn by balaur
             // itself, never by a renderer: what the person approves is what runs.
-            if decision != "allow" || !self.draw(json!({"type": "call", "name": name, "text": call_text(name, &input)})) {
-                show_call(name, &input, decision == "ask");
+            let shown = call_text(name, &input);
+            if decision != "allow" || !self.draw(&[json!({"type": "call", "name": name, "text": shown})]) {
+                show_call(name, &shown, decision == "ask");
             }
             let allowed = match decision {
                 "allow" => true,
@@ -448,7 +613,7 @@ impl Agent {
             for c in pre.context.into_iter().chain(post.context) {
                 text.push_str(&format!("\n<extension-context>\n{c}\n</extension-context>"));
             }
-            if !self.draw(json!({"type": "result", "name": name, "text": clean(&text), "is_error": is_error})) {
+            if !self.draw(&[json!({"type": "result", "name": name, "text": clean(&text), "is_error": is_error})]) {
                 preview(&text);
             }
             self.session.push(tool_message(id, &text))?;
@@ -474,13 +639,22 @@ impl Agent {
         self.read = Some(read);
     }
 
+    /// What every hook is told, and `extra` for its event. `context_tokens` is what the
+    /// server read for the last request, so how full the context is; null until a reply said
+    /// it, and again after /new, /resume and a compaction. `context_window` is null when the
+    /// provider's file does not give one.
     fn payload(&self, event: &str, extra: Value) -> Value {
+        let profile = &self.client.profile;
         let mut p = json!({
             "hook_event_name": event,
             "balaur_version": env!("CARGO_PKG_VERSION"),
             "session_id": self.session.path,
             "transcript_path": self.session.path,
             "cwd": self.cwd,
+            "model": profile.model,
+            "provider": profile.name,
+            "context_tokens": self.read,
+            "context_window": profile.context_window,
         });
         if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
             p.extend(e.clone());
@@ -694,8 +868,7 @@ fn show(e: Event, thinking: &mut bool) {
 /// Shows a tool call before it runs. One short line is shown as it is. A call the person is
 /// about to be asked about, and any call of several lines, is shown whole: what the person
 /// approves has to be everything that runs, not its first line.
-fn show_call(name: &str, input: &Value, asking: bool) {
-    let text = call_text(name, input);
+fn show_call(name: &str, text: &str, asking: bool) {
     if asking || text.lines().count() > 1 {
         println!("{CYAN}▸ {name}{RESET}");
         for line in text.lines() {
@@ -711,6 +884,80 @@ fn show_call(name: &str, input: &Value, asking: bool) {
 /// A tool call as text: the command of `sh`, the input of any other tool.
 fn call_text(name: &str, input: &Value) -> String {
     clean(&if name == "sh" { input["command"].as_str().unwrap_or("").to_string() } else { input.to_string() })
+}
+
+/// A conversation as the events that show it again, each a whole piece. What the person typed
+/// is a `user` event, without the context that was added to it for the model. A reply is its
+/// text, without the reasoning. A tool's result follows its call, which is found by its id in
+/// the reply before it: here every call is shown, also one the person was asked about, since
+/// nothing runs and nothing is asked. The log does not say whether a result was an error.
+fn pieces(messages: &[Value]) -> Vec<Value> {
+    let mut events = Vec::new();
+    let mut calls: Vec<&Value> = Vec::new();
+    for m in messages {
+        match m["role"].as_str() {
+            Some("user") => events.push(json!({"type": "user", "text": clean(typed(&chat::text(m)))})),
+            Some("assistant") => {
+                let text = clean(chat::text(m).trim_end());
+                if !text.is_empty() {
+                    events.push(json!({"type": "text", "text": text + "\n"}));
+                }
+                calls = tool_calls(m).collect();
+            }
+            Some("tool") => {
+                let call = calls.iter().find(|c| c["id"] == m["tool_call_id"]).map(|c| &c["function"]);
+                let name = call.and_then(|f| f["name"].as_str()).unwrap_or("");
+                if let Some(raw) = call.map(|f| f["arguments"].as_str().unwrap_or("")) {
+                    let text = match serde_json::from_str::<Value>(raw) {
+                        Ok(input) if input.is_object() => call_text(name, &input),
+                        _ => clean(raw),
+                    };
+                    events.push(json!({"type": "call", "name": name, "text": text}));
+                }
+                events.push(json!({"type": "result", "name": name, "text": clean(&chat::text(m)), "is_error": false}));
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
+/// How many of the models a server lists /model shows and numbers.
+const SERVED: usize = 40;
+
+/// How many conversations /resume lists.
+const LISTED: usize = 20;
+
+/// How long ago, in words short enough for a list: "40 s ago", "5 min ago", "3 h ago", "12 d ago".
+fn age(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds} s ago"),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86_400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} d ago", seconds / 86_400),
+    }
+}
+
+/// What the person typed, from a prompt as it is logged: the context after it is left out.
+fn typed(content: &str) -> &str {
+    content.find(CONTEXT).map_or(content, |end| &content[..end])
+}
+
+/// Draws one event of a conversation shown again, without a renderer. What the person typed
+/// is bold and starts with the mark of the prompt it was typed at.
+fn plain(event: &Value) {
+    let field = |k: &str| event[k].as_str().unwrap_or("");
+    match field("type") {
+        "user" => {
+            println!();
+            for (i, line) in field("text").lines().enumerate() {
+                println!("{BOLD}{}{line}{RESET}", if i == 0 { "› " } else { "  " });
+            }
+        }
+        "call" => show_call(field("name"), field("text"), false),
+        "result" => preview(field("text")),
+        _ => println!("{}", field("text").trim_end()),
+    }
 }
 
 fn preview(text: &str) {
@@ -737,7 +984,7 @@ fn ask(why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::fake::{call, chunk, server};
+    use crate::chat::fake::{answering, call, chunk, server, Answer};
     use crate::provider::test_profile;
     use std::sync::{Arc, Mutex};
 
@@ -1023,6 +1270,173 @@ mod tests {
     }
 
     #[test]
+    fn resume_goes_back_to_a_conversation_and_tells_the_hooks() {
+        let replies = ["one", "two", "three"].map(|t| chunk(json!({"content": t}), "stop")).to_vec();
+        let (url, requests) = server(replies);
+        let (mut agent, base) = agent("resume", url, "true");
+        hooks(&base, &format!("{{{}}}", hook("SessionStart", "jq -r .source >> started")));
+        agent.resume("").unwrap();
+        assert!(agent.resume("1").is_err_and(|e| e.contains("no conversation 1")), "nothing is kept yet");
+        agent.user("the old talk").unwrap();
+        agent.fresh().unwrap();
+        agent.user("the new talk").unwrap();
+        agent.yolo = true;
+        agent.shell("echo left over");
+        for wrong in ["0", "2", "-1", "one", "1 2"] {
+            assert!(agent.resume(wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(said(&agent), ["user: the new talk", "assistant: two"]);
+
+        agent.resume("").unwrap();
+        agent.resume("1").unwrap();
+        assert_eq!(said(&agent), ["user: the old talk", "assistant: one"]);
+        agent.user("and on").unwrap();
+        let requests = requests.join().unwrap();
+        let sent = requests[2]["messages"].as_array().unwrap();
+        assert_eq!(sent.len(), 4, "the system prompt, the old talk, its answer, the new message");
+        assert_eq!(sent[1]["content"], "the old talk");
+        // What waited for the next message of the conversation that was left is dropped; that
+        // yolo is on is said again, and the hooks were told that a conversation is resumed.
+        let last = content(&sent[3]);
+        assert!(last.starts_with("and on") && last.contains(YOLO_ON) && !last.contains("left over"), "{last}");
+        assert_eq!(std::fs::read_to_string(base.join("ext/gate/started")).unwrap(), "startup\nresume\n");
+        // The conversation that was left is the first of the list now.
+        let kept = session::kept(&agent.session.path);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].summary(), ("the new talk".to_string(), 2));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A config folder for /model, with the provider files `files` (name, JSON).
+    fn providers(base: &Path, files: &[(&str, Value)]) -> String {
+        let dir = base.join("config/providers");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, p) in files {
+            std::fs::write(dir.join(format!("{name}.json")), p.to_string()).unwrap();
+        }
+        base.join("config").to_string_lossy().into_owned()
+    }
+
+    /// What a server answers at /models.
+    fn lists(ids: &[&str]) -> Answer {
+        let data: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+        Answer(200, "", json!({"data": data}).to_string())
+    }
+
+    #[test]
+    fn model_switches_to_a_served_model_or_a_saved_profile() {
+        let said = |text: &str| Answer(200, "", chunk(json!({"content": text}), "stop"));
+        let (url, requests) = answering(vec![lists(&["m", "big"]), lists(&["m", "big"]), said("one"), lists(&["m", "big"]), said("two")]);
+        let (mut agent, base) = agent("model", url.clone(), "true");
+        let config = providers(
+            &base,
+            &[
+                ("test", json!({"base_url": url, "model": "m", "context_window": 1000})),
+                ("other", json!({"base_url": url, "model": "m2", "idle_timeout": 7, "key_env": "BALAUR_TEST_OTHER_KEY", "headers": {"x-team": "a"}})),
+            ],
+        );
+        agent.client.profile.context_window = Some(1000);
+        // What the environment said for the provider balaur started with is not for another.
+        let env = |k: &str| (k == "BALAUR_MODEL").then(|| "from-the-environment".to_string());
+        let now = |agent: &Agent| {
+            let p = &agent.client.profile;
+            (p.name.clone(), p.model.clone(), p.context_window)
+        };
+        let t = |name: &str, model: &str, window: Option<u64>| (name.to_string(), model.to_string(), window);
+
+        agent.model("", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "m", Some(1000)), "listing changes nothing");
+        // The list: 1 other, 2 test (the saved ones, by name), then 3 m, 4 big (the server's).
+        agent.model("4", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "big", None), "a model the server lists: only the name changes, and its window is not known");
+        agent.user("hi").unwrap();
+        // Back to the model the provider's file names: its settings come back with it.
+        agent.model("m", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "m", Some(1000)));
+        // A saved provider, by name: no server is asked, and the file decides, not the environment.
+        agent.model("other", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("other", "m2", None));
+        assert_eq!((agent.client.profile.idle_timeout, agent.client.attempts), (7, 1));
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg("echo \"[${BALAUR_TEST_OTHER_KEY:-none}]\"").env("BALAUR_TEST_OTHER_KEY", "secret");
+        assert_eq!(tools::run(cmd, "", Duration::from_secs(5)).stdout, "[none]\n", "its key variable is hidden from commands");
+        agent.user("again").unwrap();
+        // By number too.
+        agent.model("2", &config, &env).unwrap();
+        assert_eq!(now(&agent), t("test", "m", Some(1000)));
+
+        let requests = requests.join().unwrap();
+        let models: Vec<&Value> = requests.iter().filter(|r| !r.is_null()).map(|r| &r["model"]).collect();
+        assert_eq!(models, ["big", "m2"], "each message went to the model in use");
+        // The conversation went on across the change.
+        assert_eq!(requests[4]["messages"].as_array().unwrap().len(), 4);
+        assert_eq!(agent.session.origins[3], Some(json!({"provider": "other", "model": "m2"})));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hooks_are_told_the_model_and_the_context_use() {
+        let counted = format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "one"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 500, "completion_tokens": 3}}));
+        let (url, requests) = answering(vec![Answer(200, "", counted), lists(&["m", "big"])]);
+        let (mut agent, base) = agent("told", url.clone(), "true");
+        let config = providers(&base, &[("test", json!({"base_url": url, "model": "m", "context_window": 1000}))]);
+        agent.client.profile.context_window = Some(1000);
+        let tell = "jq -c '[.hook_event_name, .model, .provider, .context_tokens, .context_window]' >> told";
+        let events = ["SessionStart", "UserPromptSubmit", "Stop", "ModelChange"].map(|e| hook(e, tell)).join(",");
+        hooks(&base, &format!("{{{events}}}"));
+        agent.rescan();
+        agent.start();
+        agent.user("hi").unwrap();
+        agent.model("big", &config, &|_| None).unwrap();
+        agent.model("test", &config, &|_| None).unwrap();
+        agent.fresh().unwrap();
+        requests.join().unwrap();
+        let told = std::fs::read_to_string(base.join("ext/gate/told")).unwrap();
+        let want = [
+            r#"["SessionStart","m","test",null,1000]"#,
+            r#"["UserPromptSubmit","m","test",null,1000]"#,
+            // What the reply said the server read: half of the window.
+            r#"["Stop","m","test",500,1000]"#,
+            // A model from the server's list has no window that is known.
+            r#"["ModelChange","big","test",500,null]"#,
+            r#"["ModelChange","m","test",500,1000]"#,
+            // A new conversation has read nothing yet.
+            r#"["SessionStart","m","test",null,1000]"#,
+        ];
+        assert_eq!(told.lines().collect::<Vec<_>>(), want);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_model_that_does_not_exist_changes_nothing() {
+        let nothing = || Answer(404, "", "no such page".to_string());
+        let (url, requests) = answering(vec![lists(&["m", "big"]), lists(&["m", "big"]), lists(&["m", "big"]), nothing(), nothing()]);
+        let (mut agent, base) = agent("model-wrong", url.clone(), "true");
+        let config = providers(&base, &[("test", json!({"base_url": url, "model": "m"})), ("broken", json!({"model": "m3"}))]);
+        let env = |_: &str| None;
+        // The list is 1 broken, 2 test, 3 m, 4 big.
+        for wrong in ["5", "0", "nope", "-1"] {
+            let e = agent.model(wrong, &config, &env).unwrap_err();
+            assert!(e.contains(&format!("no provider or model {wrong}")), "{e}");
+        }
+        // Each of the four asked the server, and the last found one that lists nothing; so
+        // does the list itself, which then shows the saved providers alone.
+        agent.model("", &config, &env).unwrap();
+        // A provider file that cannot be used says what it lacks.
+        assert!(agent.model("broken", &config, &env).is_err_and(|e| e.contains("base_url")));
+        assert!(agent.model("1", &config, &env).is_err_and(|e| e.contains("base_url")));
+        assert_eq!((agent.client.profile.name.as_str(), agent.client.profile.model.as_str()), ("test", "m"));
+        assert_eq!(requests.join().unwrap().len(), 5);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn how_long_ago_is_said_in_one_unit() {
+        let said = [0, 59, 60, 3599, 3600, 86_399, 86_400, 4_000_000].map(age);
+        assert_eq!(said, ["0 s ago", "59 s ago", "1 min ago", "59 min ago", "1 h ago", "23 h ago", "1 d ago", "46 d ago"]);
+    }
+
+    #[test]
     fn compacting_sends_the_history_once_and_keeps_only_a_whole_summary() {
         let (url, requests) = server(vec![
             chunk(json!({"content": "hi"}), "stop"),
@@ -1134,6 +1548,91 @@ mod tests {
         assert!(agent.render_failed.is_none());
         // The history holds what the model wrote, not what was drawn.
         assert_eq!(content(&agent.session.messages[1]), "I will \u{1b}[2Klook");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_conversation_is_shown_again_as_it_was_read() {
+        let two_calls = json!({"role": "assistant", "content": "I look.\n\n", "reasoning_content": "hm", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "sh", "arguments": "{\"command\":\"ls\"}"}},
+            {"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"a\"}"}},
+            {"id": "c3", "type": "function", "function": {"name": "sh", "arguments": "{\"comm"}}]});
+        let log = [
+            json!({"role": "user", "content": format!("list\nthe files{CONTEXT}from a hook\n</extension-context>{CONTEXT}more\n</extension-context>")}),
+            two_calls,
+            tool_message(&json!("c1"), "a b\n"),
+            tool_message(&json!("c2"), "in \u{1b}[2Ka"),
+            tool_message(&json!("c3"), "not run: the arguments are not a JSON object"),
+            tool_message(&json!("gone"), "a result whose call is not in the reply"),
+            json!({"role": "assistant", "content": [{"type": "text", "text": "Two files."}, {"type": "other"}]}),
+            json!({"role": "assistant", "content": ""}),
+            json!({"role": "user", "content": "thanks"}),
+            json!({"role": "assistant", "content": INTERRUPTED}),
+        ];
+        let e = |kind: &str, text: &str| json!({"type": kind, "text": text});
+        let c = |name: &str, text: &str| json!({"type": "call", "name": name, "text": text});
+        let r = |name: &str, text: &str| json!({"type": "result", "name": name, "text": text, "is_error": false});
+        let want = vec![
+            // What was added for the model is not what the person typed.
+            e("user", "list\nthe files"),
+            // The reply's text ends its line; its reasoning is not shown again.
+            e("text", "I look.\n"),
+            c("sh", "ls"),
+            r("sh", "a b\n"),
+            c("read", r#"{"path":"a"}"#),
+            r("read", "in ?[2Ka"),
+            c("sh", "{\"comm"),
+            r("sh", "not run: the arguments are not a JSON object"),
+            r("", "a result whose call is not in the reply"),
+            e("text", "Two files.\n"),
+            e("user", "thanks"),
+            e("text", &format!("{INTERRUPTED}\n")),
+        ];
+        assert_eq!(pieces(&log), want);
+        assert_eq!(typed("a < b\n<extension-context>"), "a < b\n<extension-context>", "only a whole opening cuts");
+    }
+
+    #[test]
+    fn a_replay_is_one_run_of_the_renderer() {
+        // An empty conversation starts no renderer.
+        let (mut empty, other) = agent("replay-empty", String::new(), ALLOW);
+        let look = renderer(&mut empty, &other, "echo run >> runs");
+        empty.rescan();
+        empty.replay();
+        assert!(!look.join("runs").exists());
+        drop(empty);
+        let _ = std::fs::remove_dir_all(other);
+
+        let (url, requests) = server(vec![chunk(json!({"content": "four"}), "stop")]);
+        let (mut agent, base) = agent("replay", url, ALLOW);
+        agent.session.push(json!({"role": "user", "content": "old question"})).unwrap();
+        agent.session.push(json!({"role": "assistant", "content": "old answer"})).unwrap();
+        agent.session.compact("what was said before").unwrap();
+        agent.session.push(json!({"role": "user", "content": format!("two and two?{CONTEXT}yolo\n</extension-context>")})).unwrap();
+        let reply = json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "sh", "arguments": "{\"command\":\"expr 2 + 2\"}"}}]});
+        agent.session.push(reply).unwrap();
+        agent.session.push(tool_message(&json!("c1"), "4\n")).unwrap();
+
+        let look = renderer(&mut agent, &base, "echo run >> runs; cat >> seen");
+        agent.rescan();
+        agent.replay();
+        let t = |kind: &str, name: &str, text: &str| (kind.to_string(), name.to_string(), text.to_string());
+        // The summary that stands for the compacted history is not the person's message.
+        assert_eq!(seen(&look), [t("user", "", "two and two?"), t("call", "sh", "expr 2 + 2"), t("result", "sh", "4\n")]);
+        assert_eq!(std::fs::read_to_string(look.join("runs")).unwrap(), "run\n", "the whole conversation is one run");
+        assert!(agent.render_failed.is_none());
+
+        // Coming in shows it again, and the turn that was cut is picked up by the next message.
+        agent.enter();
+        assert_eq!(std::fs::read_to_string(look.join("runs")).unwrap(), "run\nrun\n");
+        agent.user("and?").unwrap();
+        let requests = requests.join().unwrap();
+        assert_eq!(requests[0]["messages"].as_array().unwrap().len(), 8, "system, summary pair, prompt, call, result, the turn that was cut, prompt");
+
+        // A renderer that fails on a replay is left out like one that fails on a reply.
+        script(&look.join("render"), "cat > /dev/null; exit 1");
+        agent.replay();
+        assert!(agent.render_failed.is_some());
         let _ = std::fs::remove_dir_all(base);
     }
 
