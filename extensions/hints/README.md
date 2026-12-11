@@ -2,10 +2,10 @@
 
 ## What
 
-Four things in tmux, where the head balaur runs (the session `balaur`):
+Five things in tmux, where the head balaur runs (the session `balaur`):
 
 - A second status row with the keys to know, which follows tmux's state as a key bar
-  does. Most of the time it shows balaur's `/new`, `/compact`, `/yolo`, `$ cmd`, `$` alone
+  does. Most of the time it shows balaur's `/new`, `/resume`, `/model`, `/compact`, `/yolo`, `$ cmd`, `$` alone
   for a shell and Ctrl+D, which leaves, and tmux's scroll and Ctrl+B then Q, which quits
   balaur. Those two keys belong to the `head` extension; this row only names them. After
   Ctrl+B it shows the keys that can come next (new window, windows, sessions, balaur,
@@ -19,8 +19,17 @@ Four things in tmux, where the head balaur runs (the session `balaur`):
   removes it. The status row redraws once a second (`status-interval 1`), and the frame
   is the current second modulo 4. Each pane has its own mark, so a sub-agent in its own
   session shows its own spinner.
-
-- The other sessions, at the right of tmux's own first row, before the clock:
+- The model that answers and how full its context is, at the right of tmux's own first
+  row: `qwen3 @ home 31%`, the model, the name of its provider profile, and the share of
+  the context window the last request filled. The hooks (`SessionStart`, `UserPromptSubmit`,
+  `Stop`, `ModelChange`) hand `./state` the event, and it notes both on balaur's pane, in
+  the options `@balaur_model` and `@balaur_ctx`. So the row is right when balaur starts,
+  after each turn, after `/model`, and after `/new` and `/resume`. The percentage shows
+  only when the provider's file gives a `context_window` and a reply has said what the
+  server read; after `/compact` it is the old one until the next turn ends. Of a model's
+  name only letters, digits and `. _ : / @ -` are shown, 48 characters at most: a server
+  names its models, and tmux would read `#[...]` in a name as a style.
+- The other sessions, after that and before the clock:
   `sessions: build sub1`. They are the agent's jobs and sub-agents. The format loops over
   the sessions (`#{S:...}`) and leaves out the one you are looking at; a session whose
   balaur is working is yellow (the same `@balaur_busy` mark). Ctrl+B then S goes to one.
@@ -36,14 +45,15 @@ branch of `#{?...}`.
 
     ./check
 
-It starts a throwaway tmux server, marks a pane busy and idle, loads and unloads
+It starts a throwaway tmux server, marks a pane busy and idle, notes a model on it (with
+and without a percentage, and with a name that tries to bring a style), loads and unloads
 `tmux.conf`, and checks the row in scroll mode (emacs and vi keys) and in a window list,
 that a second session is listed, and that Ctrl+B then B is bound. It prints `ok`. Pressing
 keys after Ctrl+B needs an attached client, so the check can't test that.
 
 ## Needs
 
-- tmux (in the base).
+- tmux and `jq` (in the base).
 - A `source-file` line in `~/.tmux.conf` that loads this `tmux.conf` when a tmux server
   starts. The installer writes one for the shipped extensions
   (`/usr/local/share/balaur/extensions/*/tmux.conf`) and one for yours
@@ -55,5 +65,6 @@ keys after Ctrl+B needs an attached client, so the check can't test that.
    tmux's defaults, and Ctrl+B then B is unbound.
 2. For the shipped copy: delete the folder from `extensions/` in the repository and run
    `doas balaur-ship`. For your own copy: `mv` it to `~/.balaur/extensions.off/`.
-3. A pane that was busy when the hooks went away keeps its mark until it ends, or until
-   `tmux set-option -pu -t <pane> @balaur_busy`.
+3. A pane keeps what the hooks noted on it until it ends: `@balaur_model`, `@balaur_ctx`,
+   and `@balaur_busy` if it was busy when the hooks went away. Nothing shows them once the
+   rows are gone; `tmux set-option -pu -t <pane> @balaur_model` removes one.

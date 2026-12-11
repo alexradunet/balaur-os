@@ -1,5 +1,6 @@
 #!/bin/sh
-# Exits 0 when the hook marks a pane busy and idle, tmux.conf loads and unloads, the row
+# Exits 0 when the hook marks a pane busy and idle and notes the model and how full its
+# context is, tmux.conf loads and unloads, the first row shows that model, the second row
 # shows the scroll keys in copy mode and the list keys in a window list, another session is
 # listed in the first row, and C-b b is bound. Pressing keys after C-b needs an attached
 # client, so this file can't test that (SOURCES.md has the trials).
@@ -17,8 +18,31 @@ echo '{}' | ./state
 [ -z "$(tmux show-options -pv -t "$pane" @balaur_busy 2>/dev/null)" ]
 tmux source-file tmux.conf
 [ "$(tmux show-options -gv status)" = 2 ]
+# The model and how full its context is, at the right of the first row. The hook says
+# nothing: what it printed at SessionStart would go to the model.
+right() { tmux display-message -p -t check "$(tmux show-options -gv status-right)"; }
+! right | grep -q '@'
+said=$(echo '{"model":"m1","provider":"home","context_tokens":500,"context_window":1000}' | ./state busy 2>&1)
+[ -z "$said" ]
+[ "$(tmux show-options -pv -t "$pane" @balaur_busy)" = 1 ]
+right | grep -q '^#\[bold\]m1 @ home 50%#\[nobold\]  '
+# No window known, or nothing read yet: the model alone.
+echo '{"model":"m1","provider":"home","context_tokens":500,"context_window":null}' | ./state
+right | grep -q '^#\[bold\]m1 @ home#\[nobold\]  '
+echo '{"model":"m1","provider":"home","context_tokens":null,"context_window":1000}' | ./state
+right | grep -q '^#\[bold\]m1 @ home#\[nobold\]  '
+# A server names its models: a name cannot bring a tmux style or a format into the row,
+# and a long one is cut.
+echo '{"model":"#[fg=red]x#{pane_id}#(date)","provider":"h"}' | ./state
+[ "$(tmux show-options -pv -t "$pane" @balaur_model)" = 'fgredxpane_iddate @ h' ]
+echo "{\"model\":\"$(head -c 100 /dev/zero | tr '\000' m)\",\"provider\":\"h\"}" | ./state
+[ "$(tmux show-options -pv -t "$pane" @balaur_model | wc -c)" -eq 49 ]
+# An event that names no model (an older balaur) shows none.
+echo '{}' | ./state
+! right | grep -q '@'
+[ -z "$(tmux show-options -pv -t "$pane" @balaur_model 2>/dev/null)" ]
 row() { tmux display-message -p -t check "$(tmux show-options -gv 'status-format[1]')"; }
-row | grep -q 'C-d leave .*C-b Q quit balaur .*press C-b for more'
+row | grep -q '/new  /resume  /model .*C-d leave .*C-b Q quit balaur .*press C-b for more'
 tmux copy-mode -t check
 row | grep -q 'SCROLL .*M-w copy'
 tmux set-option -g mode-keys vi

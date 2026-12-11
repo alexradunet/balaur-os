@@ -1,6 +1,8 @@
 {
   "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "./state", "timeout": 5 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "./state busy", "timeout": 5 }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "./state", "timeout": 5 }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "./state", "timeout": 5 }] }],
+    "ModelChange": [{ "hooks": [{ "type": "command", "command": "./state", "timeout": 5 }] }]
   }
 }
