@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "git", "hooks": [{ "type": "command", "command": "./ask", "timeout": 10 }] }
+    ]
+  }
+}

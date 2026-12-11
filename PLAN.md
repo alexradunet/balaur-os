@@ -118,7 +118,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | Console | The chat | Line input on the kernel console (inside tmux) or over SSH; text from the model and from commands is printed with control characters made harmless. The core renders no Markdown; a renderer does | Built |
 | Renderer | An extension draws the chat | An extension's executable `render` gets each reply, each unasked tool call and each result as JSON lines, and what it prints is shown with styles and the 16 colours let through and every other escape code made harmless, so it cannot move the cursor. The question, the call it is about and balaur's notes stay the core's. A renderer that fails is said once and the piece is drawn plainly | Built |
 | `look` | Markdown, colours and marks in the chat | The shipped renderer, in shell, jq and awk: headings, bold, code, lists and quotes are styled line by line; a table stays as typed. Settings in `look.conf`; a copy under another name in `~/.balaur/extensions` draws in its place | Built |
-| `git` | Pushes a branch and hands the person the pull request to open, then fast-forwards `main` after the merge | A shipped extension in shell and jq, with no provider in the code: `key` makes the ssh key and, once the host greets it, points origin at the ssh form; `propose` pushes the current branch and prints the branch names, the repository's page and the title and body for the request the person opens by hand on whatever git host carries the repository; `sync` fast-forwards `main` and prunes. No token, no app: the tool cannot open, read or merge a pull request, and what the person merges is what the installer clones | Built |
+| `git` | Sends a change of the repository out: a pull request the person opens, or a push straight to `main`, as they choose each time | A shipped extension in shell and jq, with no provider in the code. `propose` pushes the branch and prints the host's answer, the page and the title and body for the request the person opens by hand; it never pushes `main`. `direct` pushes the commits to `main`, never forced, and the extension's hook asks the person about that call every time. `sync` fast-forwards `main`. `key` makes the ssh key, leaves the host's own key for the person to vouch for, and points origin at ssh once the host lets the key in. No token, no app: it cannot open, read or merge a pull request. It needs openssh's client, which an install without SSH lacks: `key` says what to add | Built |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill; the core's only tmux code reads back what a `$` command printed (`tmux.rs`) | Built |
 | Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), and `tmux wait-for` tells the parent it is done. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
 
@@ -193,14 +193,17 @@ its source does and its documentation does not promise. We don't build our own I
 
 ### The change loop for the repository itself
 
-**Decision:** a change reaches `main` only by a pull request the person merges. The installer
-clones this repository, so the merged state is what every install gets. Inside Balaur OS
-the `git` extension pushes the branch and hands over the repository's page and the words;
-the person opens and merges the request on the host's page, `git sync` fast-forwards
-`main`, then `doas balaur-ship` installs extensions and skills. No token and no app opens,
-reads or merges a pull request, and that is the gate. The person's key can push `main`
-directly: branch protection on the host (require a pull request), which is theirs to turn
-on, is what makes the loop hold.
+**Decision:** the person chooses, for each change, how it reaches `main`: a pull request
+they open and merge on the host's page, or a push straight to `main`. balaur asks which, in
+words, before it sends a change (the `git` extension's prompt), and the extension's hook
+asks again about every `direct` call. Either way the tool's `sync` then fast-forwards
+`main`, and `doas balaur-ship` installs extensions and skills. The installer clones this
+repository, so what is on `main` is what every install gets. The loop above is how a change
+to the core is made and tried on the device; this one is how any change leaves it. The
+question and the hook are not a boundary: `sh` can run `git push` with the same key. What
+holds is a rule on the host, which is the person's to set. On GitHub, where this
+repository is, a ruleset requires a pull request for `main` (SOURCES.md), so a direct push
+is refused there today.
 
 ### Guardrails
 

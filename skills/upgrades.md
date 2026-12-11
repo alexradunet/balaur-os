@@ -90,3 +90,8 @@ under stays the reviewed one until the person installs the new one with
 `doas balaur-ship`. Before they do, show them what changed:
 `diff -r ~/balaur-os/extensions /usr/local/share/balaur/extensions`, and run
 `~/balaur-os/extensions/permission-gate/test` if the gate is among the changes.
+
+A change of your own to `~/balaur-os` goes the other way, through the `git` tool. Ask the
+person whether it goes as a pull request (`propose`) or straight to `main` (`direct`).
+After their merge, or the push, the tool's `sync` does the fetch and the fast-forward of
+steps 1 and 2 above and lists the commits that arrived.

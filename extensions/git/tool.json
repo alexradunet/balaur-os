@@ -1,14 +1,14 @@
 {
   "name": "git",
-  "description": "The git and ssh half of developing this repository, on whatever git host carries it: no token, no app, no provider in the code, and no way to open, read or merge a pull request. \"key\" makes the ssh key the person adds on the host and, once the host greets it, points origin at the ssh form; \"propose\" pushes the current branch and prints the branch names, the repository's page and the title and body for the pull request the person opens by hand; \"sync\" fast-forwards the local main to what is on the host and lists the new commits (after the person merges). The key is ~/.ssh/id_ed25519.",
+  "description": "How a change to a git repository leaves this machine, with git and ssh only, on whatever git host carries the repository: no token, no app, no provider in the code, never a forced push, and no way to open, read or merge a pull request. Before sending a change, ask the person which way it goes: \"propose\" (a pull request) or \"direct\" (straight to main). \"propose\" pushes the current branch and prints what the host answered, the repository's page and the title and body for the pull request the person opens by hand; it refuses main. \"direct\" pushes the current branch's commits straight to main with no pull request, and the person is asked about that call every time. \"sync\" fast-forwards the local main to what is on the host and lists the new commits. \"key\" makes the ssh key (~/.ssh/id_ed25519) the person adds on the host, or tests it and then points origin at ssh; call it when a push says the key is missing.",
   "parameters": {
     "type": "object",
     "properties": {
-      "command": { "type": "string", "enum": ["key", "propose", "sync"], "description": "What to do." },
+      "command": { "type": "string", "enum": ["key", "propose", "direct", "sync"], "description": "What to do." },
       "title": { "type": "string", "description": "propose: the pull request's title, what it is about." },
       "body": { "type": "string", "description": "propose: the pull request's description, handed to the person." },
-      "base": { "type": "string", "description": "propose, sync: the branch the change pulls into; main by default." },
-      "path": { "type": "string", "description": "The folder of the git repository to work in; by default the working folder. Give it when the working folder is not the repository." }
+      "base": { "type": "string", "description": "propose, direct, sync: the branch changes land on; main by default." },
+      "path": { "type": "string", "description": "The folder of the git repository to work in; by default the working folder. Give it when the working folder is not the repository (~/balaur-os for this system's own)." }
     },
     "required": ["command"]
   },
