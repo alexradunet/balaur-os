@@ -45,20 +45,25 @@ for line in "allow /shipped/skills" "ask /home/balaur/.balaur/extensions/word_co
 	fi
 done
 
-# The shipped edit tool: asked about for the core and the shipped extensions, by absolute or
-# relative path; allowed elsewhere, like any shipped tool.
-for line in "ask /home/balaur/balaur-os/balaur/src/agent.rs" "ask src/agent.rs" \
-	"ask /home/balaur/balaur-os/extensions/edit/run" "ask /shipped/permission-gate/gate" \
-	"ask ~/balaur-os/extensions/edit/run" "allow /home/balaur/notes.md" "allow README.md"; do
-	total=$((total + 1))
-	got=$(jq -n --arg p "${line#* }" '{tool_name: "edit", cwd: "/home/balaur/balaur-os/balaur",
-		tool_input: {path: $p, old_text: "a", new_text: "b"}, extension: {name: "edit", dir: "/shipped/edit"}}' |
-		HOME=/home/balaur BALAUR_REPO=/home/balaur/balaur-os BALAUR_EXT_DIR=/shipped/permission-gate ./gate |
-		jq -r .hookSpecificOutput.permissionDecision)
-	if [ "$got" != "${line%% *}" ]; then
-		wrong=$((wrong + 1))
-		echo "WRONG: edit of ${line#* } should be ${line%% *}, the gate says $got"
-	fi
+# The shipped edit and write tools: asked about for the core and the shipped extensions, by
+# absolute or relative path; allowed elsewhere, like any shipped tool. read changes nothing,
+# so it is allowed everywhere.
+for tool in edit write read; do
+	for line in "ask /home/balaur/balaur-os/balaur/src/agent.rs" "ask src/agent.rs" \
+		"ask /home/balaur/balaur-os/extensions/edit/run" "ask /shipped/permission-gate/gate" \
+		"ask ~/balaur-os/extensions/edit/run" "allow /home/balaur/notes.md" "allow README.md"; do
+		total=$((total + 1))
+		want=${line%% *}
+		[ "$tool" != read ] || want=allow
+		got=$(jq -n --arg t "$tool" --arg p "${line#* }" '{tool_name: $t, cwd: "/home/balaur/balaur-os/balaur",
+			tool_input: {path: $p}, extension: {name: $t, dir: "/shipped/\($t)"}}' |
+			HOME=/home/balaur BALAUR_REPO=/home/balaur/balaur-os BALAUR_EXT_DIR=/shipped/permission-gate ./gate |
+			jq -r .hookSpecificOutput.permissionDecision)
+		if [ "$got" != "$want" ]; then
+			wrong=$((wrong + 1))
+			echo "WRONG: $tool of ${line#* } should be $want, the gate says $got"
+		fi
+	done
 done
 
 echo "$total cases: $((total - wrong)) as listed, $wrong not. $gaps known gaps, $noise known false alarms."

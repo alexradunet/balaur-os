@@ -1,0 +1,14 @@
+{
+  "name": "read",
+  "description": "Read a text file, or part of a long one. Call it to look at a file, instead of cat, head or sed -n through sh: sh keeps only the end of long output, so cat on a long file loses its start. It returns the text as it is in the file, without line numbers, up to 28,000 characters of whole lines. When more lines follow, a last line in [ ] says which offset to continue from. For a folder, use sh with ls; to search many files, use sh with grep -rn.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "description": "The file to read: absolute, or relative to the session's working folder." },
+      "offset": { "type": "integer", "description": "The line to start from; the first line is 1. Leave it out to start at the top." },
+      "limit": { "type": "integer", "description": "The most lines to return. Leave it out to get as many as fit." }
+    },
+    "required": ["path"]
+  },
+  "timeout": 30
+}

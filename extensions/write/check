@@ -1,0 +1,68 @@
+#!/bin/sh
+# Checks the write tool: each case runs ./run and compares the file and the exit code with
+# what they must be. Needs only sh, jq and BusyBox:  ~/balaur-os/extensions/write/check
+set -eu
+cd "$(dirname "$0")"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+wrong=0 total=0
+nl='
+'
+# <name> <exit wanted> <path> <content> <file wanted> <report wanted>
+case_() {
+	total=$((total + 1))
+	code=0
+	jq -n --arg p "$3" --arg c "$4" '{path: $p, content: $c}' | ./run > "$dir/out" 2>&1 || code=$?
+	if [ "$code" != "$2" ] || [ "$(cat "$3"; echo .)" != "$5." ] || [ "$(cat "$dir/out")" != "$6" ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1 (exit $code): $(cat "$dir/out")"
+	fi
+}
+
+f=$dir/file
+case_ "a new file" 0 "$f" "a${nl}b${nl}" "a${nl}b${nl}" "wrote $f: 2 lines, a new file"
+case_ "replacing a file" 0 "$f" "c${nl}" "c${nl}" "wrote $f: 1 lines, it replaced a file of 2 lines"
+case_ "folders are made" 0 "$dir/x/y/z.txt" "deep${nl}" "deep${nl}" "wrote $dir/x/y/z.txt: 1 lines, a new file"
+text="cat <<EOF${nl}\"\$HOME\" '\$x' \\n \\\\ \`id\` *.rs${nl}EOF${nl}	tab"
+case_ "shell characters and a here-document end are plain text; no newline is added" 0 "$dir/sh" "$text" "$text" "wrote $dir/sh: 3 lines, a new file"
+case_ "UTF-8 text" 0 "$dir/utf" "ăîșț é →${nl}" "ăîșț é →${nl}" "wrote $dir/utf: 1 lines, a new file"
+case_ "empty content makes an empty file" 0 "$dir/empty" "" "" "wrote $dir/empty: 0 lines, a new file"
+
+# A replaced file keeps its mode.
+total=$((total + 1))
+chmod 750 "$f"
+jq -n --arg p "$f" '{path: $p, content: "x\n"}' | ./run > /dev/null
+if [ "$(stat -c %a "$f")" != 750 ] || [ "$(cat "$f")" != x ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: mode $(stat -c %a "$f") after a replace"
+fi
+
+# A path written with ~/ is the home folder's.
+total=$((total + 1))
+if ! jq -n '{path: "~/sub/home.txt", content: "home\n"}' | HOME=$dir ./run > /dev/null ||
+	[ "$(cat "$dir/sub/home.txt")" != home ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: ~/ in the path was not the home folder"
+fi
+
+# Calls that must fail, and change nothing: a folder, no content, content that is not text,
+# a file that cannot be written.
+refused() { # <name> <input JSON> <path that must stay as it is> <its content, or "none">
+	total=$((total + 1))
+	if printf '%s' "$2" | ./run > /dev/null 2>&1 || { [ "$4" = none ] && [ -e "$3" ]; } ||
+		{ [ "$4" != none ] && [ "$(cat "$3")" != "$4" ]; }; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1 was accepted, or changed something"
+	fi
+}
+refused "a folder as the path" "$(jq -n --arg p "$dir/x" '{path: $p, content: "a"}')" "$dir/x/y/z.txt" deep
+refused "no content" "$(jq -n --arg p "$dir/no" '{path: $p}')" "$dir/no" none
+refused "content that is not text" "$(jq -n --arg p "$dir/no" '{path: $p, content: 5}')" "$dir/no" none
+refused "no path" '{"content": "a"}' "$dir/no" none
+if [ "$(id -u)" != 0 ]; then
+	chmod 444 "$f"
+	refused "a file that cannot be written" "$(jq -n --arg p "$f" '{path: $p, content: "a"}')" "$f" x
+fi
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]

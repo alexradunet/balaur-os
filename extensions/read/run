@@ -1,0 +1,53 @@
+#!/bin/sh
+# read: prints a text file, or a range of its lines, in pieces that arrive whole.
+# balaur keeps only the last 30,000 characters of a tool's result, so `cat` on a long file
+# gives the model the end of the file without its start. This tool stops at a whole line
+# below that size and says which line to go on from.
+set -eu
+input=$(cat)
+fail() { echo "read: $*" >&2; exit 1; }
+max=28000 # characters of the file in one result; the notes after them are short
+
+path=$(printf '%s' "$input" | jq -r '.path // ""')
+[ -n "$path" ] || fail "give path, the file to read"
+# No shell reads the path, so expand ~/ here, as the model writes it in commands.
+case $path in "~/"*) path="$HOME/${path#\~/}" ;; esac
+[ -e "$path" ] || fail "$path does not exist"
+[ ! -d "$path" ] || fail "$path is a folder; list it with sh and ls -la"
+[ -f "$path" ] || fail "$path is not a regular file; use sh"
+[ -r "$path" ] || fail "$path cannot be read by $(id -un)"
+range=$(printf '%s' "$input" | jq -r '[.offset // 1, .limit // 0] | map(tonumber | floor)
+	| if .[0] >= 1 and .[1] >= 0 then "\(.[0]) \(.[1])" else error("range") end' 2> /dev/null) ||
+	fail "offset and limit are whole numbers, 1 or more"
+# A NUL byte near the start is how git tells a binary file too.
+[ "$(head -c 8000 "$path" | tr -d '\000' | wc -c)" -eq "$(head -c 8000 "$path" | wc -c)" ] ||
+	fail "$path is not text (it holds NUL bytes); look at it with sh and od -c, or strings"
+
+# The file comes in on stdin: awk would take a name with = in it for a variable. After the
+# last line it prints, awk reads on to the end only to count the lines.
+awk -v start="${range% *}" -v limit="${range#* }" -v max="$max" '
+	NR < start || stop { next }
+	limit && shown == limit { stop = 1; next }
+	{
+		n = length($0) + 1
+		if (!shown && n > max) { # one line longer than a whole result: show its start
+			print substr($0, 1, max)
+			long = n - 1; shown = 1; stop = 1
+			next
+		}
+		if (used + n > max) { stop = 1; next }
+		print
+		used += n; shown++
+	}
+	END {
+		if (NR == 0 && start == 1) { print "[the file is empty]"; exit }
+		if (NR < start) {
+			printf "read: offset %d is past the end: the file has %d lines\n", start, NR > "/dev/stderr"
+			exit 1
+		}
+		last = start + shown - 1
+		if (long)
+			printf "\n[Line %d has %d characters; only the first %d are shown. For the rest, use sh: sed -n %dp FILE | cut -c %d-]\n", last, long, max, last, max + 1
+		if (last < NR)
+			printf "\n[Lines %d-%d of %d. Use offset=%d to continue.]\n", start, last, NR, last + 1
+	}' < "$path"

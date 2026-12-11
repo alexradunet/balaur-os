@@ -1,0 +1,28 @@
+#!/bin/sh
+# write: writes a whole file from the text it is given. jq prints the text exactly, so no
+# shell quoting and no here-document delimiter can change what lands in the file. An existing
+# file is rewritten in place (its mode, owner and links stay); a new one gets its folders.
+set -eu
+input=$(cat)
+fail() { echo "write: $*" >&2; exit 1; }
+
+path=$(printf '%s' "$input" | jq -r '.path // ""')
+[ -n "$path" ] || fail "give path, the file to write"
+# No shell reads the path, so expand ~/ here, as the model writes it in commands.
+case $path in "~/"*) path="$HOME/${path#\~/}" ;; esac
+printf '%s' "$input" | jq -e '(.content | type) == "string"' > /dev/null ||
+	fail "give content, the whole text of the file (a string; it may be empty)"
+[ ! -d "$path" ] || fail "$path is a folder"
+
+new=$(mktemp)
+trap 'rm -f "$new"' EXIT
+printf '%s' "$input" | jq -j '.content' > "$new"
+if [ -e "$path" ]; then
+	[ -f "$path" ] && [ -w "$path" ] || fail "$path cannot be written by $(id -un)"
+	was="it replaced a file of $(wc -l < "$path" | tr -d ' ') lines"
+else
+	mkdir -p -- "$(dirname -- "$path")" || fail "the folder of $path cannot be made"
+	was="a new file"
+fi
+cat "$new" > "$path"
+echo "wrote $path: $(wc -l < "$new" | tr -d ' ') lines, $was"

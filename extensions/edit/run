@@ -11,7 +11,7 @@ path=$(printf '%s' "$input" | jq -r '.path // ""')
 [ -n "$path" ] || fail "give path, the file to change"
 # No shell reads the path, so expand ~/ here, as the model writes it in commands.
 case $path in "~/"*) path="$HOME/${path#\~/}" ;; esac
-[ -f "$path" ] || fail "$path is not a file; to create one, use sh with cat and a here-document"
+[ -f "$path" ] || fail "$path is not a file; to create one, use write"
 [ -r "$path" ] && [ -w "$path" ] || fail "$path cannot be read and written by $(id -un)"
 printf '%s' "$input" | jq -e '(.old_text | type) == "string" and (.old_text | length) > 0 and (.new_text | type) == "string"' > /dev/null ||
 	fail "give old_text (not empty) and new_text (a string; empty deletes old_text)"
@@ -24,7 +24,7 @@ set -- $(printf '%s' "$input" | jq -r --rawfile f "$path" '
 	| @sh')
 [ "$1" = "$(wc -c < "$path" | tr -d ' ')" ] || fail "$path is not UTF-8 text; change it with sh"
 case $2 in
-0) fail "old_text is not in $path. Read the file again and copy the text exactly, with its indentation" ;;
+0) fail "old_text is not in $path. Read the file again with read and copy the text exactly, with its indentation" ;;
 1) ;;
 *) fail "old_text is in $path $2 times. Add lines around it, so that it is there once" ;;
 esac

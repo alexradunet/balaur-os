@@ -25,9 +25,10 @@ repo=${BALAUR_REPO:-$HOME/balaur-os}
 shipped=$(dirname "${BALAUR_EXT_DIR:-$PWD}")
 tool=$(field '.tool_name')
 
-# The shipped edit tool writes a file: the same question as for sh, below, when the file is
-# part of balaur's core or a shipped extension. A relative path starts at the session's folder.
-if [ "$tool" = edit ]; then
+# The shipped edit and write tools change a file: the same question as for sh, below, when the
+# file is part of balaur's core or a shipped extension. A relative path starts at the session's
+# folder.
+if [ "$tool" = edit ] || [ "$tool" = write ]; then
 	path=$(field '.tool_input.path // ""')
 	case $path in /*) ;; "~/"*) path="$HOME/${path#\~/}" ;; *) path="$(field '.cwd // ""')/$path" ;; esac
 	case $path in

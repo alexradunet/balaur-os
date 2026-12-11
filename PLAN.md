@@ -9,8 +9,8 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console, inside tmux; five shipped extensions (`permission-gate`,
-`skills`, `edit`, `manuals`, `hints`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
+line-based chat on the plain Linux console, inside tmux; seven shipped extensions (`permission-gate`,
+`skills`, `read`, `write`, `edit`, `manuals`, `hints`) and eight skills; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
@@ -107,6 +107,8 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | `sh` tool | Runs one command | Its own bash process in its own process group; the terminal is lent to it while it runs, so doas can ask for the password and Ctrl+C stops the command, not balaur; a timeout kills the group; only the end of long output is kept | Built |
 | `$` at the prompt | Runs a command the person types | `$ vi notes` gets the terminal itself, without hooks: output streams and a full-screen program works. `$` alone is the person's shell until they leave it. Ctrl+Z does not stop the command: balaur keeps no stopped jobs. Inside tmux, what the command left on the screen is read back from tmux (`capture-pane`) and goes to the model with the next message; outside tmux the model learns only how it ended. Where the command ends (`$ cd src`) is the session's working folder from then on, for the model's tools too | Built |
 | Extensions | Tools, hooks, prompt text without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
+| `read` tool | Prints a text file, or a range of its lines | A shipped extension in shell, jq and awk. One result holds at most 28,000 characters of whole lines and ends with the offset to go on from, because only the end of a long result is kept | Built |
+| `write` tool | Writes a whole file, new or replaced | A shipped extension in shell and jq: the text lands exactly as given, and missing folders are made. The gate asks before a write to the core or a shipped extension | Built |
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
 | `manuals` | Read the manual before using a flag | A shipped extension with only `prompt.md`; it shows how to read `man` through `sh` (strip the overstrike with `sed`) and sends BusyBox commands to `--help` | Built |
 | `hints` | The keys to know, what else runs, and a sign that balaur is working | A shipped extension: a second tmux status row with the keys, which changes after Ctrl+B, in scroll mode and in a window list, and a spinner on it while balaur answers (hooks set a tmux pane option at `UserPromptSubmit` and clear it at `Stop`). tmux's first row lists the other sessions (the agent's jobs and sub-agents), and Ctrl+B then B comes back to balaur | Built |

@@ -1,0 +1,13 @@
+{
+  "name": "write",
+  "description": "Write a whole file: create a new one, or replace everything in an existing one. Call it for a new file, instead of sh with cat and a here-document: content lands in the file exactly as given, with no shell quoting. Folders missing from the path are created. An existing file is replaced without a question and keeps its mode, so read it first; to change only part of a file, use edit. It returns the path and the number of lines written.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "description": "The file to write: absolute, or relative to the session's working folder." },
+      "content": { "type": "string", "description": "The whole text of the file, ending with a newline as text files do." }
+    },
+    "required": ["path", "content"]
+  },
+  "timeout": 30
+}

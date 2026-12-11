@@ -43,7 +43,7 @@ then `sed -n` that range. Each file starts with a `//!` comment that says what i
    current state before you start, as PLAN.md's change loop says, so your change is one
    step that `git revert` can undo.
 3. **Edit with the `edit` tool**, one call for each place you change. Copy the old text
-   from what you just read. Write a new file with `sh`, `cat` and a here-document. Do
+   from what you just read. Write a new file with the `write` tool. Do
    not write diffs for `patch`, and do not rebuild a file from `sed` line ranges.
 4. **Test.** Add a test for the new behaviour in the file's `#[cfg(test)] mod tests`,
    then run them all:

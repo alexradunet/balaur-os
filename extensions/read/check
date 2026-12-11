@@ -1,0 +1,107 @@
+#!/bin/sh
+# Checks the read tool: each case runs ./run on a sample file and compares what it prints
+# and its exit code with what they must be. Needs only sh, jq and BusyBox:
+#   ~/balaur-os/extensions/read/check
+set -eu
+cd "$(dirname "$0")"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+f=$dir/file
+wrong=0 total=0
+nl='
+'
+# <path> [offset] [limit]: runs the tool; its output is in $dir/out, its exit code in $code.
+read_() {
+	code=0
+	jq -n --arg p "$1" --arg o "${2:-}" --arg l "${3:-}" \
+		'{path: $p} + (if $o == "" then {} else {offset: ($o | tonumber)} end) + (if $l == "" then {} else {limit: ($l | tonumber)} end)' |
+		./run > "$dir/out" 2> "$dir/err" || code=$?
+}
+# <name> <exit wanted> <output wanted>: judges the last read_.
+is() {
+	total=$((total + 1))
+	if [ "$code" != "$2" ] || [ "$(cat "$dir/out"; echo .)" != "$3." ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1 (exit $code): $(cat "$dir/out" "$dir/err" | head -c 300)"
+	fi
+}
+
+printf 'one\ntwo\nthree\nfour\nfive\n' > "$f"
+read_ "$f"
+is "a whole file, as it is" 0 "one${nl}two${nl}three${nl}four${nl}five${nl}"
+read_ "$f" 2 2
+is "a range, and where to go on" 0 "two${nl}three${nl}${nl}[Lines 2-3 of 5. Use offset=4 to continue.]${nl}"
+read_ "$f" 4
+is "from a line to the end" 0 "four${nl}five${nl}"
+read_ "$f" 4 2
+is "a limit that ends with the file adds no note" 0 "four${nl}five${nl}"
+read_ "$f" 6
+is "an offset past the end" 1 ""
+read_ "$f" 0
+is "an offset below 1" 1 ""
+
+printf 'titlu: ăîșț "$HOME" \\n *' > "$f"
+read_ "$f"
+is "UTF-8 and shell characters; a missing final newline is added" 0 "titlu: ăîșț \"\$HOME\" \\n *${nl}"
+: > "$f"
+read_ "$f"
+is "an empty file" 0 "[the file is empty]${nl}"
+printf 'a\000b\n' > "$f"
+read_ "$f"
+is "a binary file" 1 ""
+read_ "$dir"
+is "a folder" 1 ""
+read_ "$dir/none"
+is "a missing file" 1 ""
+
+# A name with = in it is a file, not an awk variable.
+printf 'kept\n' > "$dir/a=b"
+read_ "$dir/a=b"
+is "a name with = in it" 0 "kept${nl}"
+
+# A path written with ~/ is the home folder's, and a number sent as text still counts.
+total=$((total + 1))
+printf 'one\ntwo\n' > "$f"
+if [ "$(jq -n '{path: "~/file", offset: "2"}' | HOME=$dir ./run)" != two ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: ~/ in the path, or an offset sent as text"
+fi
+
+# A long file arrives in pieces of under 30,000 characters (what balaur keeps of a result),
+# and the pieces, read by the offsets the notes give, are the file.
+total=$((total + 1))
+seq 1 20000 > "$f"
+offset=1 pieces=0
+: > "$dir/all"
+while :; do
+	read_ "$f" "$offset"
+	pieces=$((pieces + 1))
+	[ "$code" = 0 ] && [ "$(wc -c < "$dir/out")" -lt 30000 ] || { pieces=0; break; }
+	next=$(sed -n 's/^\[Lines .* Use offset=\([0-9]*\) to continue\.\]$/\1/p' "$dir/out")
+	if [ -z "$next" ]; then
+		cat "$dir/out" >> "$dir/all"
+		break
+	fi
+	# Without the note and the empty line before it.
+	head -n "$(($(wc -l < "$dir/out") - 2))" "$dir/out" >> "$dir/all"
+	offset=$next
+done
+if [ "$pieces" -lt 4 ] || ! cmp -s "$f" "$dir/all"; then
+	wrong=$((wrong + 1))
+	echo "WRONG: a long file in pieces ($pieces pieces)"
+fi
+
+# One line longer than a whole result: its start is shown, with how to get the rest, and
+# the reading goes on at the next line.
+total=$((total + 1))
+{ head -c 40000 /dev/zero | tr '\000' x; printf '\nend\n'; } > "$f"
+read_ "$f"
+if [ "$code" != 0 ] || [ "$(head -n 1 "$dir/out" | wc -c)" != 28001 ] ||
+	! grep -q '^\[Line 1 has 40000 characters; only the first 28000 are shown\. .*cut -c 28001-\]$' "$dir/out" ||
+	! grep -q '^\[Lines 1-1 of 2\. Use offset=2 to continue\.\]$' "$dir/out"; then
+	wrong=$((wrong + 1))
+	echo "WRONG: a line longer than a result: $(tail -n 3 "$dir/out")"
+fi
+
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]

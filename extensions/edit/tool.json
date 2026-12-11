@@ -1,6 +1,6 @@
 {
   "name": "edit",
-  "description": "Change a file by replacing one exact piece of its text with new text. Call it to change part of an existing file, instead of writing a diff for patch or rebuilding the file with sed: copy old_text from the file exactly, with its indentation and enough lines around it that it appears only once. The call fails, and changes nothing, when old_text is not in the file or is there more than once. It returns the line where the change starts. To create a new file, use sh with cat and a here-document.",
+  "description": "Change a file by replacing one exact piece of its text with new text. Call it to change part of an existing file, instead of writing a diff for patch or rebuilding the file with sed: copy old_text from the file exactly, with its indentation and enough lines around it that it appears only once. The call fails, and changes nothing, when old_text is not in the file or is there more than once. It returns the line where the change starts. To create a new file, use write.",
   "parameters": {
     "type": "object",
     "properties": {
