@@ -29,10 +29,11 @@ const USAGE: &str = "usage: balaur [--new] [--safe] [--provider NAME] [--setup] 
 
 Talk to balaur on this console. The session is kept in ~/.balaur/session.jsonl and
 resumes where it stopped; --new starts a fresh one (the old file is kept beside it).
-Ctrl+D quits; Ctrl+C stops the command that is running. Typed at the prompt, /yolo runs
-every tool call without asking and gives root without a password (doas asks for it once);
-/yolo off and quitting end it. $ COMMAND runs COMMAND yourself, on the terminal (an editor
-works); $ alone is a shell, until you leave it. Inside tmux, what they left on the screen goes
+Ctrl+D quits; Ctrl+C stops the command that is running.
+Typed at the prompt, /yolo runs every tool call without asking and gives root without a
+password (doas asks for it once); /yolo off and quitting end it, and so does the removal
+of its rule, which the head extension does when you leave. $ COMMAND runs COMMAND
+yourself, on the terminal (an editor works); $ alone is a shell, until you leave it. Inside tmux, what they left on the screen goes
 to the model with your next message. Each starts in the folder balaur was started in: a cd
 ends with its command. /compact replaces the history with a summary the model writes; it
 also runs by itself at 80% of the provider's context_window, when that is set.
@@ -186,6 +187,8 @@ fn real_main() -> Result<(), String> {
             }
             return Ok(());
         };
+        // The person may have left and come back while this prompt waited: leaving ends yolo.
+        agent.yolo_holds();
         match text.trim() {
             "" => {}
             "/yolo" => agent.set_yolo(true),

@@ -32,6 +32,9 @@ const COMPACT: &str = "Write a summary of this conversation so far, for yourself
 /// Alpine's own rules in /etc/doas.d, so it wins; it exists only while yolo is on.
 pub const YOLO_RULE: &str = "/etc/doas.d/balaur-yolo.conf";
 
+/// What the model is told when yolo is on, with the person's next message after /yolo.
+const YOLO_ON: &str = "The person switched yolo on: every tool call runs without asking, and doas needs no password. Do the task without asking first, root included, and say what you did. Never add or remove the yolo rule yourself: only the person switches yolo.";
+
 pub struct Agent {
     pub client: Client,
     pub session: Session,
@@ -49,6 +52,8 @@ pub struct Agent {
     noted: Vec<String>,
     /// Yolo, switched on by the person with /yolo: no tool call is asked about.
     pub yolo: bool,
+    /// Whether the yolo rule is in place. A field, so that a test can answer.
+    pub yolo_rule: Box<dyn Fn() -> bool>,
     /// Whether an extension's renderer may draw: only when the output is a terminal.
     draws: bool,
     /// The folder of the renderer that failed last: it is left out until that folder is taken
@@ -72,6 +77,7 @@ impl Agent {
             read: None,
             noted: Vec::new(),
             yolo: false,
+            yolo_rule: Box::new(yolo_rule_present),
             draws: io::stdout().is_terminal(),
             render_failed: None,
             ask: Box::new(ask),
@@ -141,6 +147,11 @@ impl Agent {
     /// gives root without a password: doas asks for the password once, to add it. Off, the rule
     /// is removed. Each change is committed in /etc, and the model is told with the next prompt.
     pub fn set_yolo(&mut self, on: bool) {
+        // Off, with no rule left to remove: there is nothing to ask a password for.
+        if !on && !self.yolo_holds() && !(self.yolo_rule)() {
+            println!("{DIM}[yolo off]{RESET}");
+            return;
+        }
         let user = std::env::var("USER").unwrap_or_else(|_| "balaur".into());
         let command = if on {
             println!("{DIM}[yolo: every tool call runs without asking, and root needs no password.");
@@ -158,11 +169,23 @@ impl Agent {
         }
         self.yolo = on;
         self.pending.push(if on {
-            "The person switched yolo on: every tool call runs without asking, and doas needs no password. Do the task without asking first, root included, and say what you did. Never add or remove the yolo rule yourself: only the person switches yolo.".into()
+            YOLO_ON.into()
         } else {
             "The person switched yolo off: doas asks for the password again, and the usual questions are back. Ask before the changes your instructions name.".into()
         });
         println!("{DIM}[yolo {}]{RESET}", if on { "on" } else { "off" });
+    }
+
+    /// Yolo lasts as long as its rule. The rule can go without balaur: the head balaur keeps
+    /// running when the person leaves, and the `head` extension removes the rule then. Yolo
+    /// ends here too, and the questions are back. Says whether yolo is on.
+    pub fn yolo_holds(&mut self) -> bool {
+        if self.yolo && !(self.yolo_rule)() {
+            self.yolo = false;
+            println!("{DIM}[yolo off: its rule is gone, as when you leave. /yolo switches it on again]{RESET}");
+            self.pending.push("Yolo is off: its doas rule was removed, which happens when the person leaves. doas asks for the password again, and the usual questions are back. Ask before the changes your instructions name.".into());
+        }
+        self.yolo
     }
 
     /// Whether the last request used 80% or more of the context window, when the provider
@@ -366,7 +389,9 @@ impl Agent {
             let pre = ext::run_hooks(&self.exts, "PreToolUse", Some(name), &payload);
             let (decision, reason) = verdict(&pre);
             let input = pre.updated_input.clone().unwrap_or(input);
-            let decision = settle(decision, self.yolo, pre.updated_input.is_some());
+            // Only a call that would be asked about looks for the rule: one doas, no more.
+            let yolo = decision == "ask" && self.yolo_holds();
+            let decision = settle(decision, yolo, pre.updated_input.is_some());
             // A call the person is asked about, or one that is refused, is drawn by balaur
             // itself, never by a renderer: what the person approves is what runs.
             if decision != "allow" || !self.draw(json!({"type": "call", "name": name, "text": call_text(name, &input)})) {
@@ -724,6 +749,8 @@ mod tests {
         let mut agent = Agent::new(Client::new(profile), session, "SYSTEM", vec![base.join("ext")], base.clone());
         agent.client.attempts = 1;
         agent.ask = Box::new(|why| panic!("the person was asked: {why}"));
+        // A test that sets yolo has its rule too, unless it takes the rule away.
+        agent.yolo_rule = Box::new(|| true);
         (agent, base)
     }
 
@@ -810,6 +837,36 @@ mod tests {
         agent.yolo = true;
         agent.user("once more").unwrap();
         assert!(base.join("yolo").exists());
+        requests.join().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn yolo_ends_when_its_rule_is_gone() {
+        let touch = |file: &str| chunk(json!({"tool_calls": [call(0, "sh", &json!({"command": format!("touch {file}")}).to_string())]}), "tool_calls");
+        let done = || chunk(json!({"content": "ok"}), "stop");
+        let (url, requests) = server(vec![touch("in-yolo"), done(), touch("after"), done(), done()]);
+        let (mut agent, base) = agent("yolo-rule", url, "true");
+        agent.yolo = true;
+        agent.user("go").unwrap();
+        assert!(base.join("in-yolo").exists(), "with its rule, yolo runs the call unasked");
+
+        // The person left: the rule was removed without balaur. The same call is asked about.
+        agent.yolo_rule = Box::new(|| false);
+        let asked = answers(&mut agent, false);
+        agent.user("again").unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["No permission hook decided."]);
+        assert!(!agent.yolo && !base.join("after").exists());
+        // The model is told with the next message, once.
+        agent.user("and now?").unwrap();
+        let last_prompt = content(&agent.session.messages[agent.session.messages.len() - 2]);
+        assert!(last_prompt.starts_with("and now?") && last_prompt.contains("Yolo is off"), "{last_prompt}");
+        let told = agent.session.messages.iter().filter(|m| m["content"].as_str().is_some_and(|c| c.contains("Yolo is off")));
+        assert_eq!(told.count(), 1);
+
+        // /yolo off with no rule left runs no doas: nothing asks for a password.
+        agent.set_yolo(false);
+        assert!(!agent.yolo);
         requests.join().unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }

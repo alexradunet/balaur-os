@@ -27,8 +27,8 @@ have() { command -v "$1" > /dev/null 2>&1; }
 
 # Every shell script parses, in the shell that runs it on the device (BusyBox ash, as sh).
 syntax() {
-	for f in check install/install.sh install/balaur install/balaur-ship install/check install/verify \
-		extensions/*/run extensions/*/check extensions/*/render extensions/permission-gate/gate extensions/hints/state; do
+	for f in check install/install.sh install/balaur install/balaur-ship install/balaur.start install/check install/verify \
+		extensions/*/run extensions/*/check extensions/*/render extensions/permission-gate/gate extensions/hints/state extensions/head/leave; do
 		[ -f "$f" ] || continue
 		sh -n "$f" || return 1
 	done
@@ -54,7 +54,7 @@ fi
 
 for c in install/check extensions/*/check; do
 	case $c in
-	extensions/hints/check) have tmux || { skip "$c: no tmux here"; continue; } ;;
+	extensions/hints/check | extensions/head/check) have tmux || { skip "$c: no tmux here"; continue; } ;;
 	esac
 	run "$c" "$c"
 done

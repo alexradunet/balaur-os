@@ -18,7 +18,7 @@ echo '{}' | ./state
 tmux source-file tmux.conf
 [ "$(tmux show-options -gv status)" = 2 ]
 row() { tmux display-message -p -t check "$(tmux show-options -gv 'status-format[1]')"; }
-row | grep -q 'press C-b for more'
+row | grep -q 'C-d leave .*C-b Q quit balaur .*press C-b for more'
 tmux copy-mode -t check
 row | grep -q 'SCROLL .*M-w copy'
 tmux set-option -g mode-keys vi

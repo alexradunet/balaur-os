@@ -2,6 +2,7 @@
 # Checks the two commands the installer puts in /usr/local/bin, without root and without
 # building anything: `balaur` (./balaur) with a stand-in for cargo, and ./balaur-ship with
 # its destination moved to a temp folder and the two steps only root can take left out.
+# Also ./balaur.start, the boot start, with stand-ins for su and tmux.
 #   ~/balaur-os/install/check
 set -eu
 cd "$(dirname "$0")"
@@ -148,6 +149,41 @@ rm "$src/extensions/gate/link"
 rm -r "$src/skills"
 ship_
 same "a repository without skills stops it" "$code $(cat "$dest/extensions/gate/gate")" "1 two"
+
+# --- balaur.start: one head at boot, as the user, and a boot that never fails on it ---
+
+# The stand-in for su runs the command it was given, and writes down who it was to become.
+# The one for tmux writes down what it was asked; "has-session" answers from $dir/running.
+mkdir "$dir/boot"
+cat > "$dir/boot/su" <<END
+#!/bin/sh
+[ "\$1 \$3" = "-l -c" ] || { echo "su was called with: \$*" >> "$dir/boot.calls"; exit 2; }
+echo "as \$2" >> "$dir/boot.calls"
+sh -c "\$4"
+END
+cat > "$dir/boot/tmux" <<END
+#!/bin/sh
+echo "tmux \$*" >> "$dir/boot.calls"
+case \$1 in has-session) [ -e "$dir/running" ] ;; new-session) [ ! -e "$dir/tmux-fails" ] ;; esac
+END
+chmod +x "$dir/boot/su" "$dir/boot/tmux"
+# start_: runs the file; what su and tmux were asked is in $dir/boot.calls.
+start_() {
+	rm -f "$dir/boot.calls"
+	code=0
+	PATH="$dir/boot:$PATH" sh "$here/balaur.start" > "$dir/out" 2>&1 || code=$?
+}
+start_
+same "at boot, the head is started as the user balaur, in the session balaur" "$code $(tr '\n' ';' < "$dir/boot.calls")" \
+	"0 as balaur;tmux has-session -t =balaur;tmux new-session -d -s balaur env BALAUR_HEAD=1 /usr/local/bin/balaur;"
+same "and nothing is printed" "$(cat "$dir/out")" ""
+: > "$dir/running"
+start_
+same "a head that runs is left alone" "$code $(grep -c new-session "$dir/boot.calls")" "0 0"
+rm "$dir/running"
+: > "$dir/tmux-fails"
+start_
+same "a tmux that cannot start does not fail the boot" "$code" 0
 
 echo "$total cases: $((total - wrong)) right, $wrong wrong."
 [ "$wrong" -eq 0 ]

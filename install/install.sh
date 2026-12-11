@@ -230,13 +230,19 @@ b_main() {
 	# /etc reach the disk only through `lbu add`.
 	install -D -m 755 /home/balaur/balaur-os/install/balaur /usr/local/bin/balaur
 	install -D -m 755 /home/balaur/balaur-os/install/balaur-ship /usr/local/bin/balaur-ship
+	# The head balaur starts at boot, before anyone logs in (install/balaur.start). A file in
+	# /etc/local.d is Alpine's own way to run something at boot, through OpenRC's `local`
+	# service: no service of our own, and nothing of Alpine's is changed.
+	install -D -m 755 /home/balaur/balaur-os/install/balaur.start /etc/local.d/balaur.start
+	rc-update --quiet add local default
 	/usr/local/bin/balaur-ship /home/balaur/balaur-os > /dev/null
 	lbu add /usr/local/bin/balaur /usr/local/bin/balaur-ship /usr/local/share/balaur
 	# A drop-in, not a change to /etc/passwd or /etc/shells: /etc/profile reads it at each
 	# login. On the main console (tty1) and the serial console, it runs balaur in place of the
-	# login shell, so quitting balaur logs out. The balaur command joins the head balaur in
-	# the tmux session "balaur", or starts it (install/balaur): Ctrl+B then D logs out and the
-	# next login comes back to it. tmux draws the status rows of the shipped extensions (the
+	# login shell, so leaving balaur logs out. The balaur command joins the head balaur in
+	# the tmux session "balaur", which runs since boot (/etc/local.d/balaur.start), or starts
+	# it (install/balaur): Ctrl+D logs out and leaves balaur running (extensions/head), and
+	# the next login comes back to it. tmux draws the status rows of the shipped extensions (the
 	# keys to know, a spinner while balaur works). Without tmux, balaur runs alone. The getties stay
 	# as Alpine ships them, and tty2, SSH, tmux's own windows and root keep a plain shell:
 	# the ways in when balaur cannot start.
@@ -244,18 +250,20 @@ b_main() {
 		if [ -t 1 ] && [ -z "${TMUX:-}" ] && [ "$(id -u)" != 0 ]; then
 			case $(tty) in
 			/dev/tty1 | /dev/ttyS0)
-				echo "Balaur OS. balaur starts now, in the tmux session balaur; quitting it (Ctrl+D)"
-				echo "logs you out. The first time, it builds itself (a few minutes), then asks for a"
+				echo "Balaur OS. You join balaur, which runs in the tmux session balaur. Ctrl+D logs"
+				echo "you out and balaur keeps running; Ctrl+B then Q quits it."
+				echo "The first time, it builds itself (a few minutes), then asks for a"
 				echo "model server's URL, API key and model. For a plain shell, log in on tty2"
 				echo "(Ctrl+Alt+F2). If balaur ever refuses every command after changing its own"
-				echo "extensions, run balaur --safe there."
+				echo "extensions, stop it there (tmux kill-session -t balaur) and run balaur --safe."
 				echo
 				balaur
 				exit
 				;;
 			esac
 			echo "Balaur OS. Type balaur to talk to the agent."
-			echo "If it ever refuses every command after changing its own extensions: balaur --safe"
+			echo "If it ever refuses every command after changing its own extensions:"
+			echo "tmux kill-session -t balaur, then balaur --safe"
 			echo
 		fi
 	EOF

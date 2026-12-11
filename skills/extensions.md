@@ -205,9 +205,12 @@ as the folder is in `~/.balaur/extensions/`. So:
   for a rule on commands. Such a hook is asked about every command; if it breaks (a
   missing file, a typo, a failed build), it refuses every command, including the one
   that would remove it.
-- If that happens, you cannot fix it from inside. Tell the person the way out:
-  quit with Ctrl+D, start `balaur --safe` (it leaves out `~/.balaur/extensions`), and move
-  the folder to `~/.balaur/extensions.off/`.
+- If that happens, you cannot fix it from inside. Tell the person the way out: quit
+  balaur with Ctrl+B then Q (Ctrl+D only leaves it running), log in on tty2, start
+  `balaur --safe` (it leaves out `~/.balaur/extensions`), and move the folder to
+  `~/.balaur/extensions.off/`. While the head balaur runs, and it starts at boot,
+  `balaur --safe` answers that the session is in use by another balaur:
+  `tmux kill-session -t balaur` stops the head from any shell.
 
 ## Before you plug it in
 
