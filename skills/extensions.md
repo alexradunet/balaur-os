@@ -154,6 +154,11 @@ copy; its `README.md` has the steps. Write a new one only when a copy can't do i
   reply, one tool call, one result. The piece arrives on stdin as events, one JSON object on
   each line, and stdin ends when the piece ends. balaur waits for `render` to exit before it
   draws anything else. `render` sees `BALAUR_EXT_DIR`.
+- **A conversation shown again.** When balaur starts with a conversation, and after `/resume`,
+  it shows the conversation again in one run of `render`: all its events, then the end of
+  stdin. There each `user`, `call` and `result` event is a whole piece, also when two of a
+  kind follow each other, and each reply is one `text` event that ends its line. Your
+  reasoning is not sent again, and `is_error` is always false: the log does not hold it.
 
 | Event | What it is |
 | --- | --- |
@@ -161,6 +166,7 @@ copy; its `README.md` has the steps. Write a new one only when a copy can't do i
 | `{"type":"text","text":"..."}` | Your reply, piece by piece in the same way |
 | `{"type":"call","name":"sh","text":"..."}` | A tool call that runs without a question: the command of `sh`, or the input of another tool as JSON |
 | `{"type":"result","name":"sh","text":"...","is_error":false}` | What a tool returned, whole |
+| `{"type":"user","text":"..."}` | What the person typed, whole. Only in a conversation shown again: a line typed now is already on the screen |
 
 - **What it may draw.** What `render` prints is shown as it comes. Styles and the 16 colours
   pass (`ESC [ ... m` with 0 to 4, 7, 22 to 24, 27, 30 to 37, 39, 40 to 47, 49, 90 to 97, 100
@@ -169,10 +175,12 @@ copy; its `README.md` has the steps. Write a new one only when a copy can't do i
   whole, and print it. After `render` exits, balaur ends its last line and resets the
   colours.
 - **What it never gets.** A call the person is asked about or that is refused, the question
-  itself, balaur's own notes in `[...]`, and the prompt. balaur draws those. The text in an
+  itself, balaur's own notes in `[...]`, and the prompt. balaur draws those. (A conversation
+  shown again holds every past call: nothing runs there, and nothing is asked.) The text in an
   event has its control characters already made harmless (`?`).
 - **When it fails.** If `render` cannot start, exits with an error, or has not exited 10
-  seconds after its input ended, balaur says so once, draws that piece plainly, and leaves
+  seconds after its input ended, balaur says so once, draws that piece plainly (a conversation
+  shown again: all of it), and leaves
   the renderer out until its folder is taken out and plugged in again (the way to change
   an extension, above). Printing nothing is not a failure: a
   renderer may hide a piece. stderr is dropped.

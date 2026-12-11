@@ -3,7 +3,8 @@
 ## What
 
 The renderer shipped with balaur: it draws the model's replies, the tool calls that run
-without a question, and what the tools return. balaur's own drawing shows a reply as raw
+without a question, and what the tools return. When a conversation is shown again (as balaur
+starts, and after `/resume`), it also draws what you typed: bold, after the mark of the prompt. balaur's own drawing shows a reply as raw
 text; this one styles Markdown line by line (headings, bold, inline code, code blocks, lists,
 quotes) and leaves a table or a link as typed. Its colours and marks are settings in
 `look.conf`, where the model's reasoning can also be hidden.

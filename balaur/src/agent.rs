@@ -5,7 +5,7 @@ use crate::chat::{self, Client, Event};
 use crate::console::{self, clean};
 use crate::ext::{self, Ext};
 use crate::render;
-use crate::session::{tool_calls, tool_message, Session};
+use crate::session::{tool_calls, tool_message, Session, SUMMARY_HEAD};
 use crate::tmux::Pane;
 use crate::tools;
 use serde_json::{json, Value};
@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
@@ -21,6 +22,10 @@ const RESET: &str = "\x1b[0m";
 /// Logged before a prompt that would otherwise follow a tool result or another prompt (what an
 /// interrupted turn leaves behind): some servers accept a prompt only after the model's turn.
 const INTERRUPTED: &str = "(no reply: the turn was interrupted)";
+
+/// What opens each piece of context added to a prompt after what the person typed: from
+/// hooks, a `$` command, a yolo note. It is the model's to read, and is not shown again.
+const CONTEXT: &str = "\n\n<extension-context>\n";
 
 /// What the model is asked when the history is compacted.
 const COMPACT: &str = "Write a summary of this conversation so far, for yourself: it will replace the \
@@ -109,12 +114,13 @@ impl Agent {
         (self.render_failed.as_ref() != Some(&ext.dir)).then(|| (ext.name.clone(), ext.dir.clone()))
     }
 
-    /// Draws one piece (a tool call, a result) through the renderer. False when there is none
-    /// or it failed: the caller then draws the piece plainly.
-    fn draw(&mut self, event: Value) -> bool {
+    /// Draws whole pieces through one run of the renderer: a tool call, a result, or a
+    /// conversation shown again. False when there is none or it failed: the caller then draws
+    /// them plainly.
+    fn draw(&mut self, events: &[Value]) -> bool {
         let Some((name, dir)) = self.renderer() else { return false };
         let drawn = render::Stream::start(&dir, Box::new(io::stdout())).and_then(|stream| {
-            stream.send(&event);
+            events.iter().for_each(|e| stream.send(e));
             stream.finish(render::PATIENCE)
         });
         match drawn {
@@ -268,6 +274,33 @@ impl Agent {
         self.pending.extend(run_for_person(command, &self.cwd, on_terminal));
     }
 
+    /// Shows the session's conversation again, as it was read: what the person typed, what the
+    /// model answered, each tool call and its result. A compacted conversation is shown from
+    /// its summary on. The renderer draws all of it in one run; without one, or when it fails,
+    /// balaur draws it plainly.
+    pub fn replay(&mut self) {
+        let messages = &self.session.messages;
+        let compacted = messages.first().is_some_and(|m| chat::text(m).starts_with(SUMMARY_HEAD));
+        if compacted {
+            let log = clean(&self.session.path.display().to_string());
+            println!("{DIM}[earlier messages were compacted into a summary; the whole log is in {log}]{RESET}");
+        }
+        // The summary and the short answer to it stand for the history: they are not shown.
+        let events = pieces(&messages[if compacted { 2.min(messages.len()) } else { 0 }..]);
+        if !events.is_empty() && !self.draw(&events) {
+            events.iter().for_each(plain);
+        }
+    }
+
+    /// Comes into the session's conversation, when balaur starts and after /resume: shows it
+    /// again, runs the SessionStart hooks, and says when its last turn was interrupted.
+    pub fn enter(&mut self) {
+        self.replay();
+        if self.start() {
+            println!("[the last turn was interrupted before the model answered; your next message continues from there]");
+        }
+    }
+
     /// Runs the SessionStart hooks. Returns true when the last session ended mid-turn: its last
     /// message is a prompt or a tool result the model never answered. balaur does not go on by
     /// itself (the person may have stopped it on purpose); the next prompt picks it up.
@@ -307,7 +340,7 @@ impl Agent {
         }
         let mut content = text.to_string();
         for c in self.pending.drain(..).chain(context) {
-            content.push_str(&format!("\n\n<extension-context>\n{c}\n</extension-context>"));
+            content.push_str(&format!("{CONTEXT}{c}\n</extension-context>"));
         }
         if self.session.messages.last().is_some_and(|m| m["role"] != "assistant") {
             self.session.push(json!({"role": "assistant", "content": INTERRUPTED}))?;
@@ -415,8 +448,9 @@ impl Agent {
             let decision = settle(decision, yolo, pre.updated_input.is_some());
             // A call the person is asked about, or one that is refused, is drawn by balaur
             // itself, never by a renderer: what the person approves is what runs.
-            if decision != "allow" || !self.draw(json!({"type": "call", "name": name, "text": call_text(name, &input)})) {
-                show_call(name, &input, decision == "ask");
+            let shown = call_text(name, &input);
+            if decision != "allow" || !self.draw(&[json!({"type": "call", "name": name, "text": shown})]) {
+                show_call(name, &shown, decision == "ask");
             }
             let allowed = match decision {
                 "allow" => true,
@@ -448,7 +482,7 @@ impl Agent {
             for c in pre.context.into_iter().chain(post.context) {
                 text.push_str(&format!("\n<extension-context>\n{c}\n</extension-context>"));
             }
-            if !self.draw(json!({"type": "result", "name": name, "text": clean(&text), "is_error": is_error})) {
+            if !self.draw(&[json!({"type": "result", "name": name, "text": clean(&text), "is_error": is_error})]) {
                 preview(&text);
             }
             self.session.push(tool_message(id, &text))?;
@@ -694,8 +728,7 @@ fn show(e: Event, thinking: &mut bool) {
 /// Shows a tool call before it runs. One short line is shown as it is. A call the person is
 /// about to be asked about, and any call of several lines, is shown whole: what the person
 /// approves has to be everything that runs, not its first line.
-fn show_call(name: &str, input: &Value, asking: bool) {
-    let text = call_text(name, input);
+fn show_call(name: &str, text: &str, asking: bool) {
     if asking || text.lines().count() > 1 {
         println!("{CYAN}▸ {name}{RESET}");
         for line in text.lines() {
@@ -711,6 +744,64 @@ fn show_call(name: &str, input: &Value, asking: bool) {
 /// A tool call as text: the command of `sh`, the input of any other tool.
 fn call_text(name: &str, input: &Value) -> String {
     clean(&if name == "sh" { input["command"].as_str().unwrap_or("").to_string() } else { input.to_string() })
+}
+
+/// A conversation as the events that show it again, each a whole piece. What the person typed
+/// is a `user` event, without the context that was added to it for the model. A reply is its
+/// text, without the reasoning. A tool's result follows its call, which is found by its id in
+/// the reply before it: here every call is shown, also one the person was asked about, since
+/// nothing runs and nothing is asked. The log does not say whether a result was an error.
+fn pieces(messages: &[Value]) -> Vec<Value> {
+    let mut events = Vec::new();
+    let mut calls: Vec<&Value> = Vec::new();
+    for m in messages {
+        match m["role"].as_str() {
+            Some("user") => events.push(json!({"type": "user", "text": clean(typed(&chat::text(m)))})),
+            Some("assistant") => {
+                let text = clean(chat::text(m).trim_end());
+                if !text.is_empty() {
+                    events.push(json!({"type": "text", "text": text + "\n"}));
+                }
+                calls = tool_calls(m).collect();
+            }
+            Some("tool") => {
+                let call = calls.iter().find(|c| c["id"] == m["tool_call_id"]).map(|c| &c["function"]);
+                let name = call.and_then(|f| f["name"].as_str()).unwrap_or("");
+                if let Some(raw) = call.map(|f| f["arguments"].as_str().unwrap_or("")) {
+                    let text = match serde_json::from_str::<Value>(raw) {
+                        Ok(input) if input.is_object() => call_text(name, &input),
+                        _ => clean(raw),
+                    };
+                    events.push(json!({"type": "call", "name": name, "text": text}));
+                }
+                events.push(json!({"type": "result", "name": name, "text": clean(&chat::text(m)), "is_error": false}));
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
+/// What the person typed, from a prompt as it is logged: the context after it is left out.
+fn typed(content: &str) -> &str {
+    content.find(CONTEXT).map_or(content, |end| &content[..end])
+}
+
+/// Draws one event of a conversation shown again, without a renderer. What the person typed
+/// is bold and starts with the mark of the prompt it was typed at.
+fn plain(event: &Value) {
+    let field = |k: &str| event[k].as_str().unwrap_or("");
+    match field("type") {
+        "user" => {
+            println!();
+            for (i, line) in field("text").lines().enumerate() {
+                println!("{BOLD}{}{line}{RESET}", if i == 0 { "› " } else { "  " });
+            }
+        }
+        "call" => show_call(field("name"), field("text"), false),
+        "result" => preview(field("text")),
+        _ => println!("{}", field("text").trim_end()),
+    }
 }
 
 fn preview(text: &str) {
@@ -1134,6 +1225,91 @@ mod tests {
         assert!(agent.render_failed.is_none());
         // The history holds what the model wrote, not what was drawn.
         assert_eq!(content(&agent.session.messages[1]), "I will \u{1b}[2Klook");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_conversation_is_shown_again_as_it_was_read() {
+        let two_calls = json!({"role": "assistant", "content": "I look.\n\n", "reasoning_content": "hm", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "sh", "arguments": "{\"command\":\"ls\"}"}},
+            {"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"a\"}"}},
+            {"id": "c3", "type": "function", "function": {"name": "sh", "arguments": "{\"comm"}}]});
+        let log = [
+            json!({"role": "user", "content": format!("list\nthe files{CONTEXT}from a hook\n</extension-context>{CONTEXT}more\n</extension-context>")}),
+            two_calls,
+            tool_message(&json!("c1"), "a b\n"),
+            tool_message(&json!("c2"), "in \u{1b}[2Ka"),
+            tool_message(&json!("c3"), "not run: the arguments are not a JSON object"),
+            tool_message(&json!("gone"), "a result whose call is not in the reply"),
+            json!({"role": "assistant", "content": [{"type": "text", "text": "Two files."}, {"type": "other"}]}),
+            json!({"role": "assistant", "content": ""}),
+            json!({"role": "user", "content": "thanks"}),
+            json!({"role": "assistant", "content": INTERRUPTED}),
+        ];
+        let e = |kind: &str, text: &str| json!({"type": kind, "text": text});
+        let c = |name: &str, text: &str| json!({"type": "call", "name": name, "text": text});
+        let r = |name: &str, text: &str| json!({"type": "result", "name": name, "text": text, "is_error": false});
+        let want = vec![
+            // What was added for the model is not what the person typed.
+            e("user", "list\nthe files"),
+            // The reply's text ends its line; its reasoning is not shown again.
+            e("text", "I look.\n"),
+            c("sh", "ls"),
+            r("sh", "a b\n"),
+            c("read", r#"{"path":"a"}"#),
+            r("read", "in ?[2Ka"),
+            c("sh", "{\"comm"),
+            r("sh", "not run: the arguments are not a JSON object"),
+            r("", "a result whose call is not in the reply"),
+            e("text", "Two files.\n"),
+            e("user", "thanks"),
+            e("text", &format!("{INTERRUPTED}\n")),
+        ];
+        assert_eq!(pieces(&log), want);
+        assert_eq!(typed("a < b\n<extension-context>"), "a < b\n<extension-context>", "only a whole opening cuts");
+    }
+
+    #[test]
+    fn a_replay_is_one_run_of_the_renderer() {
+        // An empty conversation starts no renderer.
+        let (mut empty, other) = agent("replay-empty", String::new(), ALLOW);
+        let look = renderer(&mut empty, &other, "echo run >> runs");
+        empty.rescan();
+        empty.replay();
+        assert!(!look.join("runs").exists());
+        drop(empty);
+        let _ = std::fs::remove_dir_all(other);
+
+        let (url, requests) = server(vec![chunk(json!({"content": "four"}), "stop")]);
+        let (mut agent, base) = agent("replay", url, ALLOW);
+        agent.session.push(json!({"role": "user", "content": "old question"})).unwrap();
+        agent.session.push(json!({"role": "assistant", "content": "old answer"})).unwrap();
+        agent.session.compact("what was said before").unwrap();
+        agent.session.push(json!({"role": "user", "content": format!("two and two?{CONTEXT}yolo\n</extension-context>")})).unwrap();
+        let reply = json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "sh", "arguments": "{\"command\":\"expr 2 + 2\"}"}}]});
+        agent.session.push(reply).unwrap();
+        agent.session.push(tool_message(&json!("c1"), "4\n")).unwrap();
+
+        let look = renderer(&mut agent, &base, "echo run >> runs; cat >> seen");
+        agent.rescan();
+        agent.replay();
+        let t = |kind: &str, name: &str, text: &str| (kind.to_string(), name.to_string(), text.to_string());
+        // The summary that stands for the compacted history is not the person's message.
+        assert_eq!(seen(&look), [t("user", "", "two and two?"), t("call", "sh", "expr 2 + 2"), t("result", "sh", "4\n")]);
+        assert_eq!(std::fs::read_to_string(look.join("runs")).unwrap(), "run\n", "the whole conversation is one run");
+        assert!(agent.render_failed.is_none());
+
+        // Coming in shows it again, and the turn that was cut is picked up by the next message.
+        agent.enter();
+        assert_eq!(std::fs::read_to_string(look.join("runs")).unwrap(), "run\nrun\n");
+        agent.user("and?").unwrap();
+        let requests = requests.join().unwrap();
+        assert_eq!(requests[0]["messages"].as_array().unwrap().len(), 8, "system, summary pair, prompt, call, result, the turn that was cut, prompt");
+
+        // A renderer that fails on a replay is left out like one that fails on a reply.
+        script(&look.join("render"), "cat > /dev/null; exit 1");
+        agent.replay();
+        assert!(agent.render_failed.is_some());
         let _ = std::fs::remove_dir_all(base);
     }
 

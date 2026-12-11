@@ -77,6 +77,40 @@ event result "boom${nl}[exit 1]" sh true | send
 draws "a result that failed" "^[[31m  boom^[[0m
 ^[[31m  [exit 1]^[[0m"
 
+# A conversation shown again comes in one run: what the person typed is marked, and each
+# call and each result is a piece of its own, also when two of a kind follow each other.
+event user "fix **the** test${nl}in session.rs" | send
+draws "what the person typed" "
+^[[1m› fix **the** test^[[0m
+^[[1m  in session.rs^[[0m"
+{
+	event user "list"; event text "I look.${nl}"; event call "ls" sh; event result "a${nl}" sh
+	event call "pwd" sh; event result "/home${nl}" sh; event result "boom" sh true
+	event text "# Done${nl}"; event user "thanks"; event user "go on"
+} | send
+draws "a whole conversation in one run" "
+^[[1m› list^[[0m
+I look.
+^[[36m▸ sh^[[0m ls
+^[[2m  a^[[0m
+^[[36m▸ sh^[[0m pwd
+^[[2m  /home^[[0m
+^[[31m  boom^[[0m
+^[[1;36mDone^[[0m
+
+^[[1m› thanks^[[0m
+
+^[[1m› go on^[[0m"
+{ event result "1${nl}2${nl}3${nl}4${nl}5${nl}6${nl}7${nl}" sh; event result "8" sh; } | send
+draws "two results in a row are counted apart" "^[[2m  1^[[0m
+^[[2m  2^[[0m
+^[[2m  3^[[0m
+^[[2m  4^[[0m
+^[[2m  5^[[0m
+^[[2m  6^[[0m
+^[[2m  … 1 more lines^[[0m
+^[[2m  8^[[0m"
+
 # A cut never leaves half an accented letter (BusyBox awk counts bytes): jq would read such
 # an output as longer than it is.
 total=$((total + 1))
@@ -92,12 +126,15 @@ jq -cn '{type: "later", text: "kept"}' | send
 draws "an unknown kind of event" "kept"
 
 # A look.conf changes the settings: other styles and marks, and no thinking.
-printf '%s\n' '# mine' 'heading underline' 'thinking hide' 'bullet -' 'code plain' 'call bold bright-blue' 'call_mark >' 'result_lines 1' > "$dir/mine/look.conf"
+printf '%s\n' '# mine' 'heading underline' 'thinking hide' 'bullet -' 'code plain' 'call bold bright-blue' 'call_mark >' 'result_lines 1' 'user cyan' 'user_mark >' > "$dir/mine/look.conf"
 { event thinking "hidden"; event text "# Title${nl}- a \`b\`"; } | send
 draws "a changed look.conf" "^[[4mTitle^[[0m
 - a b" "$dir/mine"
 event call "ls" sh | send
 draws "a changed call mark" "^[[1;94m> sh^[[0m ls" "$dir/mine"
+event user "hello" | send
+draws "a changed mark for what the person typed" "
+^[[36m> hello^[[0m" "$dir/mine"
 event result "1${nl}2${nl}" sh | send
 draws "a changed number of result lines" "^[[2m  1^[[0m
 ^[[2m  … 1 more lines^[[0m" "$dir/mine"
@@ -105,7 +142,7 @@ draws "a changed number of result lines" "^[[2m  1^[[0m
 # The look.conf of this folder: the renderer runs with it, and every name in it is a setting.
 # The shipped one holds the built-in settings.
 total=$((total + 1))
-said=$({ event thinking "a"; event text "# T${nl}- b"; event call "ls" sh; event result "x" sh; } | ./render 2>&1 > /dev/null) || said="./render failed. $said"
+said=$({ event user "u"; event thinking "a"; event text "# T${nl}- b"; event call "ls" sh; event result "x" sh; } | ./render 2>&1 > /dev/null) || said="./render failed. $said"
 if [ -n "$said" ]; then
 	wrong=$((wrong + 1))
 	echo "WRONG: this folder's look.conf: $said"

@@ -174,9 +174,7 @@ fn real_main() -> Result<(), String> {
         write(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         return Ok(());
     }
-    if agent.start() {
-        println!("[the last turn was interrupted before the model answered; your next message continues from there]");
-    }
+    agent.enter();
     loop {
         print!("\n{}› ", if agent.yolo { "yolo " } else { "" });
         let _ = io::stdout().flush();
