@@ -1,8 +1,8 @@
 #!/bin/sh
-# Checks the github tool: keys made in a temp home, temp repos, and a bare origin standing
-# in for GitHub, all offline; nothing is pushed anywhere and ssh is not called. The parts
-# that need the person's key added on GitHub were tried by hand; SOURCES.md says what.
-#   ~/balaur-os/extensions/github/check
+# Checks the git tool: keys made in a temp home, temp repos, and a bare origin standing in
+# for a host, all offline; nothing is pushed anywhere and ssh is not called. The parts that
+# need the person's key added on the host were tried by hand; SOURCES.md says what.
+#   ~/balaur-os/extensions/git/check
 set -eu
 cd "$(dirname "$0")"
 dir=$(mktemp -d)
@@ -48,50 +48,50 @@ is "propose with no commit on the branch" 1 err 'no commits on master past main'
 gitrepo onmain https://github.com/somebody/somewhere.git main
 run_ '{"command":"propose","title":"a change"}' "$dir/onmain"
 is "propose on main itself" 1 err 'already on main'
-gitrepo elsewhere https://gitlab.com/a/b master
-run_ '{"command":"key"}' "$dir/elsewhere"
-is "key with an origin not on GitHub" 1 err 'origin is not on GitHub'
+gitrepo bare "$dir/local.git" topic
+run_ '{"command":"key"}' "$dir/bare"
+is "key with a local origin" 1 err 'origin is a local path'
 
-# sync against a bare origin, no GitHub: a clone of main moves, is even, and a repo
-# without main gets it made.
-rm -rf "$dir/bare.git" "$dir/upstream" "$dir/work" "$dir/side"
+# sync against a bare origin: a clone of main moves, is even, and a repo without main gets
+# it made.
+rm -rf "$dir/bare.git" "$dir/upstream" "$dir/work2" "$dir/side"
 git init -q --bare -b main "$dir/bare.git"
 git init -q -b main "$dir/upstream"
 git -C "$dir/upstream" remote add origin "$dir/bare.git"
 git -C "$dir/upstream" -c user.name=check -c user.email=check@localhost commit -q --allow-empty -m first
 git -C "$dir/upstream" push -q origin main
-git clone -q "$dir/bare.git" "$dir/work"
+git clone -q "$dir/bare.git" "$dir/work2"
 git -C "$dir/upstream" -c user.name=check -c user.email=check@localhost commit -q --allow-empty -m second
 git -C "$dir/upstream" push -q origin main
-run_ '{"command":"sync"}' "$dir/work"
+run_ '{"command":"sync"}' "$dir/work2"
 is "sync fast-forwards a clone of main" 0 out 'main moved 1 commit:'
 is "sync lists what arrived" 0 out second
-run_ '{"command":"sync"}' "$dir/work"
+run_ '{"command":"sync"}' "$dir/work2"
 is "sync again says even" 0 out 'main is even with origin'
 git init -q -b other "$dir/side"
 git -C "$dir/side" remote add origin "$dir/bare.git"
 run_ '{"command":"sync"}' "$dir/side"
 is "sync makes a missing main" 0 out 'made the branch main'
 
-# propose against the bare origin: the push works and the request is handed over (a
-# remote that is not GitHub gets its own line).
-git clone -q "$dir/bare.git" "$dir/work2"
+# propose against the bare origin: the push works and the request is handed over without
+# a page (there is none for a local origin).
 git -C "$dir/work2" checkout -q -b topic
 git -C "$dir/work2" -c user.name=check -c user.email=check@localhost commit -q --allow-empty -m topic
 run_ '{"command":"propose","title":"a change"}' "$dir/work2"
 is "propose pushes and hands the request over" 0 out 'pushed topic'
-is "propose on a host that is not GitHub says so" 0 out "host's own web page"
+is "propose with no page says on your host" 0 out 'on your host'
 total=$((total + 1))
 if ! git -C "$dir/bare.git" rev-parse -q --verify refs/heads/topic > /dev/null; then
 	wrong=$((wrong + 1))
 	echo "WRONG: propose did not push the branch to the origin"
 fi
 
-# key in a fresh home: the pair is made, the public half is printed with the steps.
-rm -rf "$dir/home1"
+# key in a fresh home: the pair is made, the public half is printed with the steps, and
+# the steps name the host the origin points at.
+rm -rf "$dir/home1" "$dir/home2"
 run_ '{"command":"key"}' "$dir/onmain" "$dir/home1"
-is "key makes the pair" 0 out 'made the deploy key'
-is "key says where to add it" 0 out 'Deploy keys'
+is "key makes the pair" 0 out 'made the key'
+is "key says what to add and where" 0 out 'deploy key'
 total=$((total + 1))
 if [ ! -f "$dir/home1/.ssh/id_ed25519" ] || [ ! -f "$dir/home1/.ssh/id_ed25519.pub" ]; then
 	wrong=$((wrong + 1))
@@ -107,6 +107,9 @@ if [ "$(stat -c '%a' "$dir/home1/.ssh/id_ed25519" 2>/dev/null)" != "600" ]; then
 	wrong=$((wrong + 1))
 	echo "WRONG: the private key is not mode 600"
 fi
+gitrepo gitlab https://gitlab.com/group/sub/repo.git topic
+run_ '{"command":"key"}' "$dir/gitlab" "$dir/home2"
+is "key names the host of the origin" 0 out 'gitlab.com'
 
 echo "$total cases: $((total - wrong)) right, $wrong wrong."
 [ "$wrong" -eq 0 ]

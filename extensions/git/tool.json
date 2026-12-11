@@ -1,6 +1,6 @@
 {
-  "name": "github",
-  "description": "The git and ssh half of developing this repository: no token and no GitHub app, and no way to open, read or merge a pull request. \"key\" makes the deploy key the person adds on GitHub and switches origin to it; \"propose\" pushes the current branch and prints the link and the title and body for the pull request the person opens by hand; \"sync\" fast-forwards the local main to what is on GitHub and lists the new commits (after the person merges). The key is ~/.ssh/id_ed25519.",
+  "name": "git",
+  "description": "The git and ssh half of developing this repository, on whatever git host carries it: no token, no app, no provider in the code, and no way to open, read or merge a pull request. \"key\" makes the ssh key the person adds on the host and, once the host greets it, points origin at the ssh form; \"propose\" pushes the current branch and prints the branch names, the repository's page and the title and body for the pull request the person opens by hand; \"sync\" fast-forwards the local main to what is on the host and lists the new commits (after the person merges). The key is ~/.ssh/id_ed25519.",
   "parameters": {
     "type": "object",
     "properties": {
