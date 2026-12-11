@@ -118,7 +118,7 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | Console | The chat | Line input on the kernel console (inside tmux) or over SSH; text from the model and from commands is printed with control characters made harmless. The core renders no Markdown; a renderer does | Built |
 | Renderer | An extension draws the chat | An extension's executable `render` gets each reply, each unasked tool call and each result as JSON lines, and what it prints is shown with styles and the 16 colours let through and every other escape code made harmless, so it cannot move the cursor. The question, the call it is about and balaur's notes stay the core's. A renderer that fails is said once and the piece is drawn plainly | Built |
 | `look` | Markdown, colours and marks in the chat | The shipped renderer, in shell, jq and awk: headings, bold, code, lists and quotes are styled line by line; a table stays as typed. Settings in `look.conf`; a copy under another name in `~/.balaur/extensions` draws in its place | Built |
-| `github` | Pushes a branch and opens the pull request that develops this repository | A shipped extension in shell, jq and BusyBox wget over the GitHub REST API: `create` pushes the current branch and opens the request (or says which is open already), `list` and `show` read the open ones, `sync` fast-forwards `main` and prunes. The person's fine-grained token (this repository, contents and pull requests) is read from `~/.balaur/github.token`, printed to no one; git authenticates through the extension's askpass, and no git configuration is written | Built |
+| `github` | Pushes a branch and hands the person the pull request to open, then fast-forwards `main` after the merge | A shipped extension in shell and jq: `key` makes the deploy key and switches origin to it, `propose` pushes the current branch and prints the compare link and the title and body for the request the person opens on GitHub by hand, `sync` fast-forwards `main` and prunes. No token, no GitHub app: the tool cannot open, read or merge a pull request, and what the person merges is what the installer clones | Built |
 | Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill; the core's only tmux code reads back what a `$` command printed (`tmux.rs`) | Built |
 | Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), and `tmux wait-for` tells the parent it is done. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
 
@@ -195,10 +195,12 @@ its source does and its documentation does not promise. We don't build our own I
 
 **Decision:** a change reaches `main` only by a pull request the person merges. The installer
 clones this repository, so the merged state is what every install gets. Inside Balaur OS
-the `github` extension pushes the branch and opens the request; after the merge,
-`github sync` fast-forwards `main`, then `doas balaur-ship` installs extensions and skills.
-The person's token can push `main` directly too: branch protection on GitHub (require a
-pull request), which is theirs to turn on, is what makes the loop hold.
+the `github` extension pushes the branch and hands over the link and the words; the person
+opens and merges the request on GitHub, `github sync` fast-forwards `main`, then
+`doas balaur-ship` installs extensions and skills. No token and no app opens, reads or
+merges a pull request, and that is the gate. The person's deploy key can push `main`
+directly: branch protection on GitHub (require a pull request), which is theirs to turn
+on, is what makes the loop hold.
 
 ### Guardrails
 

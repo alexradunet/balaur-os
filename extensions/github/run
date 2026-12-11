@@ -1,22 +1,20 @@
 #!/bin/sh
-# github: the loop balaur-os develops itself by. A change is committed on a branch, this
-# tool pushes the branch and opens a pull request on GitHub, the person reviews and merges
-# it there, and `sync` fast-forwards main back. `list` and `show` read the pull requests in
-# between. Everything is git, BusyBox wget and jq on the REST API; the token is read from
-# ~/.balaur/github.token, printed to no one, and no git configuration is written: pushes
-# authenticate with the askpass in this folder.
+# github: the loop balaur-os develops itself by, with nothing but git and ssh. The person's
+# deploy key authenticates the pushes, a change is committed on a branch, `propose` pushes
+# the branch and gives the person the link and the words to open the pull request by hand,
+# and `sync` fast-forwards main back after the merge. No token and no GitHub app: the tool
+# cannot open, read or merge a pull request, that is the person's part.
 set -eu
 input=$(cat)
 fail() { echo "github: $*" >&2; exit 1; }
 dir=${BALAUR_EXT_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-answer=$tmp/answer
 
 command=$(printf '%s' "$input" | jq -r '.command // ""')
 case $command in
-create | list | show | sync) ;;
-*) fail "unknown command \"$command\": create, list, show or sync" ;;
+key | propose | sync) ;;
+*) fail "unknown command \"$command\": key, propose or sync" ;;
 esac
 
 # The git repository to work in: the input's path, else the working folder.
@@ -25,143 +23,115 @@ if [ -n "$path" ]; then
 	case $path in "~/"*) path="$HOME/${path#\~/}" ;; esac
 	cd "$path" || fail "cannot go to $path: the folder of the git repository"
 fi
+git rev-parse --git-dir > /dev/null 2>&1 ||
+	fail "no git repo here: run from the repository, or give path, its folder"
 
-# The repo on GitHub, owner/name: from the input, or from the origin remote of the git
-# repo in the working folder.
-repo=$(printf '%s' "$input" | jq -r '.repo // ""')
-if [ -z "$repo" ]; then
-	url=$(git remote get-url origin 2>/dev/null) ||
-		fail "no git repo with an origin remote here: run from the repository, or give repo as owner/name"
+# The repo on GitHub, owner/name: from the origin remote, or nothing when the remote is
+# not on GitHub. Sets $repo.
+github_repo() {
+	url=$(git remote get-url origin 2>/dev/null) || return 1
 	case $url in
 	https://github.com/*) repo=${url#https://github.com/} ;;
 	git@github.com:*) repo=${url#git@github.com:} ;;
-	*) fail "origin is not on GitHub: $url" ;;
+	ssh://git@github.com/*) repo=${url#ssh://git@github.com/} ;;
+	*) return 1 ;;
 	esac
 	repo=${repo%/}
 	repo=${repo%.git}
-fi
-case $repo in
-"" | *[!a-zA-Z0-9._/-]* | */*/*) fail "repo is owner/name, not: $repo" ;;
-esac
-
-# The token: a fine-grained one the person created on GitHub, for this repository, with
-# contents and pull requests. It lives only in this file, never in git.
-token_file=${BALAUR_GITHUB_TOKEN-$HOME/.balaur/github.token}
-token=""
-[ -s "$token_file" ] && token=$(cat "$token_file")
-if [ -z "$token" ] && [ "$command" != sync ]; then
-	fail "no token in $token_file: ask the person for one and put it there (extensions/github/README.md)"
-fi
-
-# api_get PATH, api_post PATH JSON-FILE: one call to the REST API. The answer lands in
-# $answer; an HTTP error returns 1 with the status in $status, for refused() to explain.
-api_get() {
-	status=""
-	wget -O "$answer" --header="Authorization: Bearer $token" --header="Accept: application/vnd.github+json" \
-		"https://api.github.com$1" 2>"$tmp/wget" && return 0
-	status=$(sed -n 's/.*HTTP\/1\.[01] \([0-9][0-9][0-9]\) .*/\1/p' "$tmp/wget" | tail -1)
-	return 1
-}
-api_post() {
-	status=""
-	wget -O "$answer" --header="Authorization: Bearer $token" --header="Accept: application/vnd.github+json" \
-		--header="Content-Type: application/json" --post-file="$2" "https://api.github.com$1" 2>"$tmp/wget" &&
-		return 0
-	status=$(sed -n 's/.*HTTP\/1\.[01] \([0-9][0-9][0-9]\) .*/\1/p' "$tmp/wget" | tail -1)
-	return 1
-}
-# refused WHAT REASON: the message for an API call that did not succeed.
-refused() {
-	case ${status:-} in
-	"") fail "GitHub did not answer: $(tail -1 "$tmp/wget")" ;;
-	401) fail "GitHub refused the token: it is wrong or expired; ask the person for a new one" ;;
-	403) fail "GitHub refused: the token lacks the permission, or its rate limit is used up" ;;
-	404) fail "GitHub has no ${1:-such thing} in $repo" ;;
-	422) fail "GitHub refused: ${2:-the request is not valid}" ;;
-	*) fail "GitHub answered HTTP $status" ;;
+	case $repo in
+	"" | *[!a-zA-Z0-9._-]/* | */*/* | */ | */*[!a-zA-Z0-9._-]) return 1 ;;
 	esac
 }
 
-create() {
-	git rev-parse --git-dir > /dev/null 2>&1 || fail "no git repo here: run from the repository"
+# keyfile: the deploy key and its public half.
+keyfile=$HOME/.ssh/id_ed25519
+
+key() {
+	github_repo || fail "origin is not on GitHub: this tool sets up a deploy key there"
+	if [ ! -f "$keyfile" ]; then
+		mkdir -p "$HOME/.ssh"
+		chmod 700 "$HOME/.ssh"
+		ssh-keygen -q -t ed25519 -C "balaur-os deploy key" -f "$keyfile" -N "" ||
+			fail "ssh-keygen could not make the key"
+		echo "made the deploy key $keyfile (no passphrase: pushes run unasked)."
+		added=no
+	else
+		added=yes
+	fi
+	# Does GitHub know the key? "successfully authenticated" is the yes in the greeting;
+	# ssh -T ends with 1 even then, so the text decides.
+	greeting=$(ssh -o BatchMode=yes -o ConnectTimeout=15 -T git@github.com 2>&1) || true
+	case $greeting in
+	*"successfully authenticated"*)
+		url=$(git remote get-url origin)
+		case $url in
+		git@github.com:*) ;;
+		*)
+			git remote set-url origin "git@github.com:$repo.git"
+			echo "origin now pushes through the key: git@github.com:$repo.git"
+			;;
+		esac
+		printf '%s\n' "$greeting" | head -1
+		echo "the key works; pushes and fetches go through it."
+		return 0
+		;;
+	*"Permission denied"*)
+		echo "GitHub does not know the key yet: add it, then run key again." ;;
+	*)
+		fail "GitHub did not answer: $(printf '%s' "$greeting" | tail -1)" ;;
+	esac
+	echo ""
+	echo "Add it on GitHub: $repo -> Settings -> Deploy keys -> Add deploy key,"
+	echo "paste this public key and allow write access:"
+	echo ""
+	sed 's/^/  /' "$keyfile.pub"
+	[ "$added" = yes ] || echo ""
+	[ "$added" = yes ] || echo "then run key again, and it switches this repo's pushes to it."
+}
+
+propose() {
 	title=$(printf '%s' "$input" | jq -r '.title // ""')
 	[ -n "$title" ] || fail "give title: what the pull request is about"
 	body=$(printf '%s' "$input" | jq -r '.body // ""')
-	draft=$(printf '%s' "$input" | jq -r '.draft // false')
-	case $draft in
-	true | false) ;;
-	*) fail "draft is true or false, not: $draft" ;;
-	esac
 	base=$(printf '%s' "$input" | jq -r '.base // "main"')
 	# A pull request needs a commit on the branch past the base.
 	git rev-parse --verify -q HEAD > /dev/null || fail "no commit in the repo yet: git commit first"
 	branch=$(git rev-parse --abbrev-ref HEAD)
 	[ "$branch" != HEAD ] || fail "no branch is checked out: git checkout -b <name> first"
 	[ "$branch" != "$base" ] || fail "already on $base: git checkout -b <name> makes the branch for the change"
-	# A pull request needs a commit on the branch past the base.
 	if ! behind=$(git rev-list --count "origin/$base..$branch" 2>/dev/null) || [ "$behind" -eq 0 ]; then
 		fail "no commits on $branch past $base: commit the change, or git fetch origin, first"
 	fi
-	# Push the branch; the askpass in this folder gives git the token and nothing else does.
-	GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$dir/askpass" git push -u origin "$branch" >"$tmp/push" 2>&1 ||
-		fail "pushing $branch did not work: $(tail -2 "$tmp/push" | tr '\n' ' ')"
-	jq -n --arg t "$title" --arg b "$body" --arg h "$branch" --arg bs "$base" --argjson d "$draft" \
-		'{title: $t, head: $h, base: $bs, draft: $d} + (if $b == "" then {} else {body: $b} end)' >"$tmp/req"
-	if ! api_post "/repos/$repo/pulls" "$tmp/req"; then
-		# A pull request for the branch may exist already: say which, instead of failing blind.
-		head=$(jq -rn --arg h "$repo:$branch" '$h | @uri')
-		if [ "$status" = 422 ] && api_get "/repos/$repo/pulls?head=$head&state=open" &&
-			[ "$(jq 'length' "$answer")" -gt 0 ]; then
-			fail "a pull request for $branch is open already: #$(jq -r '.[0].number' "$answer") $(jq -r '.[0].html_url' "$answer")"
+	git push -u origin "$branch" >"$tmp/push" 2>&1 || {
+		case $(cat "$tmp/push") in
+		*"terminal prompts disabled"*)
+			fail "the push had no key to authenticate with: run the key command once (it sets origin up), then propose again" ;;
+		*)
+			fail "pushing $branch did not work: $(tail -2 "$tmp/push" | tr '\n' ' ')" ;;
+		esac
+	}
+	# The link and the words for the person to open the pull request by hand.
+	if github_repo; then
+		qtitle=$(jq -rn --arg v "$title" '$v | @uri')
+		echo "pushed $branch; open the pull request on GitHub yourself:"
+		echo ""
+		echo "  https://github.com/$repo/compare/$base...$branch?expand=1&title=$qtitle"
+		echo ""
+		echo "  title: $title"
+		if [ -n "$body" ]; then
+			echo "  body:"
+			printf '%s\n' "$body" | sed 's/^/    /'
 		fi
-		refused "the pull request" "a request for $branch may exist already, or the branch has no commits past $base"
+	else
+		echo "pushed $branch to origin; open the pull request on the host's own web page (this tool knows GitHub's shape only)."
 	fi
-	echo "opened pull request #$(jq -r '.number' "$answer")"
-	echo "$(jq -r '.html_url' "$answer")"
-	echo "\"$title\" from $branch into $base"
-	if [ "$draft" = true ]; then
-		echo "it is a draft: mark it ready for review on GitHub"
-	fi
-}
-
-list() {
-	limit=$(printf '%s' "$input" | jq -r '.limit // 20')
-	case $limit in
-	"" | *[!0-9]*) fail "limit is a number, not: $limit" ;;
-	esac
-	[ "$limit" -le 100 ] || limit=100
-	api_get "/repos/$repo/pulls?state=open&per_page=$limit" || refused "pull requests"
-	if [ "$(jq 'length' "$answer")" -eq 0 ]; then
-		echo "no open pull requests on $repo"
-		return 0
-	fi
-	jq -r '.[] | "#\(.number) \(.title)\n    \(.html_url)  \(.head.ref) into \(.base.ref), by \(.user.login)"' "$answer"
-}
-
-show() {
-	number=$(printf '%s' "$input" | jq -r '.number // ""')
-	case $number in
-	"" | *[!0-9]*) fail "give number, the pull request to show" ;;
-	esac
-	api_get "/repos/$repo/pulls/$number" || refused "pull request #$number"
-	jq -r '"#\(.number) " + (if .merged then "merged by \(.merged_by.login // "?")"
-		else .state end) + ": \(.title)",
-		"from \(.head.ref) into \(.base.ref), by \(.user.login)",
-		"+\(.additions) -\(.deletions) in \(.changed_files) files, \(.comments) comments",
-		.html_url' "$answer"
 }
 
 sync() {
-	git rev-parse --git-dir > /dev/null 2>&1 || fail "no git repo here: run from the repository"
 	base=$(printf '%s' "$input" | jq -r '.base // "main"')
-	# Fetch what is on GitHub, and forget the branches that are gone from there.
-	if [ -n "$token" ]; then
-		GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$dir/askpass" git fetch --prune origin >"$tmp/fetch" 2>&1 ||
-			fail "fetching origin did not work: $(tail -2 "$tmp/fetch" | tr '\n' ' ')"
-	else
-		git fetch --prune origin >"$tmp/fetch" 2>&1 ||
-			fail "fetching origin did not work: $(tail -2 "$tmp/fetch" | tr '\n' ' ')"
-	fi
+	# Fetch what is on the origin, and forget the branches that are gone from there.
+	git fetch --prune origin >"$tmp/fetch" 2>&1 ||
+		fail "fetching origin did not work: $(tail -2 "$tmp/fetch" | tr '\n' ' ')"
 	old=$(git rev-parse --verify -q "$base") || old=""
 	here=""
 	git rev-parse --verify -q HEAD > /dev/null && here=$(git rev-parse --abbrev-ref HEAD)
@@ -190,8 +160,7 @@ sync() {
 }
 
 case $command in
-create) create ;;
-list) list ;;
-show) show ;;
+key) key ;;
+propose) propose ;;
 sync) sync ;;
 esac
