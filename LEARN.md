@@ -14,6 +14,7 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **BusyBox** — one small binary that acts as hundreds of Unix commands: sh, ls, mount, init, mdev, udhcpc and more.
 - **Package manager** — installs and removes software and its dependencies. On Alpine, `/etc/apk/world` lists only what you asked for, so it doubles as the system's shopping list.
 - **init / PID 1** — the first process the kernel starts. Every other process descends from it; if it dies, the kernel panics.
+- **`/etc/local.d`** — a folder of scripts that OpenRC's `local` service runs as root: each `*.start` file at the end of the boot, each `*.stop` file at shutdown. It is the stock way to run one thing at boot without writing a service. Balaur OS starts the head balaur from `/etc/local.d/balaur.start`.
 - **Daemon and supervisor** — a daemon is a background program with no terminal. A supervisor watches daemons and restarts them when they crash.
 - **Device manager** — when hardware appears, the kernel sends an event (a "uevent"). The device manager reacts: creates the file in `/dev`, sets permissions, loads the driver and its firmware.
 - **`/dev`, `/sys`, `/proc`** — virtual filesystems: devices as files, hardware details, and running processes, all readable with ordinary file tools.
@@ -49,7 +50,7 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **Skill** — a markdown file of instructions the agent loads when a task calls for it.
 - **Renderer (balaur)** — an extension's program that draws the chat: it gets the model's reply, tool calls and results as JSON lines and prints them styled. balaur lets through only styles and colours, so a renderer can add to the screen and never change what is already on it.
 - **SGR (Select Graphic Rendition)** — the escape code that sets how the next text looks: `ESC [ 1 ; 36 m` is bold and cyan, `ESC [ 0 m` ends every style. It moves nothing, which is why balaur can let a renderer use it.
-- **Head balaur** — the one balaur the person talks to, in the tmux session `balaur`. Typing `balaur` on any terminal joins it. The sub-agents it starts each run in their own tmux session with their own log.
+- **Head balaur** — the one balaur the person talks to, in the tmux session `balaur`. It starts at boot and keeps running when the person leaves with Ctrl+D. Typing `balaur` on any terminal joins it. The sub-agents it starts each run in their own tmux session with their own log.
 - **Fail open** — the opposite of fail closed: when the check itself breaks, the call goes through.
 - **Process group** — a set of processes the terminal treats as one job. balaur starts each command in its own, so one signal reaches the command and everything it started.
 - **Foreground and job control** — a terminal has one foreground process group. Only that group may read the keyboard or change the terminal's settings (the kernel stops any other that tries), and Ctrl+C goes to it alone. Handing that role to a command and taking it back is job control: shells do it for every command, and so does balaur.

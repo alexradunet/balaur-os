@@ -1,0 +1,16 @@
+#!/bin/sh
+# Balaur OS: starts the head balaur at boot. The installer puts this file at
+# /etc/local.d/balaur.start. OpenRC's `local` service, which the installer adds to the
+# default runlevel, runs every *.start file in that folder as root, at the end of the boot.
+#
+# The head balaur lives in the tmux session "balaur" of the user balaur (install/balaur).
+# With this file it is there before anyone logs in: the login on tty1 joins it, and Ctrl+D
+# there leaves it running (extensions/head). Nothing restarts a head that ended: the next
+# `balaur` typed on any terminal starts it again.
+#
+# su asks for no password here: root runs it, to become the user. -l gives that user's own
+# environment (HOME, PATH), as a login does. Nothing is printed: at boot nobody reads it.
+# A boot never fails because of this file.
+command -v tmux > /dev/null || exit 0
+su -l balaur -c 'tmux has-session -t =balaur 2> /dev/null || tmux new-session -d -s balaur env BALAUR_HEAD=1 /usr/local/bin/balaur' > /dev/null 2>&1 < /dev/null
+exit 0

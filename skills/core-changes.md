@@ -59,8 +59,9 @@ then `sed -n` that range. Each file starts with a `//!` comment that says what i
    from earlier commits.
 6. **Rebuild:** `balaur --rebuild`. It builds beside the running binary and switches
    only if the new one starts. The old one stays as `balaur --previous`.
-7. **Restart.** You keep running the old build until the person restarts you: they quit
-   with Ctrl+D (on tty1 and the serial console that logs them out) and log in again.
-   Tell them so, and what to try first.
+7. **Restart.** You keep running the old build until the person restarts you. Ctrl+D
+   only leaves, and you keep running: they quit you with Ctrl+B then Q (on tty1 and the
+   serial console that logs them out) and log in again, or type `balaur`. The new build
+   starts with the same conversation. Tell them so, and what to try first.
 8. **If the new build misbehaves,** the person starts `balaur --previous` *(not tried)*,
    and you `git revert` the commit, then rebuild.

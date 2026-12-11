@@ -73,6 +73,22 @@ the same time as `tmux.conf`, one undo line for each line.
   `#{e|m:%S,4}`. Write modulus as `m`: `#{e|%:...}` loses its `%:` to strftime, and the
   whole row comes out empty. A `%` in text empties its branch: write `#{a:37}`.
 
+- **A key that depends on the program in front.** `#{pane_current_command}` is the name
+  of the program that has the pane's terminal. `bind-key -n C-d if-shell -F
+  '#{m:balaur*,#{pane_current_command}}' detach-client 'send-keys C-d'` changes what
+  Ctrl+D does while balaur is in front and passes the key on otherwise (`-n`: no Ctrl+B
+  first). Its undo is `unbind-key -n C-d`. The shipped `head` extension does this: read it.
+- **A script beside the file.** `set-option -gF @mine_dir '#{d:current_file}'` keeps the
+  folder of the `tmux.conf` being loaded, so a hook can run a script from it:
+  `set-hook -g client-detached 'run-shell -b "#{@mine_dir}/leave"'`. The script gets
+  `TMUX` in its environment, so a plain `tmux list-clients` in it asks the same server.
+- **When the person leaves.** `client-detached` fires when a terminal detaches, and when
+  the program holding it is killed.
+- **Pressing keys in a test.** A key binding needs an attached terminal. A second
+  throwaway server can hold one: `tmux -L keys new-session -d 'env -u TMUX tmux attach
+  -t <name>'`, then `tmux -L keys send-keys C-d` types into it. Without `env -u TMUX`
+  the inner `tmux` asks the second server, not yours. `extensions/head/check` does this.
+
 Not tried here yet, so try them in a throwaway server first (`tmux -L try ...`):
 `#(command)` in the status line, `display-popup` and `display-menu` (they need an
 attached person).

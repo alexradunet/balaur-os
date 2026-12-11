@@ -1,0 +1,14 @@
+#!/bin/sh
+# Balaur OS, the `head` extension: ends yolo once the person has left. tmux runs this file
+# each time a client detaches (tmux.conf).
+#
+# Yolo is root without a password, switched on by the person for the time they are there.
+# The head balaur keeps running after they leave, so the rule must not: when no terminal is
+# attached to this tmux server any more, the rule is removed, and balaur, which checks for
+# it before a tool call, asks its questions again (agent.rs).
+#
+# doas -n never asks for a password: without the yolo rule it fails at once, and nothing
+# happens. A tmux that cannot be asked counts as nobody there.
+rule=/etc/doas.d/balaur-yolo.conf
+[ -z "$(tmux list-clients 2> /dev/null)" ] || exit 0
+doas -n sh -c "[ -e $rule ] && rm -f $rule && etckeeper commit 'balaur: yolo off, the person left' > /dev/null" 2> /dev/null || true

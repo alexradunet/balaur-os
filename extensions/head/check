@@ -1,0 +1,92 @@
+#!/bin/sh
+# Exits 0 when, with tmux.conf loaded: Ctrl+D in the session balaur detaches the client and
+# leaves balaur running; with another program in front, and in another session, Ctrl+D
+# reaches the program; a client that leaves while another stays ends nothing; the last
+# client to leave makes ./leave ask doas to remove the yolo rule; C-b Q ends balaur; and
+# tmux.off.conf undoes all of it.
+#
+# It uses two throwaway tmux servers, so the person's sessions do not change. The second
+# one holds the terminals that attach to the first: keys sent to it are keys a person types.
+# doas is a stand-in that writes down what it was asked, and balaur is bash under that name
+# (tmux reads the name of the program in front from its command line).
+set -e
+cd "$(dirname "$0")"
+here=$PWD
+tmp=$(mktemp -d)
+t() { tmux -S "$tmp/inner" "$@"; }
+o() { tmux -S "$tmp/outer" "$@"; }
+trap 't kill-server 2>/dev/null; o kill-server 2>/dev/null; rm -rf "$tmp"' EXIT
+fail() { echo "head/check: $1" >&2; exit 1; }
+# Waits until a command succeeds: tmux and the programs in it answer a moment later.
+until_ok() {
+	n=0
+	until "$@" > /dev/null 2>&1; do
+		n=$((n + 1))
+		[ "$n" -lt 50 ] || return 1
+		sleep 0.1
+	done
+}
+clients() { [ "$(t list-clients | wc -l)" -eq "$1" ]; }
+front() { [ "$(t display-message -p -t "$1" '#{pane_current_command}')" = "$2" ]; }
+# A terminal attached to a session of the first server: a pane of the second.
+attach() { o new-window -d -n "$1" "tmux -S '$tmp/inner' attach -t '=$2'"; }
+
+mkdir "$tmp/bin"
+printf '#!/bin/sh\necho "$*" >> "%s/doas.calls"\n' "$tmp" > "$tmp/bin/doas"
+chmod +x "$tmp/bin/doas"
+balaur="bash -c 'exec -a balaur bash -c \"while read -r line; do :; done\"'"
+PATH="$tmp/bin:$PATH" t -f /dev/null new-session -d -s balaur "$balaur"
+t new-session -d -s other "$balaur"
+o -f /dev/null new-session -d -s terminals 'sleep 600'
+t source-file tmux.conf
+[ "$(t show-options -gv @head_dir)" = "$here" ] || fail "@head_dir is not this folder"
+until_ok front =balaur: balaur || fail "the stand-in for balaur did not start"
+
+# Two terminals on balaur. Ctrl+D in one: it leaves, balaur stays, and yolo is not touched,
+# because somebody is still there.
+attach one balaur
+attach two balaur
+until_ok clients 2 || fail "the terminals did not attach"
+o send-keys -t one C-d
+until_ok clients 1 || fail "Ctrl+D did not detach the terminal"
+t has-session -t =balaur || fail "Ctrl+D ended balaur"
+sleep 0.3
+[ ! -e "$tmp/doas.calls" ] || fail "yolo was ended while a terminal was attached"
+
+# With a shell in front, in the session balaur, Ctrl+D reaches the shell.
+t new-window -t =balaur: 'bash --norc'
+until_ok front =balaur: bash || fail "the shell did not start"
+o send-keys -t two C-d
+until_ok front =balaur: balaur || fail "Ctrl+D did not reach the shell in front"
+clients 1 || fail "Ctrl+D detached the terminal instead of reaching the shell"
+
+# The last terminal leaves: ./leave asks doas, without a password, to remove the rule.
+o send-keys -t two C-d
+until_ok clients 0 || fail "Ctrl+D did not detach the last terminal"
+until_ok test -e "$tmp/doas.calls" || fail "leaving did not end yolo"
+grep -q -- '^-n sh -c .*rm -f /etc/doas.d/balaur-yolo.conf' "$tmp/doas.calls" || fail "doas was asked something else: $(cat "$tmp/doas.calls")"
+
+# In another session, Ctrl+D reaches the program, which ends, and its session with it.
+attach three other
+until_ok clients 1 || fail "the terminal did not attach to the other session"
+o send-keys -t three C-d
+until_ok sh -c "! tmux -S '$tmp/inner' has-session -t =other" || fail "Ctrl+D did not reach the program in another session"
+
+# C-b Q is the real Ctrl+D: balaur ends.
+attach four balaur
+until_ok clients 1 || fail "the terminal did not attach again"
+o send-keys -t four C-b Q
+until_ok sh -c "! tmux -S '$tmp/inner' has-session -t =balaur" || fail "C-b Q did not end balaur"
+
+# The undo, on a server that is still there.
+t -f /dev/null new-session -d -s undo 'sleep 600'
+t source-file tmux.conf
+t list-keys -T root | grep -q 'C-d  *if-shell' || fail "Ctrl+D is not bound"
+t list-keys -T prefix | grep -q 'prefix Q  *send-keys' || fail "C-b Q is not bound"
+t show-hooks -g | grep -q '^client-detached' || fail "the hook is not set"
+t source-file tmux.off.conf
+! t list-keys -T root | grep -q 'C-d  *if-shell' || fail "Ctrl+D is still bound"
+! t list-keys -T prefix | grep -q 'prefix Q  *send-keys' || fail "C-b Q is still bound"
+! t show-hooks -g | grep -q '^client-detached.*leave' || fail "the hook is still set"
+[ -z "$(t show-options -gv @head_dir 2> /dev/null)" ] || fail "@head_dir is still set"
+echo ok
