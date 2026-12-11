@@ -39,7 +39,7 @@ pub struct Profile {
     /// Where the key is read from when `key_env` doesn't give one; named in error messages.
     pub key_file: String,
     /// The environment variable the profile names for the key, if any. Commands balaur runs
-    /// don't inherit it (tools::HIDDEN_ENV).
+    /// don't inherit it (tools::hide_env).
     pub key_env: Option<String>,
     /// Fields added to every request body: `max_tokens`, `temperature`, a server's own switches.
     pub extra: Map<String, Value>,

@@ -13,7 +13,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,10 +25,26 @@ pub const MAX_OUTPUT: usize = 30_000;
 /// longest a character gets, so this always covers MAX_OUTPUT characters.
 const KEEP: usize = MAX_OUTPUT * 4;
 
-/// The environment variable holding the API key, when a provider names one (`key_env`).
-/// Commands don't inherit it. The key is still not secret from the agent, which runs as the
-/// same user and can read the same files; this only keeps it out of `env` and of logs.
-pub static HIDDEN_ENV: OnceLock<String> = OnceLock::new();
+/// The environment variables that hold API keys: every one a provider profile names
+/// (`key_env`), not only the profile in use, since /model changes it. Commands don't inherit
+/// them. A key is still not secret from the agent, which runs as the same user and can read
+/// the same files; this only keeps it out of `env` and of logs.
+static HIDDEN_ENV: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps the variable `name` out of every command started from now on.
+pub fn hide_env(name: &str) {
+    let mut hidden = HIDDEN_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    if !hidden.iter().any(|n| n == name) {
+        hidden.push(name.to_string());
+    }
+}
+
+/// Takes the key variables out of the environment `cmd` starts with.
+pub fn without_keys(cmd: &mut Command) {
+    for key in HIDDEN_ENV.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        cmd.env_remove(key);
+    }
+}
 
 pub fn sh_definition() -> Value {
     json!({
@@ -110,9 +126,7 @@ impl Outcome {
 /// Runs `cmd` with `input` on stdin, capturing the end of stdout and stderr, and kills its
 /// whole process group after `timeout`. The terminal is the command's while it runs.
 pub fn run(mut cmd: Command, input: &str, timeout: Duration) -> Outcome {
-    if let Some(key) = HIDDEN_ENV.get() {
-        cmd.env_remove(key);
-    }
+    without_keys(&mut cmd);
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -231,9 +245,7 @@ pub fn folder(cwd: &Path) -> PathBuf {
 /// output streams, it reads the keyboard, and a full-screen program works. There is no timeout:
 /// the person is there, and Ctrl+C is theirs.
 pub fn run_on_terminal(mut cmd: Command) -> End {
-    if let Some(key) = HIDDEN_ENV.get() {
-        cmd.env_remove(key);
-    }
+    without_keys(&mut cmd);
     cmd.process_group(0);
     let child = match cmd.spawn() {
         Ok(c) => c,
@@ -347,10 +359,13 @@ mod tests {
     fn the_key_variable_is_not_passed_on() {
         // The variable exists only inside this test's command line, so the test needs no
         // change to this process's own environment.
-        let _ = HIDDEN_ENV.set("BALAUR_TEST_KEY".into());
+        hide_env("BALAUR_TEST_KEY");
+        hide_env("BALAUR_TEST_KEY_TWO");
         let mut cmd = Command::new("/bin/sh");
-        cmd.arg("-c").arg("echo \"[${BALAUR_TEST_KEY:-none}]\"").env("BALAUR_TEST_KEY", "secret");
-        assert_eq!(run(cmd, "", Duration::from_secs(5)).stdout, "[none]\n");
+        cmd.arg("-c").arg("echo \"[${BALAUR_TEST_KEY:-none}] [${BALAUR_TEST_KEY_TWO:-none}] [$BALAUR_TEST_KEPT]\"");
+        cmd.env("BALAUR_TEST_KEY", "secret").env("BALAUR_TEST_KEY_TWO", "secret").env("BALAUR_TEST_KEPT", "kept");
+        // Every profile's key variable is hidden, not only the first one named.
+        assert_eq!(run(cmd, "", Duration::from_secs(5)).stdout, "[none] [none] [kept]\n");
     }
 
     #[test]

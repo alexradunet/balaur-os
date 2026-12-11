@@ -138,9 +138,9 @@ fn real_main() -> Result<(), String> {
         provider::choose(args.provider, &config, &all, &provider::real_env)?
     };
     let profile = provider::profile(&name, &config, &provider::real_env)?;
-    if let Some(key_env) = &profile.key_env {
-        let _ = tools::HIDDEN_ENV.set(key_env.clone());
-    }
+    // No command inherits a key: not this profile's, and not another's (/model changes it).
+    let named = all.iter().filter_map(|(_, p)| p["key_env"].as_str());
+    named.chain(profile.key_env.as_deref()).for_each(tools::hide_env);
     let client = chat::Client::new(profile);
     let log = args.session.map(PathBuf::from).unwrap_or_else(|| state.join("session.jsonl"));
     let session = session::Session::open(&log, args.new)?;

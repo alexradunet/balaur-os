@@ -21,7 +21,7 @@
 
 use crate::console::Styled;
 use crate::ext::Ext;
-use crate::tools::HIDDEN_ENV;
+use crate::tools;
 use nix::sys::signal::{killpg, Signal};
 use nix::unistd::Pid;
 use serde_json::Value;
@@ -57,9 +57,7 @@ impl Stream {
     pub fn start(dir: &Path, mut screen: Box<dyn Write + Send>) -> Option<Stream> {
         let mut cmd = Command::new(dir.join("render"));
         cmd.current_dir(dir).env("BALAUR_EXT_DIR", dir);
-        if let Some(key) = HIDDEN_ENV.get() {
-            cmd.env_remove(key);
-        }
+        tools::without_keys(&mut cmd);
         // Its own process group, so that it and what it started can be stopped together.
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
         let mut child = cmd.spawn().ok()?;
