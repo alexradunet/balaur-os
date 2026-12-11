@@ -77,6 +77,16 @@ event result "boom${nl}[exit 1]" sh true | send
 draws "a result that failed" "^[[31m  boom^[[0m
 ^[[31m  [exit 1]^[[0m"
 
+# A cut never leaves half an accented letter (BusyBox awk counts bytes): jq would read such
+# an output as longer than it is.
+total=$((total + 1))
+long="x$(awk 'BEGIN { for (i = 0; i < 200; i++) printf "é" }')"
+{ event call "$long" sh; event result "$long" sh; } | "$dir/base/render" > "$dir/cut"
+if [ "$(jq -Rs utf8bytelength "$dir/cut")" != "$(wc -c < "$dir/cut" | tr -d ' ')" ] || ! grep -q 'é …$' "$dir/cut"; then
+	wrong=$((wrong + 1))
+	echo "WRONG: a long line of accented letters was cut inside a letter"
+fi
+
 # An event of a kind this renderer does not know is drawn as plain text, not lost.
 jq -cn '{type: "later", text: "kept"}' | send
 draws "an unknown kind of event" "kept"

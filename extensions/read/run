@@ -26,13 +26,26 @@ range=$(printf '%s' "$input" | jq -r '[.offset // 1, .limit // 0] | map(tonumber
 # The file comes in on stdin: awk would take a name with = in it for a variable. After the
 # last line it prints, awk reads on to the end only to count the lines.
 awk -v start="${range% *}" -v limit="${range#* }" -v max="$max" '
+	# The first n characters of s. BusyBox awk counts bytes, so a cut can land inside a UTF-8
+	# character: the bytes of it already taken are let go, and no half character is printed.
+	function cut(s, n,    t, c) {
+		t = substr(s, 1, n)
+		c = substr(s, n + 1, 1)
+		if (c >= "\200" && c < "\300") {
+			while ((c = substr(t, length(t))) >= "\200" && c < "\300")
+				t = substr(t, 1, length(t) - 1)
+			t = substr(t, 1, length(t) - 1)
+		}
+		return t
+	}
 	NR < start || stop { next }
 	limit && shown == limit { stop = 1; next }
 	{
 		n = length($0) + 1
 		if (!shown && n > max) { # one line longer than a whole result: show its start
-			print substr($0, 1, max)
-			long = n - 1; shown = 1; stop = 1
+			piece = cut($0, max)
+			print piece
+			long = n - 1; kept = length(piece); shown = 1; stop = 1
 			next
 		}
 		if (used + n > max) { stop = 1; next }
@@ -47,7 +60,7 @@ awk -v start="${range% *}" -v limit="${range#* }" -v max="$max" '
 		}
 		last = start + shown - 1
 		if (long)
-			printf "\n[Line %d has %d characters; only the first %d are shown. For the rest, use sh: sed -n %dp FILE | cut -c %d-]\n", last, long, max, last, max + 1
+			printf "\n[Line %d has %d characters; only the first %d are shown. For the rest, use sh: sed -n %dp FILE | cut -c %d-]\n", last, long, kept, last, kept + 1
 		if (last < NR)
 			printf "\n[Lines %d-%d of %d. Use offset=%d to continue.]\n", start, last, NR, last + 1
 	}' < "$path"

@@ -103,5 +103,15 @@ if [ "$code" != 0 ] || [ "$(head -n 1 "$dir/out" | wc -c)" != 28001 ] ||
 	echo "WRONG: a line longer than a result: $(tail -n 3 "$dir/out")"
 fi
 
+# The same with accented letters: the cut must not leave half a letter (BusyBox awk counts
+# bytes), which jq would show by reading the output as longer than it is.
+total=$((total + 1))
+{ printf x; awk 'BEGIN { for (i = 0; i < 20000; i++) printf "é" }'; printf '\n'; } > "$f"
+read_ "$f"
+if [ "$code" != 0 ] || [ "$(jq -Rs utf8bytelength "$dir/out")" != "$(wc -c < "$dir/out" | tr -d ' ')" ]; then
+	wrong=$((wrong + 1))
+	echo "WRONG: a long line of accented letters was cut inside a letter"
+fi
+
 echo "$total cases: $((total - wrong)) right, $wrong wrong."
 [ "$wrong" -eq 0 ]
