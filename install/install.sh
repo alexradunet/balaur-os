@@ -17,20 +17,23 @@
 # the user balaur, and a rescue password for root. Everything that can fail (network, packages, balaur's source) happens
 # before the disk is touched: the erase is the last step.
 #
-# Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror over https, bash git rust cargo
-# build-base jq tmux etckeeper docs mandoc-apropos (and iw wpa_supplicant on a machine with
+# Result: hostname balaur, DHCP, BusyBox ntpd, the CDN mirror over https (main and community),
+# bash git rust cargo build-base jq tmux etckeeper docs mandoc-apropos, the graphical session's
+# sway foot seatd libudev-zero font-dejavu (and iw wpa_supplicant on a machine with
 # Wi-Fi), one admin user balaur (wheel; doas asks for the password every
 # time), root with the rescue password (console only) or locked, /etc under git (etckeeper),
 # balaur's source in ~balaur/balaur-os and its crates in ~balaur/.cargo, its extensions and skills in
 # /usr/local/share/balaur (root's copy: see install/balaur-ship), a `balaur` command
 # that builds the agent the first time it runs (install/balaur), and /etc/profile.d/balaur.sh,
-# which starts balaur in tmux at the balaur user's login on tty1 and the serial console.
+# which starts balaur in tmux at the balaur user's login on tty1 and the serial console, in a
+# sway session on tty1 when the machine has a screen (extensions/gui).
 #
 # Settings, from the environment: BALAUR_DISK (/dev/...), BALAUR_TZ (Europe/Bucharest),
 # BALAUR_KEYMAP ("us us"; default: the kernel's), BALAUR_SSH_KEY (installs openssh with that
 # key; password logins are off either way), BALAUR_YES=1 (erase the disk found without
 # asking), BALAUR_REBOOT=1, BALAUR_SOURCE (the git repository to clone; default the public
-# one), BALAUR_REF (a tag or branch of it; default its main branch).
+# one), BALAUR_REF (a tag or branch of it; default its main branch), BALAUR_GUI=0 (leave the
+# graphical session's packages out: a server that never has a screen).
 
 # vm/vm.sh install fills in the VM's public key here when it serves this file.
 BALAUR_SSH_KEY="${BALAUR_SSH_KEY:-}"
@@ -176,7 +179,9 @@ b_main() {
 	done
 
 	b_say "Package mirror"
-	setup-apkrepos -1
+	# -c: community too. The graphical session's packages are there, and Alpine upgrades
+	# them, Firefox's security fixes included, only from a repository that is listed.
+	setup-apkrepos -c -1
 	# The mirror list starts with a plain http address; the same server speaks https.
 	sed -i 's|^http://|https://|' /etc/apk/repositories
 	apk update --quiet
@@ -239,6 +244,17 @@ b_main() {
 	if [ -n "$(ls -d /sys/class/net/*/phy80211 2> /dev/null)" ]; then
 		apk add iw wpa_supplicant
 	fi
+	if [ "${BALAUR_GUI:-1}" != 0 ]; then
+		b_say "The graphical session: sway, foot, seatd"
+		# sway and foot, with balaur in a window (extensions/gui), for the logins a console
+		# cannot finish. libudev-zero takes the place of eudev-libs (apk swaps them): libinput
+		# then finds the keyboard and the mouse from /sys, with no udev daemon. seatd hands
+		# the screen and the input devices to the group seat. Firefox is not here: it is
+		# installed when a login needs it (skills/logins.md).
+		apk add sway foot seatd libudev-zero font-dejavu
+		rc-update --quiet add seatd default
+		addgroup balaur seat
+	fi
 
 	b_say "balaur: its source now, built on the disk the first time it runs"
 	# Only the source is fetched here (half a megabyte). Building it now would compile in the
@@ -278,7 +294,9 @@ b_main() {
 	# the tmux session "balaur", which runs since boot (/etc/local.d/balaur.start), or starts
 	# it (install/balaur): Ctrl+D logs out and leaves balaur running (extensions/head), and
 	# the next login comes back to it. tmux draws the status rows of the shipped extensions (the
-	# keys to know, a spinner while balaur works). Without tmux, balaur runs alone. The getties stay
+	# keys to know, a spinner while balaur works). Without tmux, balaur runs alone. On tty1 of a
+	# machine with a screen, the `gui` extension's session runs first: sway, with balaur in a
+	# foot window; its README says when it does not start. The getties stay
 	# as Alpine ships them, and tty2, SSH, tmux's own windows and root keep a plain shell:
 	# the ways in when balaur cannot start.
 	cat > /etc/profile.d/balaur.sh <<-'EOF'
@@ -292,6 +310,12 @@ b_main() {
 				echo "(Ctrl+Alt+F2). If balaur ever refuses every command after changing its own"
 				echo "extensions, stop it there (tmux kill-session -t balaur) and run balaur --safe."
 				echo
+				# On tty1 of a machine with a screen: sway, with balaur in a window. The login
+				# ends with sway; when sway cannot start or fails, balaur runs here instead.
+				gui=/usr/local/share/balaur/extensions/gui/session
+				if [ "$(tty)" = /dev/tty1 ] && [ -x "$gui" ]; then
+					"$gui" && exit
+				fi
 				balaur
 				exit
 				;;

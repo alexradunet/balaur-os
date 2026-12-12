@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Balaur OS</title>
-<meta name="description" content="A terminal-only OS you shape by asking: Alpine Linux as shipped, plus balaur, an agent that writes its own extensions on your machine. No two balaurs are alike.">
+<meta name="description" content="A minimal OS you shape by asking: Alpine Linux as shipped, plus balaur, an agent that writes its own extensions on your machine. No two balaurs are alike.">
 <meta property="og:title" content="Balaur OS: no two balaurs are alike">
 <meta property="og:description" content="Alpine Linux as shipped, plus an agent that grows on your machine by your asking.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2300aa00'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='20' font-weight='700' text-anchor='middle' fill='%23000'%3Eb%3C/text%3E%3C/svg%3E">
@@ -246,7 +246,7 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
     <p class="eyebrow"><b>Alpine Linux as shipped</b> + an agent that grows on your machine</p>
     <h1>No two balaurs<br>are alike.<span class="cur" aria-hidden="true"></span></h1>
     <p class="lede">
-      Balaur OS is a terminal-only operating system that you shape by asking.
+      Balaur OS is a minimal operating system that you shape by asking, headless or on a screen.
       It is stock Alpine Linux plus <b>balaur</b>, a small agent written in Rust, which
       writes its own tools, skills and settings on your PC and explains as it goes.
       Everyone starts from the same install. A month later, <b>yours is like no one else's.</b>
@@ -377,7 +377,7 @@ README says which file undoes it.</span>
       <div class="edge"><h3>Anything Alpine packages</h3><p>Alpine's kernel, init, packages and defaults, used as shipped. Whatever is in Alpine's repositories is one <code>doas apk add</code> away, after your password.</p></div>
       <div class="edge no"><h3>Nothing Alpine already ships, rebuilt</h3><p>No custom kernel, no patched tmux, no own ISO. Our work starts above the login prompt.</p></div>
       <div class="edge"><h3>Anything a terminal can show</h3><p>Shells, editors, compilers, full-screen programs in their own tmux sessions. 16 colours, bold and dim, ASCII and common accented letters.</p></div>
-      <div class="edge no"><h3>No desktop, no browser, no mouse</h3><p>No display server, compositor or web engine in the base. No images on the console. That is the deal.</p></div>
+      <div class="edge no"><h3>One small window manager, no desktop</h3><p>On a screen, sway shows balaur in a terminal window, and Firefox only for a login that needs a web page, after your yes. No desktop, no images in the chat. Without a screen, it is all text.</p></div>
       <div class="edge"><h3>Any model you can reach</h3><p>balaur speaks Chat Completions: a hosted service, or a server you run yourself (llama.cpp, vLLM, Ollama). No provider is built in.</p></div>
       <div class="edge no"><h3>What your PC has, and no more</h3><p>x86_64 with UEFI and a wired network, Wi-Fi, or a phone sharing its connection over USB. Tried on a 4 GB VM; real hardware only as far as recorded.</p></div>
       <div class="edge"><h3>Its own code, too</h3><p>balaur builds itself on the device: Rust, cargo and a C compiler are installed. A new build replaces the running one only once it starts.</p></div>

@@ -1,8 +1,9 @@
 # Balaur OS
 
-A minimal, terminal-only operating system for working with a coding agent, and for
-learning how Linux works while you do. It is Alpine Linux exactly as Alpine ships it,
-plus **balaur**: a small agent written in Rust that you talk to on the plain console.
+A minimal operating system for working with a coding agent, and for learning how Linux
+works while you do. It is Alpine Linux exactly as Alpine ships it, plus **balaur**: a
+small agent written in Rust that you talk to in a line-based chat, in a terminal window
+on a machine with a screen, or on the plain console, over SSH and on a headless server.
 balaur runs commands for you, explains what it does, and extends itself by writing
 small extensions.
 
@@ -17,6 +18,10 @@ a shell on your machine: read "What to know before you install" first.
   (llama.cpp, vLLM, Ollama). No provider is built in: the first run asks for a server's
   URL, API key and model, and tests them.
 - Rust, cargo and a C compiler on the device, because balaur builds itself there.
+- On a machine with a screen, a small graphical session: sway, with balaur in a terminal
+  window, so that a login that needs a web page (OAuth, two-factor, a CAPTCHA) can be
+  finished in Firefox, which balaur installs when you say yes. Without a screen, the same
+  chat runs on the console.
 
 ## Install
 
@@ -40,13 +45,13 @@ automatic network step, which picks the first interface it sees, and the install
 what you chose.
 
 It asks which disk to **erase**, a password for the user `balaur`, and a rescue
-password for root (keep that one on paper), then installs and tells you to reboot. Then log in as `balaur`: balaur runs since boot, and on the main console and the serial console your login joins it. Ctrl+D logs you out and leaves it running (tty2 gives a plain shell). The first start builds
+password for root (keep that one on paper), then installs and tells you to reboot. Then log in as `balaur`: balaur runs since boot, and on the main console and the serial console your login joins it. On a machine with a screen, the login on the main console opens sway with balaur in a window; Super+Shift+E ends it and logs you out. Ctrl+D closes balaur's window, or logs you out on the console, and leaves it running (tty2 gives a plain shell). For a server that never has a screen, start the install with `BALAUR_GUI=0 setup-alpine -f ...` to leave the graphical session out. The first start builds
 the agent (about a minute on four cores, with no network: the installer fetched what it
 needs) and asks for your model server.
 
 **No network after the reboot?** (A phone's tethering is off again, or Wi-Fi was not set
 up.) balaur says so and offers `n`, which runs `doas setup-interfaces -r` to connect, and
-`s`, a shell. A plain shell is always on tty2 (Ctrl+Alt+F2).
+`s`, a shell. A plain shell is always on tty2 (Ctrl+Alt+F2, also from sway).
 
 The script is short; read [install/install.sh](install/install.sh) before running it.
 It was tried on a 4 GB virtual machine; less memory is untested.
