@@ -167,7 +167,9 @@ pub fn body(profile: &Profile, system: &str, tools: &[Value], history: &[Value])
 /// one server's private data never reaches another, and its tool-call ids are re-issued in a
 /// form every server accepts. A reasoning field this server has streamed in this session, or
 /// the one its profile names, is put on every assistant message, empty if need be: some servers
-/// reject a tool loop where an earlier turn lacks it.
+/// reject a tool loop where an earlier turn lacks it. A prompt logged right after a tool result
+/// (what the person typed while the tools ran) is sent inside that result: some servers accept
+/// a prompt only after the model's turn.
 pub fn prepare(messages: &[Value], origins: &[Option<Value>], profile: &Profile) -> Vec<Value> {
     let me = profile.origin();
     let own = |i: usize| profile.reasoning != Reasoning::Drop && origins.get(i).is_some_and(|o| o.as_ref() == Some(&me));
@@ -208,7 +210,15 @@ pub fn prepare(messages: &[Value], origins: &[Option<Value>], profile: &Profile)
             }
             m
         })
-        .collect()
+        .fold(Vec::new(), |mut out: Vec<Value>, m| {
+            match out.last_mut() {
+                Some(last) if m["role"] == "user" && last["role"] == "tool" => {
+                    last["content"] = json!(format!("{}\n\n{}", text(last), text(&m)));
+                }
+                _ => out.push(m),
+            }
+            out
+        })
 }
 
 /// The text of a message: its content as a string, or its text parts joined (some servers send
@@ -839,6 +849,25 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"
         always.reasoning = Reasoning::Always("reasoning_content".into());
         let c = prepare(&messages, &origins, &always);
         assert_eq!((c[1]["reasoning_content"].as_str(), c[3]["reasoning_content"].as_str()), (Some(""), Some("")));
+    }
+
+    #[test]
+    fn a_prompt_after_a_tool_result_is_sent_inside_it() {
+        let messages = vec![
+            json!({"role": "user", "content": "go"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "sh", "arguments": "{}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "ok"}),
+            json!({"role": "user", "content": "use rust"}),
+            json!({"role": "user", "content": "not go"}),
+            json!({"role": "assistant", "content": "done"}),
+            json!({"role": "user", "content": "next"}),
+        ];
+        let a = test_profile("a", "m1");
+        let sent = prepare(&messages, &[None, Some(a.origin()), None, None, None, Some(a.origin()), None], &a);
+        let roles: Vec<&str> = sent.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "assistant", "user"]);
+        assert_eq!(sent[2], json!({"role": "tool", "tool_call_id": "c1", "content": "ok\n\nuse rust\n\nnot go"}));
+        assert_eq!(messages.len(), 7, "the log itself is left as it is");
     }
 
     #[test]

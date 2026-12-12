@@ -645,7 +645,7 @@ impl Agent {
                 continue;
             }
             let event = json!({"type": "user", "text": clean(&line)});
-            if !self.draw(&[event.clone()]) {
+            if !self.draw(std::slice::from_ref(&event)) {
                 plain(&event);
             }
             self.session.push(json!({"role": "user", "content": format!("{STEER}{line}")}))?;
@@ -1015,13 +1015,13 @@ fn preview(text: &str) {
 }
 
 /// Asks the person on the console. Anything but y or yes is a no, and so is the end of the
-/// input. Keys pressed before the question appeared don't count as an answer: they were parked
-/// and become steering for the model instead.
+/// input. Keys pressed before the question appeared don't count as an answer: they were parked,
+/// and become steering for the model after the tools, or wait for the prompt.
 fn ask(why: &str) -> bool {
     console::park_typed_ahead();
     print!("{CYAN}? {} Run it? [y/N] {RESET}", clean(why));
     let _ = io::stdout().flush();
-    matches!(console::read_line().unwrap_or_default().to_lowercase().as_str(), "y" | "yes")
+    matches!(console::read_answer().unwrap_or_default().to_lowercase().as_str(), "y" | "yes")
 }
 
 #[cfg(test)]
@@ -1320,10 +1320,12 @@ mod tests {
         let steered = content(&agent.session.messages[3]);
         assert_eq!(steered, format!("{STEER}use rust, not go"));
         assert_eq!(typed(steered), "use rust, not go");
-        // And the next request carries it after the tool result.
+        // And the next request carries it inside the tool result (system, prompt, call,
+        // result): some servers take a prompt only after the model's turn.
         let requests = requests.join().unwrap();
         let sent = requests[1]["messages"].as_array().unwrap();
-        assert_eq!((sent.len(), content(&sent[4])), (5, steered));
+        assert_eq!((sent.len(), sent[3]["role"].as_str()), (4, Some("tool")));
+        assert!(content(&sent[3]).ends_with(&format!("\n\n{steered}")));
         let _ = std::fs::remove_dir_all(&base);
     }
 
