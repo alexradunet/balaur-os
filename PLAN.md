@@ -12,7 +12,7 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 line-based chat on the plain Linux console, inside tmux, started at boot; ten shipped extensions (`permission-gate`,
 `skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`, `head`, `mail`) and ten skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
-(etckeeper). **Not built:** `screen` (our own terminal), Wi-Fi setup. Balaur OS follows no proven
+(etckeeper). **Not built:** `screen` (our own terminal). Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
 found, so treat every claim here as tried only as far as SOURCES.md says.
 
@@ -54,9 +54,9 @@ tool, and keeps its conversation in a log that survives restarts.
 4. **initramfs (mkinitfs)** loads the drivers needed to reach the disk.
 5. **init (BusyBox init, then OpenRC)** starts services in order.
 6. **Device manager (mdev)** creates the files in `/dev` and loads drivers.
-7. **Network**: wired interfaces get an address by DHCP; BusyBox ntpd sets the clock.
+7. **Network**: the interface chosen at install (a cable, Wi-Fi, a phone) gets an address by DHCP; BusyBox ntpd sets the clock.
 8. **Login**: Alpine's getty asks for the user `balaur` and the password you chose.
-9. **`balaur`**: there is one head balaur, in the tmux session `balaur`. `/etc/local.d/balaur.start` starts it at the end of the boot (OpenRC's `local` service), and a bare `balaur` typed on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`; inside tmux, `switch-client`). On tty1 and the serial console, `/etc/profile.d/balaur.sh` runs `balaur` in place of the login shell: Ctrl+D leaves and logs out, and balaur keeps running; Ctrl+B then Q quits it. Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. Without tmux, balaur runs alone, and Ctrl+D quits it. The first time, it builds the agent (about a minute) and asks for a model server. tty2, SSH, tmux's other windows and root get a plain shell, where `balaur` joins the head.
+9. **`balaur`**: there is one head balaur, in the tmux session `balaur`. `/etc/local.d/balaur.start` starts it at the end of the boot (OpenRC's `local` service), and a bare `balaur` typed on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`; inside tmux, `switch-client`). On tty1 and the serial console, `/etc/profile.d/balaur.sh` runs `balaur` in place of the login shell: Ctrl+D leaves and logs out, and balaur keeps running; Ctrl+B then Q quits it. Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. Without tmux, balaur runs alone, and Ctrl+D quits it. The first time, it builds the agent (about a minute, offline: the installer fetched the crates) and asks for a model server. If the build fails, or the network is down, the head shows how to connect and asks what to do; ending would log tty1 out. tty2, SSH, tmux's other windows and root get a plain shell, where `balaur` joins the head.
 10. **The agent** answers on that same console.
 
 ### What the installer puts on the disk
@@ -153,15 +153,16 @@ Read this as what holds today, not as intent.
 
 ## Networking and time
 
-**Decision:** Alpine's defaults: ifupdown-ng with BusyBox udhcpc on every wired
-interface, BusyBox ntpd for the clock, the package mirror over https. Wi-Fi is not set
-up yet (ROADMAP.md); a phone's connection shared over USB appears as a wired interface
-and is the way in on a Wi-Fi-only machine. Nothing listens on the network unless the
-installer was given an SSH key, and then only openssh, with keys only.
+**Decision:** Alpine's defaults: ifupdown-ng with BusyBox udhcpc, BusyBox ntpd, the
+mirror over https. `doas setup-interfaces -r` picks the interface and joins Wi-Fi; the
+installer adds its `iw` and `wpa_supplicant` on a machine with Wi-Fi, and setup-disk the
+firmware. A phone's USB tethering is a wired interface. Nothing listens on the network unless the installer was given an SSH
+key, and then only openssh, with keys only.
 
 | Option | For | Against | Verdict |
 | --- | --- | --- | --- |
 | ifupdown-ng + udhcpc | Already installed; one plain file (`/etc/network/interfaces`) | Static config | **Choose** |
+| `setup-interfaces` + wpa_supplicant | Alpine's own; asks the network and password | By hand | **Choose** |
 | NetworkManager, iwd, ConnMan | Automatic | D-Bus enters the base (iwd: *(unverified)*) | No |
 | BusyBox ntpd | Already in the image | Basic | **Choose** |
 | chrony | Accurate | One more daemon | Only if ntpd falls short |
@@ -219,7 +220,7 @@ A change of behaviour comes with its test.
 | --- | --- | --- |
 | `cargo test --locked` | The core, against a model server that lives in the tests: the agent loop, every hook event, the person's yes and no, retries, the session log; and the whole program run as a sub-agent | Built |
 | `extensions/*/check` | Each shipped extension that holds a program; the gate's table of 119 commands | Built |
-| `install/check` | The `balaur` command (a new build beside the old, the way back), `balaur-ship` and the start at boot, without root | Built |
+| `install/check` | The `balaur` command (a new build beside the old, the way back, the head's questions when it fails), `balaur-ship` and the start at boot, without root | Built |
 | `install/verify` | An installed system against "What keeps it safe" above | Built; the part only root can read was tried on stand-in files |
 | The installer | A whole install, by hand, in the VM | Not automated: it asks for passwords |
 
@@ -256,7 +257,7 @@ three direct dependencies.
 | Agent | balaur | Built | |
 | Display and keyboard | The kernel console; Alpine's `setup-keymap` | Built (stock) | `screen`, see ROADMAP.md |
 | Terminals | tmux | Built (stock, with a skill) | |
-| Network, time | ifupdown-ng + udhcpc (wired); BusyBox ntpd | Built (stock) | Wi-Fi, see ROADMAP.md |
+| Network, time | ifupdown-ng + udhcpc; `setup-interfaces` for Wi-Fi; BusyBox ntpd | Built (stock) | |
 | Rollback | Previous build, package cache, git (source, `~/.balaur`, `/etc`), VM snapshots | Built | See the table above |
 | Model providers | Any server speaking Chat Completions; none suggested | Built | A translating proxy for one that doesn't |
 
@@ -269,11 +270,3 @@ three direct dependencies.
 - [x] **balaur as a part of the system** (Dec 11, 2026): a head that starts at boot and stays. What was left out is in ROADMAP.md.
 - [x] **One account**, for now: you and the agent are the same user, and root takes your password each time. A second user for the agent's commands would put a real boundary around your home, but a short doas list is hardly possible (even "may run apk" equals root). The sandbox above is the cheaper next step.
 - [x] **Licence:** MIT.
-
-## Reviews
-
-An adversarial review of the whole repository (Dec 9, 2026) found the code better than
-this document: the earlier plan described a narrow doas list, enforced asking, a pinned
-kernel and A/B binaries, and none of them was true of the installed system. This
-rewrite states what holds, and the same change set made the missing parts true where
-that was cheap. That list and earlier review notes are in the git history.
