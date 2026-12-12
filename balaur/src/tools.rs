@@ -128,9 +128,12 @@ impl Outcome {
 pub fn run(mut cmd: Command, input: &str, timeout: Duration) -> Outcome {
     without_keys(&mut cmd);
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    // The keys are the command's from here on: the typed-ahead reader must not take them.
+    console::lend_keys(true);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
+            console::lend_keys(false);
             return Outcome { stdout: String::new(), stderr: format!("could not start: {e}"), end: End::NotStarted, dropped: 0 }
         }
     };
@@ -247,9 +250,12 @@ pub fn folder(cwd: &Path) -> PathBuf {
 pub fn run_on_terminal(mut cmd: Command) -> End {
     without_keys(&mut cmd);
     cmd.process_group(0);
+    // The keys are the command's from here on: the typed-ahead reader must not take them.
+    console::lend_keys(true);
     let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
+            console::lend_keys(false);
             eprintln!("could not start: {e}");
             return End::NotStarted;
         }

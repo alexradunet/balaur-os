@@ -28,6 +28,10 @@ const INTERRUPTED: &str = "(no reply: the turn was interrupted)";
 /// hooks, a `$` command, a yolo note. It is the model's to read, and is not shown again.
 const CONTEXT: &str = "\n\n<extension-context>\n";
 
+/// What opens a message the person typed while the model was working: steering, sent after the
+/// tool results that were already logged. The marker itself is not shown again (typed).
+const STEER: &str = "(the person typed this while you were working)\n";
+
 /// What the model is asked when the history is compacted.
 const COMPACT: &str = "Write a summary of this conversation so far, for yourself: it will replace the \
     history, and you will continue from it with nothing else. Keep the person's goals and \
@@ -69,6 +73,9 @@ pub struct Agent {
     /// Asks the person whether a call may run, with the reason: the question on the console.
     /// A field, so that a test can answer.
     pub ask: Box<dyn FnMut(&str) -> bool>,
+    /// What the person typed while the model was working, to steer it with after the tools
+    /// running now: the console's typed-ahead queue. A field, so that a test can say.
+    pub steering: Box<dyn FnMut() -> Vec<String>>,
 }
 
 impl Agent {
@@ -88,6 +95,7 @@ impl Agent {
             draws: io::stdout().is_terminal(),
             render_failed: None,
             ask: Box::new(ask),
+            steering: Box::new(console::take_steering),
         };
         agent.rescan();
         agent
@@ -623,6 +631,25 @@ impl Agent {
             }
             self.session.push(tool_message(id, &text))?;
         }
+        // What the person typed while the tools ran goes to the model now, after the results.
+        let lines = (self.steering)();
+        self.steer_lines(lines)?;
+        Ok(())
+    }
+
+    /// Sends the lines the person typed while the model was working to the model now, after the
+    /// tool results that are already in the log, each drawn like a message of theirs.
+    fn steer_lines(&mut self, lines: Vec<String>) -> Result<(), String> {
+        for line in lines {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let event = json!({"type": "user", "text": clean(&line)});
+            if !self.draw(&[event.clone()]) {
+                plain(&event);
+            }
+            self.session.push(json!({"role": "user", "content": format!("{STEER}{line}")}))?;
+        }
         Ok(())
     }
 
@@ -951,8 +978,10 @@ fn age(seconds: u64) -> String {
     }
 }
 
-/// What the person typed, from a prompt as it is logged: the context after it is left out.
+/// What the person typed, from a prompt or a steering message as it is logged: the steering marker
+/// before it, and the context after it, are left out.
 fn typed(content: &str) -> &str {
+    let content = content.strip_prefix(STEER).unwrap_or(content);
     content.find(CONTEXT).map_or(content, |end| &content[..end])
 }
 
@@ -986,9 +1015,10 @@ fn preview(text: &str) {
 }
 
 /// Asks the person on the console. Anything but y or yes is a no, and so is the end of the
-/// input. Keys pressed before the question appeared don't count as an answer.
+/// input. Keys pressed before the question appeared don't count as an answer: they were parked
+/// and become steering for the model instead.
 fn ask(why: &str) -> bool {
-    console::drop_typed_ahead();
+    console::park_typed_ahead();
     print!("{CYAN}? {} Run it? [y/N] {RESET}", clean(why));
     let _ = io::stdout().flush();
     matches!(console::read_line().unwrap_or_default().to_lowercase().as_str(), "y" | "yes")
@@ -1273,6 +1303,27 @@ mod tests {
         let block = |text: &str| format!("\n\n<extension-context>\n{text}\n</extension-context>");
         assert_eq!(content(&agent.session.messages[0]), format!("first{}{}", block("from the start"), block("with the prompt")));
         assert_eq!(content(&agent.session.messages[2]), format!("second{}{}", block("after the reply"), block("with the prompt")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn what_is_typed_while_the_model_works_is_steered_after_the_tools() {
+        let first = chunk(json!({"tool_calls": [call(0, "sh", r#"{"command":"sleep 0.1"}"#)]}), "tool_calls");
+        let (url, requests) = server(vec![first, chunk(json!({"content": "done"}), "stop")]);
+        let (mut agent, base) = agent("steer", url, ALLOW);
+        agent.steering = Box::new(|| vec!["use rust, not go".to_string()]);
+        assert_eq!(agent.user("go").unwrap(), "stop");
+        // The steering line is logged after the tool result, with the marker, and the marker
+        // is what is left out when the conversation is shown again.
+        let roles: Vec<&str> = agent.session.messages.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "user", "assistant"]);
+        let steered = content(&agent.session.messages[3]);
+        assert_eq!(steered, format!("{STEER}use rust, not go"));
+        assert_eq!(typed(steered), "use rust, not go");
+        // And the next request carries it after the tool result.
+        let requests = requests.join().unwrap();
+        let sent = requests[1]["messages"].as_array().unwrap();
+        assert_eq!((sent.len(), content(&sent[4])), (5, steered));
         let _ = std::fs::remove_dir_all(&base);
     }
 
