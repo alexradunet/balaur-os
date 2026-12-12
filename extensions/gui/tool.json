@@ -1,0 +1,19 @@
+{
+  "name": "gui",
+  "description": "Show things on the person's screen in the graphical session (sway), when one runs: list its windows, open a web address in Firefox, open a window on a tmux session, give a window the keys, or close one. Call browse for what only a browser can finish: a login page, OAuth, a single sign-on, a CAPTCHA, a two-factor prompt. The person types into the windows, never you. Without a session (SSH, the serial console, a machine with no screen) it says so: then give the person the address to open on another device.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["windows", "browse", "terminal", "focus", "close"],
+        "description": "windows: list the open windows (id, program, title). browse: open url in Firefox; a Firefox that is open is closed first, its pages go and its logins stay until the session ends. terminal: open a window attached to the tmux session named in session. focus: give the window id the keys. close: ask the window id to close."
+      },
+      "url": { "type": "string", "description": "For browse: the address, starting with https:// or http://." },
+      "session": { "type": "string", "description": "For terminal: the name of a tmux session (tmux ls lists them)." },
+      "id": { "type": "integer", "description": "For focus and close: the window's id, from windows." }
+    },
+    "required": ["action"]
+  },
+  "timeout": 90
+}

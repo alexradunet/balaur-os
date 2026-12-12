@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run by sway, for the gui tool's browse (swaymsg exec): opens the address written in the
+# file $1 in Firefox, with the session's own profile, and deletes the file. The address
+# travels in a file so that no part of it is ever read by a shell or by sway's parser.
+set -eu
+. "$(dirname "$0")/lib.sh"
+url=$(cat "$1")
+rm -f "$1"
+mkdir -p -m 700 "$profile"
+# No first-run pages, no question about the default browser, no question on close: the
+# tool closes Firefox to give it a new address.
+[ -e "$profile/user.js" ] || cat > "$profile/user.js" <<-'EOF'
+	user_pref("browser.shell.checkDefaultBrowser", false);
+	user_pref("browser.aboutwelcome.enabled", false);
+	user_pref("browser.startup.homepage_override.mstone", "ignore");
+	user_pref("browser.warnOnQuit", false);
+	user_pref("browser.tabs.warnOnClose", false);
+EOF
+exec firefox --no-remote --profile "$profile" "$url" > "$runtime/firefox.log" 2>&1

@@ -1,0 +1,225 @@
+#!/bin/sh
+# Exits 0 when ./session starts sway only where it should, with the settings the session
+# needs, and says why when it does not; and when ./run (the gui tool) lists, opens, shows
+# and closes windows through swaymsg, refuses what it must, and never lets a word of its
+# input reach sway's exec.
+#
+# sway, swaymsg, foot, firefox and id are stand-ins that write down what they were asked.
+# The socket a sway listens on is a tmux server's socket under sway's name, with the pid of
+# this script in it: the tool looks for a live process with that pid.
+set -eu
+cd "$(dirname "$0")"
+here=$PWD
+tmp=$(mktemp -d)
+# tmux's own sessions (terminal's job1) live in $tmp too, away from the person's.
+unset TMUX
+export TMUX_TMPDIR=$tmp
+stop() {
+	for s in "$tmp"/run/sway-ipc.* "$tmp/tmux-$(id -u)/default"; do
+		[ ! -S "$s" ] || tmux -S "$s" kill-server 2> /dev/null || true
+	done
+	rm -rf "$tmp"
+}
+trap stop EXIT
+wrong=0 total=0
+# same <name> <got> <wanted>
+same() {
+	total=$((total + 1))
+	if [ "$2" != "$3" ]; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1: got \"$2\", wanted \"$3\""
+	fi
+}
+# said <name> <text>: the last run printed a line holding <text>.
+said() {
+	total=$((total + 1))
+	if ! grep -q -e "$2" "$tmp/out"; then
+		wrong=$((wrong + 1))
+		echo "WRONG: $1: $(head -c 400 "$tmp/out")"
+	fi
+}
+
+realid=$(command -v id)
+mkdir "$tmp/bin" "$tmp/dri" "$tmp/home"
+export HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run
+# id: the real one, but with the groups this script chooses.
+cat > "$tmp/bin/id" <<END
+#!/bin/sh
+[ "\$*" = -nG ] && { cat "$tmp/groups"; exit; }
+exec $realid "\$@"
+END
+# sway: writes down its arguments and settings, then sleeps and exits as $tmp/sway says.
+cat > "$tmp/bin/sway" <<END
+#!/bin/sh
+echo "\$* | \$XDG_RUNTIME_DIR \$LIBSEAT_BACKEND \$WLR_RENDERER \$DBUS_SESSION_BUS_ADDRESS" > "$tmp/sway.calls"
+echo "a line of sway's log"
+# A Firefox that outlives sway by a second, on the session's profile.
+mkdir -p "\$XDG_RUNTIME_DIR/firefox"
+sleep 3 > /dev/null 2>&1 &
+ln -s "127.0.0.1:+\$!" "\$XDG_RUNTIME_DIR/firefox/lock"
+echo \$! > "$tmp/firefox.pid"
+read -r wait code < "$tmp/sway"
+sleep "\$wait"
+exit "\$code"
+END
+printf '#!/bin/sh\n' > "$tmp/bin/foot"
+chmod +x "$tmp/bin/id" "$tmp/bin/sway" "$tmp/bin/foot"
+PATH=$tmp/bin:$PATH
+echo "balaur wheel seat" > "$tmp/groups"
+
+# The session, with its display folder in $tmp and "at once" made one second.
+sed -e "s|^dri=/dev/dri\$|dri=$tmp/dri|" -e 's/^quick=10$/quick=1/' session > "$tmp/session"
+grep -q "^dri=$tmp/dri\$" "$tmp/session" && grep -q '^quick=1$' "$tmp/session" ||
+	{ echo "gui/check no longer fits ./session: look at how it moves dri and quick"; exit 1; }
+cp lib.sh sway.conf "$tmp/"
+# session_ <sway's seconds> <sway's exit code>: runs it; output in $tmp/out, exit in $code.
+session_() {
+	echo "$1 $2" > "$tmp/sway"
+	rm -f "$tmp/sway.calls"
+	code=0
+	sh "$tmp/session" > "$tmp/out" 2>&1 || code=$?
+}
+
+session_ 2 0
+same "with no display device, no sway" "$code $(test -e "$tmp/sway.calls" && echo ran)" "1 "
+said "and it says why" 'no display device'
+: > "$tmp/dri/card0"
+
+echo "balaur wheel" > "$tmp/groups"
+session_ 2 0
+same "outside the group seat, no sway" "$code $(test -e "$tmp/sway.calls" && echo ran)" "1 "
+said "and it says how to join it" 'addgroup [a-z0-9_-]* seat'
+echo "balaur wheel seat" > "$tmp/groups"
+
+mkdir -p "$HOME/.config/balaur"
+: > "$HOME/.config/balaur/gui-off"
+session_ 2 0
+same "the person's gui-off: no sway, and nothing said" "$code $(test -e "$tmp/sway.calls" && echo ran) $(cat "$tmp/out")" "1  "
+rm "$HOME/.config/balaur/gui-off"
+
+session_ 2 0
+same "a session that ran and ended: the login ends" "$code" 0
+same "sway gets this folder's config and the session's settings" "$(cat "$tmp/sway.calls")" \
+	"-c $tmp/sway.conf | $XDG_RUNTIME_DIR seatd pixman disabled:"
+same "its runtime folder is its own" "$(stat -c %a "$XDG_RUNTIME_DIR")" 700
+same "Firefox ended before its profile was deleted" "$(kill -0 "$(cat "$tmp/firefox.pid")" 2> /dev/null && echo running)" ""
+same "Firefox's profile is gone after it" "$(test -e "$XDG_RUNTIME_DIR/firefox" && echo there)" ""
+same "its output went to the log" "$(cat "$XDG_RUNTIME_DIR/sway.log")" "a line of sway's log"
+
+session_ 0 0
+same "a sway that ends at once: the console" "$code" 1
+said "and the end of its log is shown" "a line of sway's log"
+said "and the switch to stay on the console" 'gui-off'
+session_ 2 1
+same "a sway that fails: the console" "$code" 1
+
+mkdir -p "$HOME/.config/sway"
+: > "$HOME/.config/sway/config"
+session_ 2 0
+same "the person's own sway config wins" "$code $(cut -d'|' -f1 "$tmp/sway.calls")" "0  "
+
+mv "$XDG_RUNTIME_DIR" "$tmp/elsewhere"
+ln -s "$tmp/elsewhere" "$XDG_RUNTIME_DIR"
+session_ 2 0
+same "a runtime folder that is a link: no sway" "$code $(test -e "$tmp/sway.calls" && echo ran)" "1 "
+rm "$XDG_RUNTIME_DIR"
+mv "$tmp/elsewhere" "$XDG_RUNTIME_DIR"
+
+# --- the tool ---
+
+# swaymsg: get_tree prints $tmp/tree.json; a command is written down and changes the tree
+# the way sway would: browser adds a Firefox window, kill takes it away.
+cat > "$tmp/bin/swaymsg" <<'END'
+#!/bin/sh
+t=TMP
+[ "$SWAYSOCK" = "$(cat "$t/sockpath")" ] || { echo "swaymsg: wrong SWAYSOCK $SWAYSOCK" >&2; exit 1; }
+[ "$1" != -- ] || shift
+if [ "$1 $2" = "-t get_tree" ]; then cat "$t/tree.json"; exit; fi
+echo "$*" >> "$t/swaymsg.calls"
+case $* in
+"exec "*/browser" "*)
+	# What sway would run, with sh -c: the browser helper, with firefox a stand-in.
+	sh -c "${*#exec }"
+	jq '.nodes[0].nodes += [{"id":7,"type":"con","pid":200,"app_id":"firefox","name":"Sign in","focused":false}]' "$t/tree.json" > "$t/tree.new"
+	mv "$t/tree.new" "$t/tree.json"
+	;;
+'[app_id="firefox"] kill')
+	rm -f "$t/run/firefox/lock"
+	jq 'del(.nodes[0].nodes[] | select(.app_id == "firefox"))' "$t/tree.json" > "$t/tree.new"
+	mv "$t/tree.new" "$t/tree.json"
+	;;
+*"con_id=99"*) echo '[{"success":false,"error":"No matching node."}]'; exit 2 ;;
+esac
+echo '[{"success":true}]'
+END
+sed -i "s|^t=TMP\$|t=$tmp|" "$tmp/bin/swaymsg"
+# firefox: writes down its arguments, and holds the profile's lock as the real one does.
+cat > "$tmp/bin/firefox" <<END
+#!/bin/sh
+echo "\$*" > "$tmp/firefox.calls"
+ln -sf 127.0.0.1:+200 "\$3/lock"
+END
+chmod +x "$tmp/bin/swaymsg" "$tmp/bin/firefox"
+echo '{"id":1,"type":"root","nodes":[{"id":3,"type":"workspace","nodes":[{"id":4,"type":"con","pid":100,"app_id":"foot","name":"balaur","focused":true}],"floating_nodes":[]}]}' > "$tmp/tree.json"
+# run_ <json>: the tool; output in $tmp/out, exit in $code.
+run_() {
+	code=0
+	printf '%s' "$1" | BALAUR_EXT_DIR=$here sh ./run > "$tmp/out" 2>&1 || code=$?
+}
+
+run_ '{"action":"windows"}'
+same "with no sway running, the tool says so" "$code" 1
+said "and where a session comes from" 'logs in on tty1'
+
+# A sway that runs: its socket, with a live pid (this script's) in its name.
+sock=$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$$.sock
+tmux -S "$sock" -f /dev/null new-session -d 'sleep 600'
+echo "$sock" > "$tmp/sockpath"
+# One left by a sway that is gone does not count.
+tmux -S "$XDG_RUNTIME_DIR/sway-ipc.$(id -u).999999.sock" -f /dev/null new-session -d 'sleep 600'
+
+run_ '{"action":"windows"}'
+same "windows lists each window, and which has the keys" "$code $(tail -n 1 "$tmp/out")" "$(printf '0 4\tfoot\tbalaur\t(has the keys)')"
+
+run_ '{"action":"browse","url":"file:///etc/shadow"}'
+same "browse takes only http and https" "$code" 1
+rm -f "$tmp/swaymsg.calls"
+run_ '{"action":"browse","url":"https://example.com/a?b=1&c=$(reboot)'"'"';x"}'
+same "browse opens the address in Firefox" "$code" 0
+same "with the session's profile, the address untouched" "$(cat "$tmp/firefox.calls")" \
+	"--no-remote --profile $XDG_RUNTIME_DIR/firefox https://example.com/a?b=1&c=\$(reboot)';x"
+same "and no part of the address reached sway" "$(grep -c example "$tmp/swaymsg.calls")" 0
+same "the address's file is gone" "$(ls "$XDG_RUNTIME_DIR" | grep -c '^url\.')" 0
+said "it says it is on the person's screen" "person's screen"
+grep -q browser.shell.checkDefaultBrowser "$XDG_RUNTIME_DIR/firefox/user.js" ||
+	{ wrong=$((wrong + 1)); echo "WRONG: the profile has no user.js"; }
+total=$((total + 1))
+
+rm -f "$tmp/swaymsg.calls"
+run_ '{"action":"browse","url":"https://example.org"}'
+same "a second address closes the open Firefox, then opens it" "$code $(head -n 1 "$tmp/swaymsg.calls")" '0 [app_id="firefox"] kill'
+same "on the new address" "$(cut -d' ' -f4 "$tmp/firefox.calls")" "https://example.org"
+
+rm -f "$tmp/swaymsg.calls"
+tmux -f /dev/null new-session -d -s job1 'sleep 600'
+run_ '{"action":"terminal","session":"job1"}'
+same "terminal opens foot on the tmux session" "$code $(cat "$tmp/swaymsg.calls")" "0 exec foot tmux -u attach -t =job1"
+run_ '{"action":"terminal","session":"job1; reboot"}'
+same "a session name with other characters is refused" "$code" 1
+run_ '{"action":"terminal","session":"nojob"}'
+same "a session that does not exist is refused" "$code" 1
+
+rm -f "$tmp/swaymsg.calls"
+run_ '{"action":"focus","id":4}'
+same "focus" "$code $(cat "$tmp/swaymsg.calls")" "0 [con_id=4] focus"
+run_ '{"action":"close","id":"4; exec reboot"}'
+same "an id that is not a number is refused" "$code $(wc -l < "$tmp/swaymsg.calls")" "1 1"
+run_ '{"action":"close","id":99}'
+same "a window that is not there: sway says no, and so does the tool" "$code" 1
+run_ '{"action":"dance"}'
+same "an unknown action is refused" "$code" 1
+said "and the actions are named" 'windows, browse, terminal, focus or close'
+
+jq . tool.json > /dev/null
+echo "$total cases: $((total - wrong)) right, $wrong wrong."
+[ "$wrong" -eq 0 ]

@@ -1,0 +1,65 @@
+#!/bin/sh
+# The graphical session: sway, with balaur in a foot window. /etc/profile.d/balaur.sh runs
+# this at the person's login on tty1, and logs out when it exits 0. It exits 1 when there
+# is no session to be had, or when sway failed or ended at once; the login then runs
+# balaur on the console, as on a machine with no screen. It never starts sway on a machine
+# with no display device, so a server, a VM without a screen or SSH stays text.
+#
+# Skipped when ~/.config/balaur/gui-off exists: the person's switch back to the console.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+dri=/dev/dri
+# sway that ends sooner than this, or with an error, counts as failed.
+quick=10
+no() {
+	echo "The graphical session does not start: $*"
+	echo "balaur runs on the console instead."
+	exit 1
+}
+
+[ ! -e "$HOME/.config/balaur/gui-off" ] || exit 1
+ls "$dri"/card* > /dev/null 2>&1 || no "this machine has no display device ($dri/card*)."
+for p in sway foot; do
+	command -v "$p" > /dev/null || no "$p is not installed (doas apk add sway foot seatd libudev-zero font-dejavu)."
+done
+# seatd hands the screen and the input devices to members of the group seat.
+id -nG | tr ' ' '\n' | grep -qx seat || no "$(id -un) is not in the group seat (doas addgroup $(id -un) seat, then log in again)."
+# The folder must be this user's alone: sway and every program in the session keep their
+# sockets there. One that someone else made first, or a link, is refused.
+mkdir -p -m 700 "$runtime" 2> /dev/null
+[ -d "$runtime" ] && [ ! -L "$runtime" ] && [ "$(stat -c %u "$runtime")" = "$(id -u)" ] || no "$runtime is not a folder of $(id -un)'s."
+chmod 700 "$runtime"
+export XDG_RUNTIME_DIR="$runtime"
+# seatd, not logind: Alpine runs no logind. pixman: sway draws with the CPU, which works on
+# simpledrm, the display driver of a machine without a GPU driver. No D-Bus runs, and
+# Firefox stops looking for one.
+export LIBSEAT_BACKEND=seatd WLR_RENDERER="${WLR_RENDERER:-pixman}" DBUS_SESSION_BUS_ADDRESS=disabled:
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
+# The person's own ~/.config/sway/config is sway's first choice; this folder's sway.conf
+# (sway's stock config, then balaur's window) takes the place of /etc/sway/config.
+set --
+[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/sway/config" ] || set -- -c "$here/sway.conf"
+
+rm -rf "$profile"
+log=$runtime/sway.log
+echo "Starting the graphical session (sway). Its log: $log"
+start=$(date +%s)
+code=0
+sway "$@" > "$log" 2>&1 || code=$?
+took=$(($(date +%s) - start))
+# Firefox goes with sway, and writes to its profile while it ends: wait for it first.
+n=0
+until firefox_gone || [ "$n" -ge 50 ]; do
+	sleep 0.2
+	n=$((n + 1))
+done
+rm -rf "$profile"
+if [ "$code" -ne 0 ] || [ "$took" -lt "$quick" ]; then
+	echo "sway ended after ${took}s with exit code $code. The end of its log ($log):"
+	tail -n 5 "$log" | sed 's/^/  /'
+	echo "balaur runs on the console instead. To skip the graphical session at every login:"
+	echo "touch ~/.config/balaur/gui-off"
+	exit 1
+fi
+exit 0

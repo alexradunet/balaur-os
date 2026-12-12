@@ -1,0 +1,86 @@
+#!/bin/sh
+# gui: the agent's hands in the graphical session. It asks sway, through swaymsg, for the
+# windows, and has sway start programs, so that they belong to the session and not to this
+# call. Nothing typed by the person passes through here: the tool opens, shows and closes
+# windows, and the person types into them.
+set -eu
+here=${BALAUR_EXT_DIR:-$(cd "$(dirname "$0")" && pwd)}
+. "$here/lib.sh"
+input=$(cat)
+fail() { echo "gui: $*" >&2; exit 1; }
+field() { printf '%s' "$input" | jq -r --arg k "$1" '.[$k] // "" | tostring'; }
+# sway runs what follows `exec` with sh -c. Only fixed words and checked names go there.
+safe() { case $1 in "" | *[!A-Za-z0-9/._=-]*) return 1 ;; esac; }
+
+action=$(field action)
+SWAYSOCK=$(sock) || fail "no graphical session runs now. It starts when the person logs in on tty1 of a machine with a screen; over SSH, on the serial console and on a machine with no screen there is none."
+export SWAYSOCK
+tell() { swaymsg -- "$1" > /dev/null || fail "sway did not do it: $1"; }
+# windows: one line for each window: its id, its program, its title, and which has the keys.
+windows() {
+	swaymsg -t get_tree | jq -r '
+		recurse(.nodes[]?, .floating_nodes[]?)
+		| select(.pid != null)
+		| "\(.id)\t\(.app_id // .window_properties.class // "?")\t\(.name // "")\(if .focused then "\t(has the keys)" else "" end)"'
+}
+firefox_open() { windows | awk -F '\t' '$2 == "firefox"' | grep -q .; }
+# until_ok <seconds> <command...>
+until_ok() {
+	n=$(($1 * 5))
+	shift
+	until "$@"; do
+		n=$((n - 1))
+		[ "$n" -gt 0 ] || return 1
+		sleep 0.2
+	done
+}
+id_of() {
+	id=$(field id)
+	case $id in "" | *[!0-9]*) fail "give id, the number of a window (action windows lists them)" ;; esac
+}
+
+case $action in
+windows)
+	list=$(windows)
+	[ -n "$list" ] || { echo "No windows are open."; exit 0; }
+	printf 'id\tprogram\ttitle\n%s\n' "$list"
+	;;
+browse)
+	url=$(field url)
+	case $url in http://?* | https://?*) ;; *) fail "give url, an address that starts with https:// or http://" ;; esac
+	command -v firefox > /dev/null || fail "Firefox is not installed. It is 265 MiB: ask the person, then doas apk add firefox"
+	# Without D-Bus a running Firefox cannot be handed a new address: it is closed first.
+	# Its logins stay in the profile, which lives until sway ends.
+	if firefox_open; then
+		tell '[app_id="firefox"] kill'
+		until_ok 15 firefox_gone || fail "Firefox did not close within 15 s: the person may have a question open in it"
+	fi
+	file=$(mktemp "$runtime/url.XXXXXX")
+	printf '%s\n' "$url" > "$file"
+	safe "$here/browser" && safe "$file" || { rm -f "$file"; fail "a path holds characters sway would read: $here/browser $file"; }
+	tell "exec $here/browser $file"
+	until_ok 30 firefox_open || fail "Firefox did not open a window within 30 s: its log is $runtime/firefox.log"
+	echo "Firefox shows $url on the person's screen. Tell them what to do there; they type into it, not you."
+	windows | awk -F '\t' '$2 == "firefox"'
+	;;
+terminal)
+	s=$(field session)
+	case $s in "" | *[!A-Za-z0-9_-]*) fail "give session, the name of a tmux session (letters, digits, _ and -)" ;; esac
+	tmux has-session -t "=$s" 2> /dev/null || fail "no tmux session is named $s (tmux ls lists them)"
+	tell "exec foot tmux -u attach -t =$s"
+	echo "A window with the tmux session $s is open on the person's screen."
+	;;
+focus)
+	id_of
+	tell "[con_id=$id] focus"
+	echo "Window $id has the keys now."
+	;;
+close)
+	id_of
+	tell "[con_id=$id] kill"
+	echo "Window $id was asked to close."
+	;;
+*)
+	fail "give action: windows, browse, terminal, focus or close"
+	;;
+esac
