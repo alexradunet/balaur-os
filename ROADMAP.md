@@ -9,6 +9,7 @@ rule, a part is built when something real fails without it, not before. The term
 | --- | --- | --- |
 | A supervised service for the head balaur (below) | Only if needed | balaur crashes in use and nobody notices: today nothing restarts it but the next `balaur` |
 | Scheduled runs of balaur (below) | Only if needed | The person asks for a first scheduled task |
+| A graphical session in the base: sway starts at the person's login on tty1 with balaur in a window; Firefox on request (below) | Planned | Decided with the person on Dec 12, 2026. Tried in the VM (SOURCES.md); the installer step, the login script, the sway settings and the `gui` extension are not written |
 | `screen`, our own terminal (5 pieces: display, keyboard, emulator, text, images) | Postponed | A named program the person needs, and the exact thing that fails when it runs on the kernel console. Written here as a failing test before any code |
 | `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | A console font with the Romanian letters (`font-terminus`, `setfont` at boot) | Planned | The person reads Romanian on the console: the kernel's own font drops the marks of `ă ș ț` (SOURCES.md). Check first which Terminus font has the comma-below `ș ț` *(unverified)* |
@@ -50,7 +51,8 @@ once a program owns the display, `setfont` and `loadkeys` no longer apply.
 Two of our own rules decide this, and the cost should be said plainly. "Terminal-only"
 rules out a well-tested terminal under a minimal Wayland compositor (`foot` under
 `cage`, both packaged by Alpine), which would give almost everything below with no
-custom code. "No udev" is stricter than "Alpine as shipped" requires, since Alpine's own
+custom code. That route was tried on Dec 12, 2026, and "A graphical session on demand"
+below plans it as an extension. "No udev" is stricter than "Alpine as shipped" requires, since Alpine's own
 `setup-devd` offers udev. While both rules stay, the honest consequence is "the kernel
 console for a long time", with a console font (`font-terminus`) and `setup-keymap`.
 
@@ -158,6 +160,100 @@ hears from a child was put to the person on Dec 11, 2026:
 If plain `tmux` commands prove error-prone in transcripts, wrap the five that matter in
 an extension's tools. Tool names may hold only letters, digits, `_` and `-`, so
 `term_open`, not `term.open`.
+
+## A graphical session in the base (planned)
+
+**Decision:** sway, `foot`, `seatd`, a font and `libudev-zero` belong to the base, and the
+person's login on tty1 starts a sway session with balaur in a window. It was put to the
+person on Dec 12, 2026, after a login from the terminal alone proved too hard, and they
+chose it over a session started only on request. Firefox, for the logins a console cannot
+finish (OAuth, SSO, two-factor, CAPTCHA), stays a package installed on request: it is 265
+MiB. Balaur's Rust core does not change: a `gui` extension drives sway through
+`swaymsg`. Nothing here is built. What was tried is in SOURCES.md.
+
+```
+boot: OpenRC starts seatd and, from /etc/local.d, the head balaur in tmux (as today)
+login on tty1 -> /etc/profile.d/balaur.sh
+                   |-- sway starts (WLR_RENDERER=pixman: CPU drawing on simpledrm)
+                   |     |-- input: libinput -> libudev-zero (reads sysfs, no daemon)
+                   |     |-- foot -e balaur   joins the head in tmux (a bare balaur does)
+                   |     `-- firefox          on request, DBUS_SESSION_BUS_ADDRESS=disabled:
+                   `-- sway fails or ends: plain balaur on the console, as today
+agent's hands: swaymsg (windows and inputs as JSON), run from the head or from SSH
+rescue: tty2, SSH and root's login stay plain shells; Ctrl+Alt+F2 leaves sway (not tried)
+```
+
+Why the login script and not a service. The head already starts at boot and outlives
+the person's login (the `head` extension), so the window is only a view: closing it
+leaves balaur running, as Ctrl+D does on the console. The getty file stays untouched, a
+rule of this project. A sway that fails (a GPU the CPU drawing does not cover) costs one
+failed start and then the console, where the person is today. A service that started sway
+at boot, before any login, would put a graphical session on a machine nobody has logged in
+to, and a failure there would have no console to fall back to.
+
+What the VM trial showed, and what it did not:
+
+| Piece | Result |
+| --- | --- |
+| seatd as a normal user (group `seat`) | Works; its OpenRC service has to be in the boot runlevel |
+| libudev-zero in place of eudev-libs | apk swaps them (`eudev-libs` is purged, nothing else); sway then sees the keyboard and the mouse with no udev daemon and no `/run/udev` |
+| sway on simpledrm with `WLR_RENDERER=pixman` | Draws, with its bar; `swaymsg -t get_inputs` and `get_tree` answer in JSON |
+| Typing | A key sent through QEMU reached foot |
+| Firefox 161, no D-Bus daemon | Draws GitHub's sign-in page, with its Google, Apple and passkey buttons; about 900 MB of RAM in use with it open |
+| A whole login, a CAPTCHA, a passkey | Not tried |
+| A key plugged in after sway started | Not tried (libudev-zero wants uevents on netlink group 0x4, which `mdevd -O 0x4` sends and BusyBox mdev does not) *(unverified)* |
+| A real PC with the RTX 5060 Ti, a reboot, a second login | Not tried |
+
+What each choice was weighed against, with what the research found (read, not run, unless
+SOURCES.md says so):
+
+| Option | For | Against | Verdict |
+| --- | --- | --- | --- |
+| sway starts at the login on tty1, balaur in a window (`foot -e balaur`) | The person sees one thing, windows when they need them. No getty or service is touched; a failure falls back to the console | The console stops being the first sight of balaur, and a sway that starts but draws badly is a worse failure than one that does not start | **Chosen** by the person |
+| sway only when asked (a `gui start`, and back to the chat when it quits) | The console and the boot are untouched | A step before every login that needs a browser | Offered; the person chose the other |
+| sway, with libudev-zero | In Alpine's stable repository. `swaymsg` gives windows and inputs as JSON, so the agent can drive it from a command line. The only change to a package Alpine owns is one library swap, no daemon | Several MiB more than cage. libudev-zero is small and young next to eudev | **Chosen** |
+| cage | 54 KiB, one app fullscreen | No way for the agent to ask what is on the screen; one app at a time. Same libinput need | Kept as a smaller fallback; the start script holds the compositor as one line, so swapping it is small |
+| labwc | In the stable repository, 467 KiB, floating windows | Its README says it cannot be controlled with D-Bus, i3 or custom IPC, so the agent would have to fake key presses | No |
+| dwl | One C file, built on wlroots | Only in edge `testing`; configured by recompiling; no control interface by default | No |
+| eudev with udevd (`setup-devd udev`) | Alpine's documented way; works | Replaces mdev with a daemon, breaks rule 7 and may leave a boot without devices | Only if libudev-zero fails in use |
+| A script that writes `/run/udev/data/c13:N` for eudev's libudev | No daemon | About 20 lines of shell that classify devices, to test and keep | Fallback if libudev-zero fails |
+| Xorg with static evdev sections | Easy for an agent to drive (xdotool) | Old recipe, root or a seat provider, many security fixes in 2026 | No |
+| cog and WPE, Chromium on the DRM platform, Qt eglfs | No compositor | cog and wpewebkit are not in Alpine 3.25 or edge; cog needs libudev and libinput too; the rest are unproven on this display | No |
+| Device-code logins (GitHub, AWS, Cloudflare, Tailscale, Microsoft) and token prompts | No new package; the person types the code on their phone | Google's flow covers few scopes, work tenants may block Microsoft's, and cookie, CAPTCHA and two-factor sites cannot use it | Try first, as a skill alone; the session is for what it cannot do |
+| Headless Chromium reached through an SSH tunnel from the person's own browser | No compositor, one package | Screen input is unverified; no phone | Not tried; a later option |
+| Another distribution | Packages that assume udev | Every part of this project rests on Alpine as shipped, and the others run udev too | No |
+
+What would be built, in the order of trying it:
+
+1. A skill that says which logins a device code covers and prints the code and the address, with no new package. It can ship first.
+2. A start and a stop script for the session, in `extensions/gui/` and in `extensions.off/` until tried. The start script sets `XDG_RUNTIME_DIR` and `LIBSEAT_BACKEND=seatd`. The session has to be started from a login made after the `seat` group was added: a tmux server started before that has the old groups, and seatd refuses it.
+3. In `install/install.sh`, from `community` (a repository the installed system keeps commented out; the first trial passed it on the command line): `apk add sway libudev-zero seatd foot font-dejavu`, `rc-update add seatd default`, and `addgroup <user> seat`. Sway reads `/etc/sway/config.d/*`, which is where a file named `balaur` goes (rule 8): its `exec foot -e balaur`, and nothing else; the person's own `~/.config/sway/config` wins for anything they set.
+4. In `/etc/profile.d/balaur.sh`, on tty1 only: start sway, and run `balaur` on the console if sway ends within a few seconds or exits with an error. `install/check` gets a case for each branch, with a stand-in sway.
+5. A `gui` tool for the model, once the scripts are tried: `swaymsg` for the tree and the inputs, `exec` for programs, Firefox with its own profile that the stop script deletes.
+
+Rules this touches. Rule 5 ("terminal-only") ends: the base gains a Wayland compositor, and
+the criterion "Terminal-only" in PLAN.md and AGENTS.md has to be rewritten, with the
+person's yes on the wording, when the installer step is built. What stays terminal-only
+is the way in: the getties, tty2, SSH and root's login. Rule 7 holds: no D-Bus, systemd or
+udev daemon runs (`dbus-libs`, `libelogind` and `pipewire-libs` arrive as libraries, and
+`basu` with sway). Rule 8 is stretched once: libudev-zero replaces the package
+`eudev-libs`, which apk does by itself, on every install. Rule 9
+holds: the core names nothing, and the sway and Firefox commands live in the extension.
+PLAN.md and AGENTS.md change when the installer step is built and tried, not before;
+PLAN.md is at its size limit, so a section of it must shrink first. The installed size
+grows by the packages above (about 50, mostly Mesa, wlroots and fonts) on every install.
+
+Open, each to be settled by a trial in the VM:
+
+- [ ] A whole login with a password, two-factor code and CAPTCHA, typed by the person
+- [ ] A passkey (WebAuthn) from the VM
+- [ ] Hotplug: a keyboard plugged in after sway started, with `mdevd -O 0x4` or libudev-zero's helper
+- [ ] A reboot with seatd in the boot runlevel, and the installer adding the `seat` group
+- [ ] The same on the PC with the RTX 5060 Ti (simpledrm, CPU drawing only)
+- [ ] The login script on tty1: sway starts from it, `foot -e balaur` joins the head, and a sway that fails or ends falls back to `balaur` on the console
+- [ ] Ctrl+Alt+F2 from inside sway reaches the rescue login on tty2, and back
+- [ ] Closing the foot window leaves the head running, and the next login joins it
+- [ ] The `hints` and `mail` status rows still draw inside foot (they are tmux's, so they should)
 
 ## Hardware notes
 
