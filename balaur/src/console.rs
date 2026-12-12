@@ -6,17 +6,16 @@
 //!   - making text from the model or from a command safe to print;
 //!   - lending the terminal to a command while it runs (job control), the way a shell does.
 
-use nix::poll::{poll, PollFd, PollFlags};
+use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use nix::sys::signal::{killpg, SigSet, Signal};
 use nix::sys::termios::{self, LocalFlags, SetArg, SpecialCharacterIndices, Termios};
 use nix::unistd::{getpgrp, tcgetpgrp, tcsetpgrp, Pid};
 use std::fs::File;
 use std::io::{self, BufRead, IsTerminal, Read};
 use std::os::fd::AsFd;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::collections::VecDeque;
+use std::sync::{Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
 
 /// Text from the model or from a command, made safe to print. Control characters can move the
 /// cursor, recolour text or rewrite a line already on the screen, such as the command the
@@ -140,155 +139,280 @@ impl Lines {
         lines
     }
 
-    /// The partial line still held, at the end of the input.
+    /// The partial line still held, which the end of the input ends; it is held no more.
     fn flush(&mut self) -> Option<String> {
-        (!self.buf.is_empty()).then(|| String::from_utf8_lossy(&self.buf).trim().to_string())
+        let rest = std::mem::take(&mut self.buf);
+        (!rest.is_empty()).then(|| String::from_utf8_lossy(&rest).trim().to_string())
     }
 }
 
-/// The lines typed ahead of the prompt, and the ones parked before a question: steering, to send
-/// to the model after the operation that is running (take_steering). The receiver is there only
-/// when the input is a terminal and the reader thread runs; on a pipe, read_line reads the input
-/// directly and nothing is ever parked.
-struct TypedAhead {
-    rx: mpsc::Receiver<Option<String>>,
-    parked: Vec<String>,
+/// One thing the person typed that balaur has not used yet.
+#[derive(Debug, PartialEq)]
+enum Key {
+    Line(String),
+    /// Ctrl+D on an empty line: the end of the input, for the one read that meets it, as a
+    /// terminal gives it. The read after it waits for the person again.
+    End,
 }
 
-impl TypedAhead {
-    /// The next line, waiting for it; None at the end of the input (Ctrl+D).
-    fn read_line(&mut self) -> Option<String> {
-        self.rx.recv().ok().flatten()
+/// What the person typed and balaur has not used yet, in order: the lines typed ahead of the
+/// prompt or of a question, and the ones typed while balaur worked, which steer the model.
+struct Typed {
+    keys: VecDeque<Key>,
+    /// How many keys at the front were typed before the question now asked: they can't answer it.
+    parked: usize,
+    lines: Lines,
+    /// The terminal, read directly (not through std's buffer, which `poll` can't see into).
+    /// None in the tests, which feed the keys themselves.
+    input: Option<File>,
+    /// The terminal is lent to a command, or read for a secret: its keys are not ours to read.
+    lent: bool,
+    /// The terminal is gone (hung up, or reading it failed): nothing more will come.
+    gone: bool,
+}
+
+impl Typed {
+    fn new(input: Option<File>) -> Typed {
+        Typed { keys: VecDeque::new(), parked: 0, lines: Lines::new(), input, lent: false, gone: false }
     }
 
-    /// Moves the lines typed so far out of the queue, so that they cannot answer a question
-    /// asked now; they wait to be steered instead.
+    /// Bytes read from the terminal: the whole lines in them are queued.
+    fn feed(&mut self, bytes: &[u8]) {
+        let lines = self.lines.feed(bytes);
+        self.keys.extend(lines.into_iter().map(Key::Line));
+    }
+
+    /// A read met the end of the input (Ctrl+D). A partial line ends there, as a line, the way
+    /// a read up to the newline gave it; on an empty line it is the end. Two ends in a row are
+    /// one: the second could only end the same read.
+    fn end(&mut self) {
+        match self.lines.flush() {
+            Some(line) => self.keys.push_back(Key::Line(line)),
+            None if self.keys.back() != Some(&Key::End) => self.keys.push_back(Key::End),
+            None => {}
+        }
+    }
+
+    /// The keys typed so far go behind the question about to be asked, so that none of them
+    /// answers it unseen. An end of input among them is dropped: it was not meant for it.
     fn park(&mut self) {
-        while let Ok(Some(line)) = self.rx.try_recv() {
-            self.parked.push(line);
-        }
+        self.keys.retain(|k| *k != Key::End);
+        self.parked = self.keys.len();
     }
 
-    /// The parked lines and the ones queued since: what the person typed while balaur worked.
-    fn take(&mut self) -> Vec<String> {
-        let mut lines = std::mem::take(&mut self.parked);
-        while let Ok(Some(line)) = self.rx.try_recv() {
-            lines.push(line);
+    /// The answer to the question: the first key typed after it. None while there is none yet;
+    /// Some(None) for the end of the input, which is a no.
+    fn answer(&mut self) -> Option<Option<String>> {
+        Some(match self.keys.remove(self.parked)? {
+            Key::Line(line) => Some(line),
+            Key::End => None,
+        })
+    }
+
+    /// The next line for the prompt, parked ones first, since they were typed first. None while
+    /// there is none yet; Some(None) for the end of the input.
+    fn next(&mut self) -> Option<Option<String>> {
+        self.parked = 0;
+        Some(match self.keys.pop_front()? {
+            Key::Line(line) => Some(line),
+            Key::End => None,
+        })
+    }
+
+    /// The lines typed while balaur worked, to steer the model with: those at the front, up to
+    /// the first one that is for the prompt (`for_the_prompt`) or the end of the input. What was
+    /// typed after such a line waits for the prompt with it, in order.
+    fn steering(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        while let Some(Key::Line(line)) = self.keys.front() {
+            if for_the_prompt(line) {
+                break;
+            }
+            if let Some(Key::Line(line)) = self.keys.pop_front() {
+                lines.push(line);
+            }
         }
+        self.parked = self.parked.saturating_sub(lines.len());
         lines
     }
+
+    /// Reads what the terminal holds now, without waiting, unless its keys are lent. Called
+    /// with the lock held, so that no loan begins between the look and the read: a read from
+    /// the background would fail, or take a key that is the command's. In line mode the
+    /// terminal is ready only with a whole line or Ctrl+D, so the read returns at once. Says
+    /// whether it read anything.
+    fn pump(&mut self) -> bool {
+        if self.lent || self.gone {
+            return false;
+        }
+        let Some(input) = &self.input else { return false };
+        let mut fds = [PollFd::new(input.as_fd(), PollFlags::POLLIN)];
+        let ready = match poll(&mut fds, PollTimeout::ZERO) {
+            Ok(n) => n > 0,
+            Err(_) => false,
+        };
+        if !ready {
+            return false;
+        }
+        let events = fds[0].revents().unwrap_or(PollFlags::empty());
+        if events.intersects(PollFlags::POLLERR | PollFlags::POLLNVAL) {
+            self.gone = true;
+            return false;
+        }
+        let mut chunk = [0u8; 4096];
+        let mut input: &File = input;
+        match input.read(&mut chunk) {
+            Ok(0) => {
+                self.end();
+                // Hung up (the SSH connection, the terminal closed): no key will come again.
+                self.gone = events.contains(PollFlags::POLLHUP);
+            }
+            Ok(n) => self.feed(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => return false,
+            Err(_) => {
+                self.gone = true;
+                return false;
+            }
+        }
+        true
+    }
 }
 
-static TYPED: Mutex<Option<TypedAhead>> = Mutex::new(None);
+/// Whether a line typed while balaur worked is for the prompt and not for the model: it starts
+/// with `/` or `$`, so it may be a command of balaur's own (`/yolo off`, `/new`, `$ ls`). It
+/// runs at the prompt, as typed; a message that only starts that way reaches the model there.
+fn for_the_prompt(line: &str) -> bool {
+    line.starts_with('/') || line.starts_with('$')
+}
 
-/// True while the terminal is lent to a command: the keys are the command's then (a password,
-/// Ctrl+C), and the reader below must not take them. What the command did not read stays in the
-/// terminal's queue and is picked up when the loan ends.
-static LENT: AtomicBool = AtomicBool::new(false);
+/// What was typed and not used yet. Some only while the reader thread runs, on a terminal; on a
+/// pipe, read_line reads the input directly and nothing is ever queued.
+static TYPED: Mutex<Option<Typed>> = Mutex::new(None);
 
-/// Says whether the terminal is lent to a command now. Set before the command is spawned, so that
-/// no key goes to the reader in between, and cleared when the loan ends.
+/// Rung when keys arrive, when a loan ends and when the terminal is gone.
+static CHANGED: Condvar = Condvar::new();
+
+/// Says whether the terminal's keys belong to someone else now: a command it is lent to (a
+/// password, Ctrl+C), or `read_hidden`. Set before the command is spawned, so that no key goes
+/// to the reader in between, and cleared when the loan ends; the reader then takes what the
+/// command left unread.
 pub fn lend_keys(lent: bool) {
-    LENT.store(lent, Ordering::SeqCst);
+    if let Some(t) = TYPED.lock().unwrap().as_mut() {
+        t.lent = lent;
+    }
+    CHANGED.notify_all();
 }
 
 /// Starts the thread that queues what the person types while balaur works, so that a message
 /// written during an answer can be sent to the model as steering once the operation running
 /// now is over. Only on a terminal: input from a pipe is read at the prompt, as before.
 pub fn start_typed_ahead() {
-    if !io::stdin().is_terminal() || TYPED.lock().unwrap().is_some() {
+    let stdin = io::stdin();
+    if !stdin.is_terminal() || TYPED.lock().unwrap().is_some() {
         return;
     }
-    let (tx, rx) = mpsc::channel::<Option<String>>();
-    thread::spawn(move || {
-        let stdin = io::stdin();
-        let mut lines = Lines::new();
-        loop {
-            // While the terminal is lent, the keys belong to the command: wait without reading.
-            if LENT.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-            let mut fds = [PollFd::new(stdin.as_fd(), PollFlags::POLLIN)];
-            let ready = match poll(&mut fds, 100u16) {
-                Ok(n) => n,
-                Err(_) => {
-                    let _ = tx.send(None);
-                    return;
-                }
-            };
-            // Lent again while waiting: leave the keys to the command.
-            if ready == 0 || LENT.load(Ordering::SeqCst) {
-                continue;
-            }
-            let mut chunk = [0u8; 512];
-            match stdin.lock().read(&mut chunk) {
-                // The input ended (Ctrl+D): the line still held goes, then None.
-                Ok(0) => {
-                    if let Some(line) = lines.flush() {
-                        let _ = tx.send(Some(line));
-                    }
-                    let _ = tx.send(None);
-                    return;
-                }
-                Ok(n) => {
-                    for line in lines.feed(&chunk[..n]) {
-                        if tx.send(Some(line)).is_err() {
-                            return;
-                        }
-                    }
-                }
-                Err(_) => {
-                    let _ = tx.send(None);
-                    return;
+    let Ok(input) = stdin.as_fd().try_clone_to_owned() else { return };
+    *TYPED.lock().unwrap() = Some(Typed::new(Some(File::from(input))));
+    thread::spawn(|| loop {
+        // While the keys are lent, wait for the loan to end without looking at the terminal.
+        {
+            let mut typed = TYPED.lock().unwrap();
+            loop {
+                match typed.as_ref() {
+                    Some(t) if t.gone => return,
+                    Some(t) if t.lent => typed = CHANGED.wait(typed).unwrap(),
+                    _ => break,
                 }
             }
         }
+        // Wait for a key without the lock, then read it with the lock held. An interrupted
+        // wait only looks again.
+        let stdin = io::stdin();
+        let mut fds = [PollFd::new(stdin.as_fd(), PollFlags::POLLIN)];
+        if poll(&mut fds, PollTimeout::NONE).is_err() {
+            continue;
+        }
+        if let Some(t) = TYPED.lock().unwrap().as_mut() {
+            t.pump();
+        }
+        CHANGED.notify_all();
     });
-    *TYPED.lock().unwrap() = Some(TypedAhead { rx, parked: Vec::new() });
+}
+
+/// Waits on the queue until `take` gives a key or the terminal is gone.
+fn wait_for(take: fn(&mut Typed) -> Option<Option<String>>) -> Option<String> {
+    let mut typed = TYPED.lock().unwrap();
+    loop {
+        let t = typed.as_mut()?;
+        if let Some(key) = take(t) {
+            return key;
+        }
+        if t.gone {
+            return None;
+        }
+        typed = CHANGED.wait(typed).unwrap();
+    }
 }
 
 /// One line the person typed, trimmed. None when the input has ended (Ctrl+D). With the reader
 /// running, the line comes from its queue, so what was typed ahead of the prompt is read too; on
 /// a pipe, the input is read directly. Bytes that are not UTF-8 are replaced, never fatal.
 pub fn read_line() -> Option<String> {
-    let mut typed = TYPED.lock().unwrap();
-    match typed.as_mut() {
-        Some(t) => t.read_line(),
-        None => {
-            let mut bytes = Vec::new();
-            match io::stdin().lock().read_until(b'\n', &mut bytes) {
-                Ok(n) if n > 0 => Some(String::from_utf8_lossy(&bytes).trim().to_string()),
-                _ => None,
-            }
-        }
+    if TYPED.lock().unwrap().is_some() {
+        return wait_for(Typed::next);
+    }
+    let mut bytes = Vec::new();
+    match io::stdin().lock().read_until(b'\n', &mut bytes) {
+        Ok(n) if n > 0 => Some(String::from_utf8_lossy(&bytes).trim().to_string()),
+        _ => None,
     }
 }
 
+/// The answer to a question asked after `park_typed_ahead`: the first line typed since. None
+/// when the input ended (Ctrl+D), which is a no; the next read waits for the person again.
+pub fn read_answer() -> Option<String> {
+    if TYPED.lock().unwrap().is_some() {
+        return wait_for(Typed::answer);
+    }
+    read_line()
+}
+
 /// Parks what was typed before now, so that keys pressed ahead of a question, or lines pasted
-/// after a prompt, can't answer it unseen; they are steered instead (take_steering). Only a
-/// terminal has such a queue; input from a pipe or a file is left alone.
+/// after a prompt, can't answer it unseen; they are steered instead (take_steering), or wait
+/// for the prompt. Only a terminal has such a queue; input from a pipe or a file is left alone.
 pub fn park_typed_ahead() {
     if let Some(t) = TYPED.lock().unwrap().as_mut() {
         t.park();
     }
 }
 
-/// What the person typed while balaur was working, parked before a question or queued since:
-/// to be sent to the model after the operation running now, as steering.
+/// What the person typed while balaur was working, to be sent to the model after the operation
+/// running now, as steering. What the last command left unread in the terminal is read first:
+/// its loan has just ended, and the reader may not have looked yet. A line for the prompt, and
+/// what follows it, stay queued for the prompt.
 pub fn take_steering() -> Vec<String> {
     match TYPED.lock().unwrap().as_mut() {
-        Some(t) => t.take(),
+        Some(t) => {
+            while t.pump() {}
+            t.steering()
+        }
         None => Vec::new(),
     }
 }
-
-
 
 /// `read_line` with the terminal's echo off, for a secret. None when the person pressed Ctrl+C
 /// or the input ended. While it reads, Ctrl+C is an ordinary key that ends the line (not a
 /// signal that would kill balaur with the echo still off), so the terminal is always restored.
 pub fn read_hidden() -> Option<String> {
+    // The keys are the secret's: the typed-ahead reader must not take them, or the secret could
+    // reach the model as steering.
+    lend_keys(true);
+    let secret = read_hidden_here();
+    lend_keys(false);
+    secret
+}
+
+fn read_hidden_here() -> Option<String> {
     let stdin = io::stdin();
     let saved = termios::tcgetattr(&stdin).ok(); // None when the input is not a terminal
     if let Some(mut quiet) = saved.clone() {
@@ -362,12 +486,13 @@ fn lend_inner(group: u32) -> Option<Lent> {
 impl Drop for Lent {
     fn drop(&mut self) {
         let _ = tcsetpgrp(&self.tty, self.ours);
-        // The loan is over: the typed-ahead reader may take what the command left unread.
-        lend_keys(false);
         // A command killed at a password prompt leaves the echo off: put the settings back.
         if let Some(settings) = &self.settings {
             let _ = termios::tcsetattr(&self.tty, SetArg::TCSADRAIN, settings);
         }
+        // The loan is over, and the settings are balaur's again (a line ends with a newline):
+        // the typed-ahead reader may take what the command left unread.
+        lend_keys(false);
     }
 }
 
@@ -437,24 +562,93 @@ mod tests {
     }
 
     #[test]
-    fn parked_lines_cannot_answer_a_question_and_steering_takes_them_all() {
-        let (tx, rx) = mpsc::channel();
-        let mut t = TypedAhead { rx, parked: Vec::new() };
-        tx.send(Some("typed before the question".into())).unwrap();
+    fn keys_typed_before_a_question_cannot_answer_it_and_steer_the_model_instead() {
+        let mut t = Typed::new(None);
+        t.feed(b"typed before the question\n");
         t.park();
-        // Nothing is left in the queue for a read_line to answer the question with.
-        assert!(t.rx.try_recv().is_err());
-        tx.send(Some("typed while it worked".into())).unwrap();
-        tx.send(Some("and one more".into())).unwrap();
-        assert_eq!(t.take(), vec!["typed before the question", "typed while it worked", "and one more"]);
-        assert!(t.take().is_empty(), "taken once, gone");
-        // The end of the input still reaches read_line after a park.
-        tx.send(None).unwrap();
-        let (tx, rx) = mpsc::channel();
-        let mut t = TypedAhead { rx, parked: Vec::new() };
-        tx.send(Some("line".into())).unwrap();
+        assert_eq!(t.answer(), None, "nothing typed since the question");
+        t.feed(b"y\nand while it ran\n");
+        assert_eq!(t.answer(), Some(Some("y".into())));
+        assert_eq!(t.steering(), vec!["typed before the question", "and while it ran"]);
+        assert!(t.steering().is_empty(), "taken once, gone");
+        assert_eq!(t.next(), None);
+    }
+
+    #[test]
+    fn a_line_for_the_prompt_and_what_follows_it_wait_for_the_prompt() {
+        let mut t = Typed::new(None);
+        t.feed(b"use rust\n/yolo off\nthen go on\n$ ls\n");
+        assert_eq!(t.steering(), vec!["use rust"]);
+        assert!(t.steering().is_empty());
+        let mut prompt = Vec::new();
+        while let Some(Some(line)) = t.next() {
+            prompt.push(line);
+        }
+        assert_eq!(prompt, ["/yolo off", "then go on", "$ ls"], "in the order typed");
+    }
+
+    #[test]
+    fn parked_lines_that_were_not_steered_reach_the_prompt_first() {
+        let mut t = Typed::new(None);
+        t.feed(b"first\n");
         t.park();
-        tx.send(None).unwrap();
-        assert_eq!(t.read_line(), None);
+        t.feed(b"n\nsecond\n");
+        assert_eq!(t.answer(), Some(Some("n".into())));
+        // The turn ended before the steering was taken: the prompt gets both, in order.
+        assert_eq!(t.next(), Some(Some("first".into())));
+        assert_eq!(t.next(), Some(Some("second".into())));
+    }
+
+    #[test]
+    fn ctrl_d_ends_one_read_and_the_next_one_waits_again() {
+        let mut t = Typed::new(None);
+        t.feed(b"x\n");
+        t.park();
+        // Ctrl+D at the question is a no, and the reading goes on.
+        t.end();
+        assert_eq!(t.answer(), Some(None));
+        t.feed(b"hello\n");
+        assert_eq!(t.steering(), vec!["x", "hello"]);
+        // A Ctrl+D typed before a question does not answer it.
+        t.end();
+        t.park();
+        assert_eq!(t.answer(), None);
+        // At the prompt it is the end of the input; two in a row end one read.
+        t.end();
+        t.end();
+        assert_eq!(t.next(), Some(None));
+        assert_eq!(t.next(), None);
+        // A partial line before Ctrl+D is a line, as a read up to the newline gives it.
+        t.feed(b"half");
+        t.end();
+        assert_eq!(t.next(), Some(Some("half".into())));
+        assert_eq!(t.next(), None);
+        // Steering stops at the end of the input: what follows is the prompt's.
+        t.feed(b"a\n");
+        t.end();
+        t.feed(b"b\n");
+        assert_eq!(t.steering(), vec!["a"]);
+        assert_eq!(t.next(), Some(None));
+    }
+
+    #[test]
+    fn the_terminal_is_read_only_while_its_keys_are_not_lent() {
+        let mut child = std::process::Command::new("printf")
+            .arg("left by the command\nsecond\n")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = std::os::fd::OwnedFd::from(child.stdout.take().unwrap());
+        child.wait().unwrap();
+        let mut t = Typed::new(Some(File::from(out)));
+        t.lent = true;
+        assert!(!t.pump(), "lent: not read");
+        assert!(t.keys.is_empty());
+        t.lent = false;
+        while t.pump() {}
+        assert_eq!(t.steering(), vec!["left by the command", "second"]);
+        // The writer is gone: so is the input, after what it wrote.
+        assert!(t.gone);
+        assert_eq!(t.next(), Some(None));
     }
 }
