@@ -27,7 +27,7 @@ have() { command -v "$1" > /dev/null 2>&1; }
 
 # Every shell script parses, in the shell that runs it on the device (BusyBox ash, as sh).
 syntax() {
-	for f in check install/install.sh install/balaur install/balaur-ship install/balaur.start install/check install/verify \
+	for f in check install/install.sh install/balaur install/balaur-ship install/balaur.start install/balaur-net.start install/check install/verify \
 		extensions/*/run extensions/*/check extensions/*/render extensions/permission-gate/gate extensions/hints/state extensions/head/leave extensions/mail/deliver extensions/mail/lib.sh; do
 		[ -f "$f" ] || continue
 		sh -n "$f" || return 1

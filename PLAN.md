@@ -54,7 +54,7 @@ tool, and keeps its conversation in a log that survives restarts.
 4. **initramfs (mkinitfs)** loads the drivers needed to reach the disk.
 5. **init (BusyBox init, then OpenRC)** starts services in order.
 6. **Device manager (mdev)** creates the files in `/dev` and loads drivers.
-7. **Network**: the interface chosen at install (a cable, Wi-Fi, a phone) gets an address by DHCP; BusyBox ntpd sets the clock.
+7. **Network**: the interface chosen at install gets an address by DHCP; BusyBox ntpd sets the clock.
 8. **Login**: Alpine's getty asks for the user `balaur` and the password you chose.
 9. **`balaur`**: there is one head balaur, in the tmux session `balaur`. `/etc/local.d/balaur.start` starts it at the end of the boot (OpenRC's `local` service), and a bare `balaur` typed on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`; inside tmux, `switch-client`). On tty1 and the serial console, `/etc/profile.d/balaur.sh` runs `balaur` in place of the login shell: Ctrl+D leaves and logs out, and balaur keeps running; Ctrl+B then Q quits it. Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. Without tmux, balaur runs alone, and Ctrl+D quits it. The first time, it builds the agent (about a minute, offline: the installer fetched the crates) and asks for a model server. If the build fails, or the network is down, the head shows how to connect and asks what to do; ending would log tty1 out. tty2, SSH, tmux's other windows and root get a plain shell, where `balaur` joins the head.
 10. **The agent** answers on that same console.
@@ -156,8 +156,8 @@ Read this as what holds today, not as intent.
 **Decision:** Alpine's defaults: ifupdown-ng with BusyBox udhcpc, BusyBox ntpd, the
 mirror over https. `doas setup-interfaces -r` picks the interface and joins Wi-Fi; the
 installer adds its `iw` and `wpa_supplicant` on a machine with Wi-Fi, and setup-disk the
-firmware. A phone's USB tethering is a wired interface. Nothing listens on the network unless the installer was given an SSH
-key, and then only openssh, with keys only.
+firmware. A phone's USB tethering is a wired interface. `/etc/local.d/balaur-net.start` retries `ifup` when a Wi-Fi
+interface appears late. Nothing listens unless the installer was given an SSH key (keys only).
 
 | Option | For | Against | Verdict |
 | --- | --- | --- | --- |

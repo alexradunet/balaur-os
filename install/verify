@@ -58,14 +58,16 @@ writable() {
 }
 claim "nobody but root can write to them, or to the folders they are in" none writable
 claim "none of them is a symbolic link" none find $ours -type l
-# What root runs at boot is root's too: the file that starts the head balaur.
-start=/etc/local.d/balaur.start
-if [ -e "$start" ]; then
-	claim "$start, which root runs at boot, belongs to root and only root can write it" none find "$start" \( ! -user root -o -perm -020 -o -perm -002 -o -type l \)
-	claim "OpenRC's local service, which runs it, is in the default runlevel" sh -c 'rc-update show default | grep -q "^ *local "'
-else
-	echo "note   no $start: the head balaur starts at the first login, not at boot"
-fi
+# What root runs at boot is root's too: the files that start the head balaur
+# and finish bringing the network up.
+for start in /etc/local.d/balaur.start /etc/local.d/balaur-net.start; do
+	if [ -e "$start" ]; then
+		claim "$start, which root runs at boot, belongs to root and only root can write it" none find "$start" \( ! -user root -o -perm -020 -o -perm -002 -o -type l \)
+	else
+		echo "note   no $start: it is not installed on this system"
+	fi
+done
+claim "OpenRC's local service, which runs them, is in the default runlevel" sh -c 'rc-update show default | grep -q "^ *local "'
 # The head balaur keeps running when the person leaves; yolo must not (extensions/head).
 claim "the shipped head extension ends yolo when the person leaves (its leave and tmux.conf are there)" sh -c "[ -x $shipped/extensions/head/leave ] && grep -q 'client-detached.*leave' $shipped/extensions/head/tmux.conf"
 

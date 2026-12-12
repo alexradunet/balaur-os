@@ -1,0 +1,33 @@
+#!/bin/sh
+# Balaur OS: finish bringing up the network after boot.
+#
+# At boot the `networking` service runs `ifup -a` while a Wi-Fi driver is
+# still loading its firmware (mt7921e registers wlan0 ~6s after kernel
+# start), so the interface does not exist yet: ifup fails for it, the
+# service still reports success because lo came up, and no DHCP client is
+# ever started for the Wi-Fi interface. The network then only appeared
+# after a manual `rc-service networking restart`.
+#
+# This script (installed as /etc/local.d/balaur-net.start, run by OpenRC's
+# `local` service at the end of the default runlevel) retries `ifup -a` in
+# the background until it succeeds. udhcpc (-b) keeps retrying in the
+# background and gets the lease as soon as wpa_supplicant has associated,
+# so no manual step is needed after a reboot. Log: /var/log/balaur-net.log
+
+LOG=/var/log/balaur-net.log
+
+(
+	tries=0
+	while :; do
+		tries=$((tries + 1))
+		if ifup -i /etc/network/interfaces -a >>"$LOG" 2>&1; then
+			echo "$(date '+%b %d %H:%M:%S') balaur-net: all interfaces up after $tries tries" >>"$LOG"
+			break
+		fi
+		echo "$(date '+%b %d %H:%M:%S') balaur-net: ifup failed (try $tries, interface not ready yet), retrying" >>"$LOG"
+		[ "$tries" -ge 150 ] && { echo "$(date '+%b %d %H:%M:%S') balaur-net: giving up" >>"$LOG"; break; }
+		sleep 2
+	done
+) &
+
+exit 0

@@ -265,6 +265,10 @@ b_main() {
 	# /etc/local.d is Alpine's own way to run something at boot, through OpenRC's `local`
 	# service: no service of our own, and nothing of Alpine's is changed.
 	install -D -m 755 /home/balaur/balaur-os/install/balaur.start /etc/local.d/balaur.start
+	# The same way, the script that brings the network up when the interface
+	# appears after the boot-time `networking` service ran (a Wi-Fi driver
+	# loads its firmware for seconds before its interface exists).
+	install -D -m 755 /home/balaur/balaur-os/install/balaur-net.start /etc/local.d/balaur-net.start
 	rc-update --quiet add local default
 	/usr/local/bin/balaur-ship /home/balaur/balaur-os > /dev/null
 	lbu add /usr/local/bin/balaur /usr/local/bin/balaur-ship /usr/local/share/balaur
