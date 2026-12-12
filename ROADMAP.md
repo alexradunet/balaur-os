@@ -7,6 +7,7 @@ rule, a part is built when something real fails without it, not before. The term
 
 | Part | Status | What would start it |
 | --- | --- | --- |
+| Replacing Alpine's layers with balaur's own, one at a time (below) | Direction chosen; nothing built | The person's go for the first layer: balaur's own supervisor |
 | A supervised service for the head balaur (below) | Only if needed | balaur crashes in use and nobody notices: today nothing restarts it but the next `balaur` |
 | Scheduled runs of balaur (below) | Only if needed | The person asks for a first scheduled task |
 | `screen`, our own terminal (5 pieces: display, keyboard, emulator, text, images) | Postponed | A named program the person needs, and the exact thing that fails when it runs on the kernel console. Written here as a failing test before any code |
@@ -20,6 +21,39 @@ rule, a part is built when something real fails without it, not before. The term
 | A line editor at balaur's prompt: earlier prompts with the up arrow, a message of several lines, lists picked with the arrow keys | Only if needed | The person misses one of them in use. The prompt is the terminal's own line input today, and `/resume` and `/model` take a number. It means the core reads keys one by one and moves the cursor on its input line |
 | The model chosen with `/model` kept after balaur is quit, or with the conversation it was chosen in | Only if needed | The person changes to the same model after every start. Today the provider files decide at the start; `echo NAME > ~/.config/balaur/provider` makes one the default |
 | A seed for hands-off VM installs (tiny-cloud `cidata`) | Later | Installing the VM often enough to mind the typing |
+
+## Replacing Alpine, layer by layer (direction)
+
+**Decision:** on Dec 12, 2026 the person chose a direction: over time, balaur's own
+programs replace Alpine's layers, where that is possible. Nothing is replaced yet. The
+base rule in PLAN.md ("Alpine as shipped") holds until the first replacement is built;
+that day PLAN.md, AGENTS.md and the web page change with it. The end state is the
+Linux kernel under a userland of our own. The kernel, the firmware it loads and musl
+stay borrowed for good: writing them means a driver for every disk, network card and
+GPU, and without a network balaur cannot reach its model.
+
+Every replacement keeps these rules:
+
+- One layer at a time, tried in the VM first, and only with the person's yes.
+- Alpine's part stays installed beside it as the way back until the replacement has run in use: build beside, check, keep the previous, as `balaur --rebuild` does.
+- It is a Rust program with plain-text configuration, a manual page and a skill. No agent's training data and no Alpine documentation knows it, so it copies the interface of a well-known program where it can (rule 10).
+- It trades a part that thousands of systems have tested for one of ours: its bugs are ours. The order below follows what balaur gains, not how deep the layer is.
+
+| Order | Layer | Alpine's part today | balaur's own | First gain | What makes it hard | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Services | OpenRC | A supervisor in Rust that starts, restarts and reports services as text; first as one OpenRC service running the head balaur, then running every service | Something restarts a head that crashed (the first row of the table above) | Small; the hard part is shutdown order | Planned |
+| 2 | PID 1 | BusyBox init | The same program as PID 1: mounts, reaps orphans, shuts down | balaur's own program owns the boot | If PID 1 ends, the kernel panics *(unverified)*. A second boot entry with `init=/sbin/init` keeps BusyBox init as the way back | Planned |
+| 3 | Display and keyboard | The kernel console | `screen` (the sections below) | balaur draws its own interface | Already designed. A hang that holds the keyboard locks the person out, so the escapes in "Input and seat" come first | Planned |
+| 4 | Devices | mdev | A Rust program that reads the kernel's device events | One less borrowed daemon | Small: the kernel already makes the files in `/dev` *(unverified)* | Planned |
+| 5 | Network and time | ifupdown-ng, udhcpc, BusyBox ntpd | A DHCP client and a time client in Rust | Network state balaur reads and sets as text | The Wi-Fi handshake stays wpa_supplicant: it is security code | Planned |
+| 6 | The image and its updates | apk, Alpine's mirror, the setup-* tools | A root filesystem that balaur builds from its own recipes, installed A/B with a boot fallback; Alpine's packages are its first inputs | The whole-system undo that PLAN.md lacks on real hardware | This is becoming a distribution: each package's security updates become ours, so the list stays short. Rust must be bootstrapped from the Rust project's own release binaries *(unverified)* | Planned |
+| 7 | Boot | GRUB, mkinitfs | The kernel started by UEFI directly, with its disk drivers built in and no initramfs *(unverified)* | Two fewer borrowed parts | A failed boot needs the USB stick. Last, and with the person's yes each time | Planned |
+
+| Kept borrowed | Why |
+| --- | --- |
+| The Linux kernel, firmware, musl | Drivers for real hardware; the C library every C program needs |
+| doas, openssh, wpa_supplicant, rustls and its crypto | Security code: older and heavily tested wins (rule 4) |
+| bash, the BusyBox commands, git, tmux, man | The model knows them from its training. Replacing them makes balaur worse at its work |
 
 ## The standing head: what was left out
 
