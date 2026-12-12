@@ -9,8 +9,9 @@ each claim comes from is in [SOURCES.md](SOURCES.md).
 
 **What exists today:** Alpine Linux 3.25 as shipped, installed by one script
 (`install/install.sh`); **balaur**, the agent, a Rust program that talks to you as a
-line-based chat on the plain Linux console, inside tmux, started at boot; ten shipped extensions (`permission-gate`,
-`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`, `head`, `mail`) and ten skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
+line-based chat inside tmux, started at boot: on the plain Linux console, or in a window
+under sway on a machine with a screen; eleven shipped extensions (`permission-gate`,
+`skills`, `read`, `write`, `edit`, `manuals`, `hints`, `look`, `head`, `mail`, `gui`) and eleven skills; one command, `./check`, that runs every test; compaction; sub-agents (a child balaur in tmux); a `balaur` command that builds the agent on the device and
 keeps the previous build; tmux for programs that keep running; `/etc` under git
 (etckeeper). **Not built:** `screen` (our own terminal). Balaur OS follows no proven
 pattern: no other installable system whose only interface is an agent's terminal was
@@ -30,7 +31,7 @@ tested one wins.
 | Capable | An agent can do real work in it: a shell, a compiler, a package manager, the network. A richer terminal (wide Unicode, mouse, images) is on the roadmap, not in v0 | Can balaur build and plug in a new tool for itself? |
 | Self-evolvable | The agent can change the system on the device, and a change can be undone | Can a bad build be replaced by the one before it with one command? |
 | Agent-legible | Common in agents' training data, well documented, and controllable by an agent: every function a command or a text protocol, every state readable as text | Will the agent write correct code against it on the first try, and can it drive it without a person's hands? |
-| Terminal-only | No display server, compositor or web engine in the base | Does it run without Wayland, X11 or a browser? |
+| Headless or desktop | Works with no screen (SSH, serial console, a server) and on a screen, where one small compositor shows the same chat in a window; no web engine in the base | Does balaur work, and can you log in, with sway gone? |
 | Teaches | A person new to Linux can see how it works: stock tools with manual pages, plain-text configuration, nothing hidden behind our own layer | Can you find everything that differs from stock Alpine with `ls`, `cat` and `apk`? |
 
 > **Base rule: Alpine as shipped.** We take Alpine's packages, kernel, initramfs, init scripts and defaults and build on top; we never rebuild or replace anything Alpine already packages. Our own work starts above the login prompt.
@@ -56,7 +57,7 @@ tool, and keeps its conversation in a log that survives restarts.
 6. **Device manager (mdev)** creates the files in `/dev` and loads drivers.
 7. **Network**: the interface chosen at install gets an address by DHCP; BusyBox ntpd sets the clock.
 8. **Login**: Alpine's getty asks for the user `balaur` and the password you chose.
-9. **`balaur`**: there is one head balaur, in the tmux session `balaur`. `/etc/local.d/balaur.start` starts it at the end of the boot (OpenRC's `local` service), and a bare `balaur` typed on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`; inside tmux, `switch-client`). On tty1 and the serial console, `/etc/profile.d/balaur.sh` runs `balaur` in place of the login shell: Ctrl+D leaves and logs out, and balaur keeps running; Ctrl+B then Q quits it. Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. Without tmux, balaur runs alone, and Ctrl+D quits it. The first time, it builds the agent (about a minute, offline: the installer fetched the crates) and asks for a model server. If the build fails, or the network is down, the head shows how to connect and asks what to do; ending would log tty1 out. tty2, SSH, tmux's other windows and root get a plain shell, where `balaur` joins the head.
+9. **`balaur`**: there is one head balaur, in the tmux session `balaur`. `/etc/local.d/balaur.start` starts it at the end of the boot (OpenRC's `local` service), and a bare `balaur` on any terminal joins it or starts it (`tmux -u new-session -A -s balaur`). On tty1 and the serial console, `/etc/profile.d/balaur.sh` runs `balaur` in place of the login shell: Ctrl+D leaves and logs out, and balaur keeps running; Ctrl+B then Q quits it. On tty1 of a machine with a screen it runs sway first, with balaur in a window (below). Sub-agents (`--session`), other arguments and calls without a terminal run a balaur of their own. The first time, it builds the agent (offline: the installer fetched the crates) and asks for a model server; if the build fails or the network is down, it shows how to connect and asks what to do. tty2, SSH and root get a plain shell.
 10. **The agent** answers on that same console.
 
 ### What the installer puts on the disk
@@ -70,6 +71,7 @@ tool, and keeps its conversation in a log that survives restarts.
 | `tmux` | Keeps terminals alive between commands; draws the status rows | balaur runs in it at login; the agent runs interactive and long-lived programs in it; you can attach and watch. The installer writes `~/.tmux.conf`, which loads each extension's `tmux.conf` |
 | `etckeeper` | Keeps `/etc` in git, committing around every apk run | A change to the system's configuration can be seen and undone |
 | `docs` (`mandoc`, `man-pages`, every package's `-doc`), `mandoc-apropos` | `man`, the manual pages (about 180 MB), and the index for `man -k` | The agent checks a flag before it uses it (the `manuals` extension); you read the same pages |
+| `sway`, `foot`, `seatd`, `libudev-zero`, `font-dejavu` (from `community`, which the installer turns on) | A Wayland compositor, a terminal, seat access for a normal user, libudev without a daemon, a font | The graphical session (below). Left out with `BALAUR_GUI=0`. Firefox only when a login needs it |
 | `openssh` | Remote login | Only when the installer is given a key; passwords are off |
 
 ## Base system, init and device manager
@@ -86,7 +88,7 @@ system without a build host. These are still the defaults of Alpine 3.25's own i
 | Debian minbase | glibc, huge package set | systemd and a larger base | Fallback for hardware that needs glibc |
 | BusyBox init + OpenRC | Alpine's default; `supervise-daemon` restarts a crashed service; OpenRC 0.64 also runs per-user services | Services are shell scripts | **Choose** |
 | runit, s6, dinit | Good supervisors | Not Alpine's default | No: as shipped |
-| mdev | Part of BusyBox, zero extra packages | No libudev | **Choose** |
+| mdev | Part of BusyBox, zero extra packages | No libudev: `libudev-zero` (it replaces `eudev-libs`) reads `/sys` for libinput, with no daemon | **Choose** |
 | mdevd, eudev | More compatible | One more daemon | Only if a library demands them |
 
 ## balaur, the agent
@@ -105,24 +107,25 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | First-run setup | Asks URL, key and model; tests them | `balaur --setup`; explains a failure by its kind | Built |
 | Agent loop | Model, tool calls, results, repeat | A few hundred lines | Built |
 | `sh` tool | Runs one command | Its own bash process in its own process group; the terminal is lent to it while it runs, so doas can ask for the password and Ctrl+C stops the command, not balaur; a timeout kills the group; only the end of long output is kept | Built |
-| `$` at the prompt | Runs a command the person types | `$ vi notes` gets the terminal itself, without hooks: output streams and a full-screen program works. `$` alone is the person's shell until they leave it. Ctrl+Z does not stop the command: balaur keeps no stopped jobs. Inside tmux, what the command left on the screen is read back from tmux (`capture-pane`) and goes to the model with the next message; outside tmux the model learns only how it ended. Each starts in the folder balaur was started in, like the model's commands: a `cd` ends with its command | Built |
+| `$` at the prompt | Runs a command the person types | `$ vi notes` gets the terminal itself, without hooks; `$` alone is a shell until they leave it. Inside tmux, what it left on the screen is read back (`capture-pane`) and goes to the model with the next message; outside, only how it ended | Built |
 | Extensions | Tools, hooks, prompt text and a renderer without recompiling | Folders, one process per call; rescanned before every request. Shipped ones in `/usr/local/share/balaur` (root's); yours in `~/.balaur/extensions` | Built |
-| `read` tool | Prints a text file, or a range of its lines | A shipped extension in shell, jq and awk. One result holds at most 28,000 characters of whole lines and ends with the offset to go on from, because only the end of a long result is kept | Built |
+| `read` tool | Prints a text file, or a range of its lines | A shipped extension in shell, jq and awk. At most 28,000 characters of whole lines, ending with the offset to go on from | Built |
 | `write` tool | Writes a whole file, new or replaced | A shipped extension in shell and jq: the text lands exactly as given, and missing folders are made. The gate asks before a write to the core or a shipped extension | Built |
 | `edit` tool | Changes one exact piece of a file's text | A shipped extension in shell and jq; it changes nothing unless the text is in the file once. The gate asks before an edit of the core or a shipped extension | Built |
-| `manuals` | Read the manual before using a flag | A shipped extension with only `prompt.md`; it shows how to read `man` through `sh` (strip the overstrike with `sed`) and sends BusyBox commands to `--help` | Built |
-| `hints` | The keys to know, what else runs, and whether balaur works or asks | A shipped extension: a second tmux status row with the keys, which changes after Ctrl+B, in scroll mode, in a window list and while balaur asks, and a spinner on it while balaur answers (hooks set tmux pane options). tmux's first row shows the model and how full its context is and the other sessions (jobs and sub-agents; red with `?` when one asks), and Ctrl+B then B comes back to balaur | Built |
-| `head` | The head balaur stays when you leave | A shipped extension, in tmux. Ctrl+D detaches while balaur itself has the terminal; in a `$` shell or a running command it stays Ctrl+D. Ctrl+B then Q sends the real Ctrl+D, which quits. When the last terminal detaches, a hook removes the yolo rule | Built; the removal and the start at boot were tried with stand-ins only (SOURCES.md) |
+| `manuals` | Read the manual before using a flag | A shipped extension with only `prompt.md`: how to read `man` through `sh`, and `--help` for BusyBox commands | Built |
+| `hints` | The keys to know, what else runs, and whether balaur works or asks | Shipped: a second tmux status row with the keys for the mode you are in and a spinner while balaur answers; the first row shows the model, how full its context is and the other sessions (red with `?` when one asks). Ctrl+B then B comes back to balaur | Built |
+| `head` | The head balaur stays when you leave | Shipped, in tmux. Ctrl+D detaches while balaur has the terminal; Ctrl+B then Q quits. When the last terminal detaches, a hook removes the yolo rule | Built; the removal and the start at boot were tried with stand-ins only (SOURCES.md) |
 | Skills | Task instructions | Markdown files loaded on demand | Built |
-| Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time; a line cut by a crash is skipped. `/new` moves the log aside and starts an empty one; `/resume` lists those logs and goes back to one. A start and `/resume` show the conversation again | Built |
-| Compaction | Keeps a long session inside the context window | `/compact`, or by itself before a message once a request used 80% of the profile's `context_window`. The model writes a summary (an empty or cut-off reply is not taken for one); a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
-| Console | The chat | Line input on the kernel console (inside tmux) or over SSH; text from the model and from commands is printed with control characters made harmless. The core renders no Markdown; a renderer does. A line typed while balaur works goes to the model after the tools running now; a `/` or `$` line, and the lines after it, wait for the prompt | Built |
-| Renderer | An extension draws the chat | An extension's executable `render` gets each reply, each unasked tool call and each result as JSON lines (a conversation shown again in one run), and what it prints is shown with styles and the 16 colours let through and every other escape code made harmless, so it cannot move the cursor. The question, the call it is about and balaur's notes stay the core's. A renderer that fails is said once, the piece is drawn plainly, and the renderer is left out until its folder is plugged in again | Built |
-| `look` | Markdown, colours and marks in the chat | The shipped renderer, in shell, jq and awk: headings, bold, code, lists and quotes are styled line by line; a table stays as typed. Settings in `look.conf`; a copy under another name in `~/.balaur/extensions` draws in its place | Built |
-| Sending a change out | A change of the repository reaches its git host: a pull request the person opens, or a push straight to `main`, as they choose each time | The `git` skill, and plain git over ssh through `sh`: no tool of its own, no token, no provider. The branch is pushed and the person opens and merges the request by hand; or the commits go to `main`, never forced, and the gate asks about a push that names `main`. The skill also covers the ssh key and bringing `main` even afterwards | Built (a skill) |
-| Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (`new-session`, `send-keys`, `capture-pane`, `wait-for`); the person attaches to watch or to type a password. A skill; the core's only tmux code reads back what a `$` command printed (`tmux.rs`) | Built |
-| Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log (`sub1.answer`), a task that did not finish exits 1, and the parent waits on a tmux channel. The child's questions appear in its own pane, for the person (the `sub-agents` skill) | Built |
-| `mail` | A parent steers a working sub-agent and hears from it | Shipped, in shell and jq. `tell` adds a line to the receiver's inbox, a file; hooks hand it over with the next tool result, the person's next message, or once as a turn ends. A parent gets a sub-agent's last reply when its turn ends. Nothing wakes a balaur at its prompt: tmux's first row counts the head's mail and names a child's parent | Built |
+| Session log | History that survives restarts | Append-only JSONL, mode 600, one balaur at a time. `/new` moves the log aside; `/resume` goes back to one. A start and `/resume` show the conversation again | Built |
+| Compaction | Keeps a long session inside the context window | `/compact`, or by itself once a request used 80% of the profile's `context_window`. The model writes a summary; a `{"compacted": ...}` line is appended, and only the summary and what follows are sent. The file keeps the whole history | Built |
+| Console | The chat | Line input in tmux, on the console, in a window or over SSH; control characters from the model and commands are made harmless. The core renders no Markdown. A line typed while balaur works goes to the model after the tools; a `/` or `$` line waits for the prompt | Built |
+| Renderer | An extension draws the chat | An extension's executable `render` gets each reply, unasked tool call and result as JSON lines; what it prints passes with styles and the 16 colours only, so it cannot move the cursor. The question and balaur's notes stay the core's. One that fails is said once and left out until plugged in again | Built |
+| `look` | Markdown, colours and marks in the chat | The shipped renderer, in shell, jq and awk: Markdown styled line by line; a table stays as typed. Settings in `look.conf`; a copy of yours draws in its place | Built |
+| Sending a change out | A change of the repository reaches its git host, as the person chooses each time | The `git` skill: plain git over ssh, no token, no provider. A branch for a pull request the person opens by hand, or a push to `main`, never forced, which the gate asks about | Built (a skill) |
+| Terminals | Programs that keep running or need keystrokes | tmux sessions driven through `sh` (the `terminals` skill); the person attaches to watch or to type a password | Built |
+| Sub-agents | A task in a fresh context | `balaur --session FILE --task TEXT` in a tmux session the parent starts; the final reply is written beside the log, and the parent waits on a tmux channel. The child's questions appear in its own pane (the `sub-agents` skill) | Built |
+| `gui` | The agent's hands in the graphical session | Shipped, in shell and jq: a tool that lists sway's windows, opens an address in Firefox or a tmux session in a window, focuses or closes one (`swaymsg`). An address never passes sway's parser | Built; tried in the VM |
+| `mail` | A parent steers a working sub-agent and hears from it | Shipped, in shell and jq. `tell` adds a line to the receiver's inbox; hooks hand it over with the next tool result, the person's next message, or as a turn ends. A parent gets a sub-agent's last reply. Nothing wakes a balaur at its prompt | Built |
 
 | Need | Choice | Why not the alternative |
 | --- | --- | --- |
@@ -130,8 +133,8 @@ API key and model, sends a test prompt, and saves them only once the test works.
 | JSON | serde_json | |
 | Job control and signals | nix | std has no call to lend a terminal or block a signal |
 | Concurrency | std threads | tokio is not needed for one conversation |
-| Terminals | tmux, as shipped, extended through its own configuration and hooks | BusyBox has no multiplexer (only `openvt`, `nohup`, `setsid`). GNU screen can start a session, type into it and dump its screen to a file, but has no command to wait for a program or to read its exit status, pulls in PAM, and shares its name with our planned terminal |
-| Keys and status on screen | tmux status rows (the `hints` extension), with balaur run inside tmux at login | Zellij (in Alpine) has a key bar but needs `--simplified-ui` on the console font and would be a second multiplexer; a full-screen TUI (ratatui) means rewriting the core and losing the terminal's scrollback; a line pinned by balaur itself is a core change (ROADMAP.md). The agent's jobs stay sessions of their own, listed in the row: as windows of the session `balaur` they would keep that session alive after balaur quits, so quitting would not log out and the next `balaur` would join a session with no balaur in it |
+| Terminals | tmux, as shipped, extended through its own configuration and hooks | BusyBox has no multiplexer. GNU screen cannot wait for a program or read its exit status, and pulls in PAM |
+| Keys and status on screen | tmux status rows (the `hints` extension), with balaur inside tmux | Zellij would be a second multiplexer; a full-screen TUI means rewriting the core and losing scrollback. The agent's jobs are sessions of their own: as windows of `balaur` they would keep it alive after balaur quits |
 | Extensions | Child processes, JSON on stdin and stdout | Dynamic libraries can't load into a static binary; WebAssembly adds a runtime |
 
 ### What keeps it safe, and what does not
@@ -145,11 +148,30 @@ Read this as what holds today, not as intent.
 - **Yolo is the one exception, and only you switch it on.** Typed at balaur's prompt, `/yolo` adds `/etc/doas.d/balaur-yolo.conf` (`permit nopass balaur`) after your password, and commits it in `/etc`. Then no tool call is asked about, except one a hook rewrote, a hook's deny still holds, and root needs no password. `/yolo off`, quitting and leaving remove the file (leaving: the `head` extension), and balaur looks for the rule before it runs a call unasked; a balaur that starts while it exists only says so, since another balaur may be in yolo. The gate refuses any command of the agent's that names the rule, in yolo too, but it matches text. While the file exists, the agent is root and could keep it: the removal is balaur's habit, not a guarantee. The prompt reads `yolo ›` while it is on.
 - **The permission gate only makes balaur quieter.** It allows everyday commands and asks about the usual spellings of root commands, installs, disk and boot changes, edits to balaur's core, and tools the agent wrote. It matches text, and `extensions/permission-gate/cases` lists 38 known ways past it. It catches a cooperative model's mistakes. It is not a boundary.
 - **So "the agent asks before installing, changing its core or deleting outside your home" is an instruction to the model, backed by a text filter. It is not enforced.** What is enforced: root needs your password each time, and on an installed system the gate and the other shipped extensions belong to root, so the agent cannot rewrite them.
+- **The group `seat`** lets your programs take the screen and the keyboard through seatd while no other session holds them; with one account, so can the agent.
 - **Not protected at all:** your home folder (the agent can read and delete it, keys included) and the network (it can send anything anywhere). The API key is kept out of logs, command lines and the environment of commands, and is safe from other users, but not secret from the agent.
 - **Keys typed into a tmux session are not checked by anything**: the gate sees the `tmux` command, not what the keys do. The agent is told to ask first; a root command there still stops at the password, in the session's own terminal.
 - **The way out of a broken extension:** `balaur --safe` starts without the extensions the agent wrote, once the head is stopped (`tmux kill-session -t balaur`).
 - **`install/verify` checks these lines**, where a command can, on the installed system.
 - Day-to-day growth happens in extensions and skills, not in balaur's Rust code.
+
+## The graphical session
+
+**Decision:** on a machine with a screen, the login on tty1 starts sway with balaur in a
+foot window, for the logins a console cannot finish (OAuth, single sign-on, two-factor,
+CAPTCHA). Chosen by the person on Dec 12, 2026, after a login from the terminal alone
+proved too hard. `/etc/profile.d/balaur.sh` runs the `gui` extension's `session`: sway starts only
+with a display device and the group `seat`, and balaur runs on the console when sway fails
+or ends within 10 seconds. The window is a view of the head, so closing it (Ctrl+D) leaves
+balaur running. No getty or service starts sway.
+
+| Piece | Choice | Status |
+| --- | --- | --- |
+| Compositor | sway, Alpine's stock config plus `exec foot -e balaur` (the extension's `sway.conf`), drawn with the CPU (`WLR_RENDERER=pixman`) on simpledrm | Built; tried in the VM |
+| Seat and input | seatd in the default runlevel and the group `seat`; libinput through libudev-zero, no udev daemon; no D-Bus or logind | Built; hotplug not tried |
+| Browser | Firefox, installed on request, its profile in `/tmp/<uid>-runtime-dir` until sway ends | Tried in the VM: pages draw; a login not tried |
+| Rescue | Ctrl+Alt+F2 reaches tty2, Alt+F1 comes back; `~/.config/balaur/gui-off` keeps tty1 on the console | Tried in the VM; `gui-off` in the check |
+| Logins without a browser | Device codes first (the `logins` skill) | A skill; not tried |
 
 ## Networking and time
 
@@ -202,12 +224,9 @@ they open and merge on the host's page, or a push straight to `main`. balaur ask
 words, before it sends a change (the `git` skill), and the permission gate asks again about
 a push that names `main`. Either way `main` is then fast-forwarded, and `doas balaur-ship`
 installs extensions and skills. The installer clones this repository, so what is on `main`
-is what every install gets. The question and the gate are not a
-boundary: both go by words. What holds is a rule on the host, which is the person's to set.
-On GitHub, where this repository is, a ruleset requires a pull request for `main`
-(SOURCES.md), so a direct push is refused there today. `.github/workflows/check.yml` runs
-`./check` in Alpine on every pull request (SOURCES.md); made a required check of that
-ruleset, it keeps a change that fails a test out of `main`.
+is what every install gets. The question and the gate go by words; what holds is a rule
+on the host, the person's to set. On GitHub a ruleset requires a pull request for `main`
+(SOURCES.md), and `.github/workflows/check.yml` runs `./check` in Alpine on every one.
 
 ### The checks
 
@@ -234,11 +253,9 @@ A change of behaviour comes with its test.
 
 **Decision:** Rust for the programs we write, built with the rustc Alpine ships (1.100 in
 3.25; target `x86_64-alpine-linux-musl`; no rustup) and linked statically (`+crt-static`
-in `.cargo/config.toml`), so a binary depends on the kernel alone and survives an `apk
-upgrade`. Alpine's rustc links dynamically by default, so the flag is required. "Rust"
-does not mean "cargo alone": aws-lc-rs, under rustls, is C, so the device carries a C
-compiler. The crate forbids `unsafe` code, declares the oldest Rust it needs, and has
-three direct dependencies.
+in `.cargo/config.toml`, required: Alpine's rustc links dynamically by default), so a
+binary survives an `apk upgrade`. aws-lc-rs, under rustls, is C, so the device carries a
+C compiler. The crate forbids `unsafe` code and has three direct dependencies.
 
 | Option | For | Against | Verdict |
 | --- | --- | --- | --- |
@@ -254,7 +271,7 @@ three direct dependencies.
 | Install | Stock ISO + `install/install.sh` | Built | A tiny-cloud seed running the same script |
 | Init, devices | BusyBox init + OpenRC; mdev | Built (stock) | runit; mdevd |
 | Agent | balaur | Built | |
-| Display and keyboard | The kernel console; Alpine's `setup-keymap` | Built (stock) | `screen`, see ROADMAP.md |
+| Display and keyboard | The kernel console; Alpine's `setup-keymap`; sway on a screen | Built (stock; sway with the `gui` extension) | The console; `screen`, see ROADMAP.md |
 | Terminals | tmux | Built (stock, with a skill) | |
 | Network, time | ifupdown-ng + udhcpc; `setup-interfaces` for Wi-Fi; BusyBox ntpd | Built (stock) | |
 | Rollback | Previous build, package cache, git (source, `~/.balaur`, `/etc`), VM snapshots | Built | See the table above |

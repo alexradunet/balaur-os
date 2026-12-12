@@ -108,6 +108,15 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **tmux** — a terminal multiplexer: a small server that owns terminals (PTYs) and keeps the programs in them running whether or not anyone is looking. Short commands talk to the server: start a session, type keys into it, print its screen. You can attach to a session to watch or type, and detach again (Ctrl+B, then D) without stopping it.
 - **Subprocess vs PTY** — a subprocess runs one command and ends, so its output and exit code are exact. A PTY keeps an interactive program running (a shell, an editor, another agent); knowing when a command inside it has finished takes guesswork, which is why balaur's `sh` tool uses subprocesses.
 
+## The graphical session
+
+- **Wayland and the compositor** — Wayland is the protocol between programs that draw windows and the one program that owns the screen, the compositor. The compositor puts the windows together into one picture and hands each key and mouse move to the right window. There is no separate display server, as there is with X11.
+- **sway** — a small tiling Wayland compositor: windows are laid out side by side, not piled up. It reads one plain-text config file, and `swaymsg` asks it questions (the windows, the inputs, as JSON) and gives it commands, which is how the agent drives it.
+- **foot** — a small Wayland terminal emulator. balaur's chat runs in it on a machine with a screen, exactly as it runs on the console: both show the same tmux session.
+- **libudev and libudev-zero** — libudev is the library programs use to list devices and their kinds ("this is a keyboard"). Its usual version reads what the udev daemon wrote down; libudev-zero works the same out from `/sys` itself, so libinput finds the keyboard and the mouse with no daemon.
+- **XDG_RUNTIME_DIR** — a folder that belongs to one user and holds the sockets of their session (sway's, Wayland's). A login manager usually makes it; Balaur OS has none, so the session makes `/tmp/<uid>-runtime-dir`.
+- **Firefox profile** — the folder where Firefox keeps cookies, logins and settings. The session gives Firefox one of its own and deletes it when sway ends.
+
 ## For the roadmap: what a terminal emulator does
 
 - **Two jobs, two parts** — the emulator decides what should be on screen; the renderer decides how to draw it. alacritty_terminal, like libghostty-vt, is only the first part, which is why balaur and screen can both use the same one.
@@ -133,7 +142,7 @@ with the rest of the source (`~/balaur-os/LEARN.md`), so balaur can read it to y
 - **evdev** — the kernel's input interface: each device appears as `/dev/input/eventN` and reports raw events such as "key 30 pressed" or "mouse moved 3 right".
 - **Keycode, keysym, character** — the key's position, then its meaning under your layout and modifiers. xkbcommon does this mapping, for example turning a key into "ș" on a Romanian layout.
 - **libinput** — the smarts above evdev: touchpad taps, palm rejection, pointer acceleration.
-- **Seat and seatd** — a seat is one physical set of screen, keyboard and mouse. seatd hands a normal user access to it, so screen needn't run as root.
+- **Seat and seatd** — a seat is one physical set of screen, keyboard and mouse. seatd hands a normal user access to it, so neither sway nor screen needs to run as root. On Balaur OS it hands it to members of the group `seat`.
 - **VT (virtual terminal)** — the kernel's text consoles behind Ctrl+Alt+F1…F6. The rescue getty lives on one of them.
 - **SysRq** — key combinations the kernel itself answers, whatever programs are doing: Alt+SysRq+R takes the keyboard out of raw mode, Alt+SysRq+K kills every program on the current console. Alpine's kernel enables them.
 
