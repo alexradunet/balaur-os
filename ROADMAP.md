@@ -12,7 +12,7 @@ rule, a part is built when something real fails without it, not before. The term
 | `screen`, our own terminal (5 pieces: display, keyboard, emulator, text, images) | Postponed | A named program the person needs, and the exact thing that fails when it runs on the kernel console. Written here as a failing test before any code |
 | `term` tools as an extension | Only if needed | Transcripts that show the agent misusing plain `tmux` commands |
 | A console font with the Romanian letters (`font-terminus`, `setfont` at boot) | Planned | The person reads Romanian on the console: the kernel's own font drops the marks of `ă ș ț` (SOURCES.md). Check first which Terminus font has the comma-below `ș ț` *(unverified)* |
-| Wi-Fi setup (wpa_supplicant, wireless-regdb, firmware) | Planned | The first machine without a wired port; USB tethering covers the install today |
+| An interface that appears after boot (a phone's USB tethering turned on later) brought up by itself, with no `doas ifup usb0` | Only if needed | The person types that line often. ifupdown-ng brings up interfaces at boot only; hotplug means a line in `/etc/mdev.conf`, a file a package owns, or a DHCP daemon such as dhcpcd that watches for new interfaces *(unverified)* |
 | A read-only level: every `sh` command under bubblewrap with `/` mounted read-only | Later | The person wants balaur to look without changing anything, for real; a level the gate alone enforces would only be advice. Check first that Alpine's kernel lets a normal user do it *(unverified)* |
 | A status line drawn by balaur itself (a scroll region, as APT's progress bar does) | Only if needed | The person wants the `hints` row where tmux is not running, such as in an SSH login. It is a core change to `show`, and the region must be set again after each resize and each full-screen program |
 | A headless mode: balaur's events as JSON lines on stdout and prompts on stdin, for a front end that is its own program | Later | A real second front end (`screen`, or another program that drives balaur). The renderer's events (PLAN.md) are the start of its vocabulary. Open: how the question stays the core's when another program owns the terminal *(unverified)* |
@@ -159,15 +159,8 @@ If plain `tmux` commands prove error-prone in transcripts, wrap the five that ma
 an extension's tools. Tool names may hold only letters, digits, `_` and `-`, so
 `term_open`, not `term.open`.
 
-## Wi-Fi (planned)
-
-wpa_supplicant for the handshake, `wireless-regdb` for the legal channels, firmware for
-the chip, all Alpine packages; passwords in `/etc/wpa_supplicant/wpa_supplicant.conf`,
-mode 600, never in a repository. iwd is not chosen because it needs D-Bus *(unverified)*.
-
 ## Hardware notes
 
-- `wireless-regdb`, so Wi-Fi uses the channels legal in Romania.
-- Firmware for the Wi-Fi and Ethernet chips of the machines you own.
+- Wi-Fi's regulatory domain set to Romania: `wireless-regdb` reaches the disk with setup-disk on a machine with Wi-Fi, but no country is set *(unverified)*.
 - USB tethering drivers (`cdc_ether`, `cdc_ncm`, `rndis_host`): no firmware needed, the day-one way online when Wi-Fi isn't working yet.
 - **NVIDIA RTX 5060 Ti (Blackwell):** runs on simpledrm, the kernel's generic driver that reuses the framebuffer UEFI already set up. That is all screen needs: a picture it can draw into with the CPU. We do not build NVIDIA's open kernel modules (Alpine doesn't package them for its kernel, so it would break the base rule), and NVIDIA's GL, Vulkan and CUDA userspace is closed and glibc-only anyway. Limits of simpledrm: the resolution is whatever the firmware picked, there is no mode switching or refresh-rate control, only the output the firmware lit up works, and there is no GPU acceleration. Nouveau, which ships in Alpine's kernel, may gain Blackwell display support with `linux-firmware-nvidia` *(unverified)*; if it does, it is allowed under the base rule and can be tried. If nouveau loads and breaks the picture, keep it from loading with a modprobe blacklist entry. The development VM uses the same mechanism: `blacklist bochs` in `/etc/modprobe.d/` stops QEMU's own display driver from replacing simpledrm, so screen is developed on the driver the real PC uses. It works because mdev loads drivers with `modprobe -b`, which honours blacklists.

@@ -12,6 +12,12 @@
 # goes to it: it joins the session, or starts it. Sub-agents (balaur --session FILE), any other
 # argument, a call without a terminal (the agent's own sh) and a BALAUR_HOME of its own run a
 # balaur of their own, as before. Without tmux, balaur runs alone.
+#
+# The head never ends on a failure it can't fix alone: when the build fails, or when balaur is
+# about to ask for a model server with no network up, it says what is wrong and asks what to
+# do (try again, connect with Alpine's own setup-interfaces, a shell, quit). Ending would
+# close the tmux session, and on tty1 the login with it: the person was back at the login
+# prompt with no way to reach the network settings.
 set -eu
 
 if [ $# -eq 0 ] && [ -z "${BALAUR_HEAD:-}" ] && [ -z "${BALAUR_HOME:-}" ] && [ -t 0 ] && [ -t 1 ] \
@@ -26,6 +32,7 @@ if [ $# -eq 0 ] && [ -z "${BALAUR_HEAD:-}" ] && [ -z "${BALAUR_HOME:-}" ] && [ -
 	if tmux -u new-session -A -s balaur env BALAUR_HEAD=1 "$0"; then exit 0; fi
 fi
 # The head's own sh calls must not think they are the head.
+head=${BALAUR_HEAD:-}
 unset BALAUR_HEAD
 repo=${BALAUR_REPO:-$HOME/balaur-os}
 bin=${BALAUR_HOME:-$HOME/.balaur}/bin
@@ -54,6 +61,44 @@ rebuild() {
 	fi
 }
 
+# net_state: prints why the network is not usable, or nothing when it looks up.
+net_state() {
+	if ! ip route 2> /dev/null | grep -q '^default '; then
+		echo "There is no network: no interface has a route out (no default route)."
+	elif ! grep -qs '^nameserver' /etc/resolv.conf; then
+		echo "There is a route out but no DNS server (no nameserver in /etc/resolv.conf)."
+	fi
+}
+
+# stuck <what is wrong> <what Enter does>: in the head only, asks the person what to do.
+# Returns 0 to go on (Enter), 1 to stop (q, or the end of the input).
+stuck() {
+	[ -n "$head" ] || return 1
+	echo
+	echo "$1"
+	net_state
+	echo "To connect (Wi-Fi, a cable or a phone's USB tethering), Alpine's own setup-interfaces"
+	echo "asks which interface to use: wlan0 is Wi-Fi, and it asks for the network and its"
+	echo "password; a phone shows up (often as usb0) once its USB tethering is on. For the"
+	echo "address, answer dhcp. ip link lists the interfaces."
+	while :; do
+		echo
+		echo "  Enter  $2"
+		echo "  n      connect: doas setup-interfaces -r (asks for your password)"
+		echo "  s      a shell, to look around (exit comes back here)"
+		echo "  q      quit"
+		printf '> '
+		IFS= read -r answer || return 1
+		case $answer in
+		'') return 0 ;;
+		n | N) doas setup-interfaces -r || true ;;
+		s | S) "${SHELL:-/bin/sh}" || true ;;
+		q | Q) return 1 ;;
+		esac
+		net_state
+	done
+}
+
 case ${1:-} in
 --rebuild)
 	rebuild
@@ -68,7 +113,16 @@ esac
 
 if [ ! -x "$bin/balaur" ]; then
 	echo "First run: balaur builds itself once. It takes a few minutes."
-	rebuild || exit 1
+	# The installer fetched the crates (~/.cargo), so the build needs no network. One that
+	# fails anyway, on a source changed since, may need it.
+	until rebuild; do
+		stuck "balaur could not be built (the lines above say why)." "try the build again" || exit 1
+	done
+fi
+# The first start asks for a model server, which is most often on another machine.
+if [ -n "$head" ] && ! ls "$HOME"/.config/balaur/providers/*.json > /dev/null 2>&1 && [ -n "$(net_state)" ]; then
+	stuck "balaur asks for a model server next; one on another machine needs the network." \
+		"go on (a server on this machine needs no network)" || exit 1
 fi
 # Two reminders, since nothing here updates by itself: the person decides when.
 if [ -n "$(find "$repo/balaur/src" "$repo/balaur/Cargo.toml" "$repo/balaur/Cargo.lock" -newer "$bin/balaur" 2> /dev/null | head -n 1)" ]; then

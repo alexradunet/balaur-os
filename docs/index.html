@@ -255,7 +255,7 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
       <a class="btn primary" href="#install">Install it</a>
       <a class="btn ghost" href="#grow">See how it grows →</a>
     </div>
-    <p class="fineprint">x86_64 PC or VM with UEFI · wired network · any model server that speaks Chat Completions · MIT</p>
+    <p class="fineprint">x86_64 PC or VM with UEFI · a cable, Wi-Fi or a phone over USB · any model server that speaks Chat Completions · MIT</p>
 
     <div class="console" role="img" aria-label="An illustration of balaur on the console: asked to show the battery in the status row, it writes an extension, checks it and plugs it in.">
       <div class="screen"><span class="t-user">› show my battery charge in the status row</span>
@@ -379,7 +379,7 @@ README says which file undoes it.</span>
       <div class="edge"><h3>Anything a terminal can show</h3><p>Shells, editors, compilers, full-screen programs in their own tmux sessions. 16 colours, bold and dim, ASCII and common accented letters.</p></div>
       <div class="edge no"><h3>No desktop, no browser, no mouse</h3><p>No display server, compositor or web engine in the base. No images on the console. That is the deal.</p></div>
       <div class="edge"><h3>Any model you can reach</h3><p>balaur speaks Chat Completions: a hosted service, or a server you run yourself (llama.cpp, vLLM, Ollama). No provider is built in.</p></div>
-      <div class="edge no"><h3>What your PC has, and no more</h3><p>x86_64 with UEFI and a wired network, or a phone sharing its connection over USB. Wi-Fi is not set up yet. Tried on a 4 GB VM; real hardware only as far as recorded.</p></div>
+      <div class="edge no"><h3>What your PC has, and no more</h3><p>x86_64 with UEFI and a wired network, Wi-Fi, or a phone sharing its connection over USB. Tried on a 4 GB VM; real hardware only as far as recorded.</p></div>
       <div class="edge"><h3>Its own code, too</h3><p>balaur builds itself on the device: Rust, cargo and a C compiler are installed. A new build replaces the running one only once it starts.</p></div>
       <div class="edge no"><h3>Root, only with you</h3><p>balaur runs as you. Every command as root asks for your password, every time. Typing <code>/yolo</code> lifts that, until you switch it off or leave.</p></div>
     </div>
@@ -424,7 +424,7 @@ README says which file undoes it.</span>
   <div class="wrap">
     <p class="kicker">install</p>
     <h2>One line at Alpine's prompt.</h2>
-    <p class="intro">On a PC or a virtual machine with a wired network. The installer is short: <a href="https://github.com/alexradunet/balaur-os/blob/main/install/install.sh">read it</a> before you run it.</p>
+    <p class="intro">On a PC or a virtual machine with a wired network, Wi-Fi or a phone over USB. The installer is short: <a href="https://github.com/alexradunet/balaur-os/blob/main/install/install.sh">read it</a> before you run it.</p>
     <div class="steps">
       <div class="step"><div>
         <p>Boot the Alpine <b>standard</b> x86_64 ISO from <a href="https://alpinelinux.org/downloads/">alpinelinux.org/downloads</a>, after checking it against the <code>.sha256</code> beside it:</p>
