@@ -177,6 +177,10 @@ fn real_main() -> Result<(), String> {
         write(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         return Ok(());
     }
+    // Queue what is typed while a turn runs, so that a message written during an answer can be
+    // steered to the model once the operation running now is over. A sub-agent (--task) has no
+    // prompt and returns above; on a pipe there is nothing typed ahead.
+    console::start_typed_ahead();
     agent.enter();
     loop {
         print!("\n{}› ", if agent.yolo { "yolo " } else { "" });
