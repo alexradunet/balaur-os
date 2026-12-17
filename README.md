@@ -30,6 +30,9 @@ My Fedora setup, rebuilt from a minimal install.
 | `etc/kmscon/kmscon.conf` | `/etc/kmscon/kmscon.conf` (copied, sudo) | Console font fallback chain, mouse |
 | `bin/glyph-test` | `~/.local/bin/glyph-test`     | Prints braille/sextants/octants/icons/emoji/truecolor samples |
 | `bin/clip`       | `~/.local/bin/clip`           | Copies a file or stdin to a tmux buffer and the clip file |
+| `bin/chromium`   | `~/.local/bin/chromium`       | Starts Chromium on tty2 via `gui`, or switches to it if running; drivable by agents (DevTools :9222) |
+| `bin/gui`        | `~/.local/bin/gui`            | Runs a GUI app full screen on tty2 (`gui --host` there) |
+| `bash/gui-host.sh` | `~/.bashrc.d/gui-host.sh`   | Starts the GUI host when you log in on tty2 |
 | `install.sh`     | —                             | Installs packages, symlinks configs, reloads tmux |
 
 ## Console fonts
@@ -46,4 +49,5 @@ My Fedora setup, rebuilt from a minimal install.
 - **Mouse:** click a pane or window to focus it. Drag a border to resize. Use the wheel to scroll back. Drag to select, which copies to the tmux buffer. Double-click copies a word and triple-click copies a line. Middle-click pastes.
 - **Scrollback:** kmscon's `Shift+PgUp` doesn't help inside tmux. Use the wheel or `prefix [`.
 - **Reload config:** `prefix r`.
-- **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one). Each copy is also written to `/run/user/<uid>/clip.txt`; in Chromium (`gui chromium-browser`) open `file:///run/user/1000/clip.txt`, reload, then Ctrl+A, Ctrl+C. `clip FILE` (or `cmd | clip`) does the same for a file.
+- **tty1 = terminal, tty2 = GUI:** log in on tty2 once per boot (`Ctrl+Alt+F2`); that starts the GUI host. Then `chromium` (or `prefix b`) on tty1 starts Chromium on tty2, or switches to it if it's running; `gui CMD` does the same for any app (one at a time). `Ctrl+Alt+F1` comes back; the app keeps running. Claude Code drives Chromium through the `chrome-devtools` MCP server. Its profile is `~/.local/share/chromium-main`, not `~/.config/chromium`.
+- **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one). Each copy is also written to `/run/user/<uid>/clip.txt`; `gui` loads it into the app's clipboard at launch, so Ctrl+V in Chromium pastes the last tmux copy (one way only: cage has no data-control). Fallback: open `file:///run/user/1000/clip.txt`. `clip FILE` (or `cmd | clip`) does the same for a file.

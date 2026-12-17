@@ -34,6 +34,15 @@ link bin/glyph-test  "$HOME/.local/bin/glyph-test"
 link bin/play        "$HOME/.local/bin/play"
 link bin/gui         "$HOME/.local/bin/gui"
 link bin/clip        "$HOME/.local/bin/clip"
+link bin/chromium    "$HOME/.local/bin/chromium"
+link bash/gui-host.sh "$HOME/.bashrc.d/gui-host.sh"
+
+# Let Claude Code drive the `chromium` Chromium over DevTools (port 9222).
+# Pinned: npx would otherwise run whatever npm serves as latest.
+if command -v claude >/dev/null && ! claude mcp get chrome-devtools >/dev/null 2>&1; then
+    claude mcp add -s user chrome-devtools -- \
+        npx -y chrome-devtools-mcp@1.17.0 --browser-url=http://127.0.0.1:9222
+fi
 
 # --- System configs (copied, root-owned) ------------------------------------------
 # Copy $1 (repo path under etc/) to /$1 if it differs, backing up the old file.

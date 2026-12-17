@@ -15,3 +15,10 @@ mpv
 cage
 chafa
 chromium
+# Clipboard into GUI apps: `gui` loads the tmux clip file with wl-copy at launch
+# (cage has no data-control, so only tmux -> app, not back).
+wl-clipboard
+# Node for chrome-devtools-mcp (agents drive Chromium started by `chromium`; registered by install.sh).
+nodejs-npm
+# GitHub from the terminal (keys, PRs, issues) instead of copy-pasting into a browser.
+gh

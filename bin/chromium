@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# `chromium`: switch to Chromium on tty2 if it runs, else start it there (via `gui`).
+# Ctrl+Alt+F1 comes back to the terminal; Chromium keeps running.
+# DevTools listen on 127.0.0.1:9222 so agents can drive it (chrome-devtools-mcp);
+# any local process of yours can too. Own profile dir: Chromium ignores remote
+# debugging on the default one.
+port=9222
+curl -fs -o /dev/null "http://127.0.0.1:$port/json/version" && exec gui --switch
+exec gui chromium-browser --remote-debugging-port="$port" \
+    --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/chromium-main" "$@"
