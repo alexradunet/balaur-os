@@ -30,3 +30,7 @@ glslc
 vulkan-loader-devel
 spirv-headers-devel
 openssl-devel
+# VNC for the tty2 GUI: `gui` runs wayvnc inside cage (screencopy + virtual input),
+# on 127.0.0.1 only. novnc (+ websockify) puts it in a browser on :6080 (systemd/novnc.service).
+wayvnc
+novnc

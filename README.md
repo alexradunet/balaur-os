@@ -36,6 +36,8 @@ My Fedora setup, rebuilt from a minimal install.
 | `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
 | `etc/modprobe.d/ttm.conf` | `/etc/modprobe.d/ttm.conf` (copied, sudo) | Lets the iGPU use up to 46 GiB of RAM (GTT) |
+| `etc/ssh/sshd_config.d/40-balaur.conf` | `/etc/ssh/sshd_config.d/` (copied, sudo) | SSH with keys only (copied once `authorized_keys` exists) |
+| `systemd/novnc.service` | `~/.config/systemd/user/` | noVNC: the tty2 GUI in a browser on `:6080` (LAN/WireGuard only) |
 | `install.sh`     | —                             | Installs packages, symlinks configs, reloads tmux |
 
 ## Console fonts
@@ -53,7 +55,7 @@ My Fedora setup, rebuilt from a minimal install.
 - **Scrollback:** kmscon's `Shift+PgUp` doesn't help inside tmux. Use the wheel or `prefix [`.
 - **Reload config:** `prefix r`.
 - **tty1 = terminal, tty2 = GUI:** log in on tty2 once per boot (`Ctrl+Alt+F2`); that starts the GUI host. Then `chromium` (or `prefix b`) on tty1 starts Chromium on tty2, or switches to it if it's running; `gui CMD` does the same for any app (one at a time). `Ctrl+Alt+F1` comes back; the app keeps running. Claude Code drives Chromium through the `chrome-devtools` MCP server. Its profile is `~/.local/share/chromium-main`, not `~/.config/chromium`.
-- **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one). Each copy is also written to `/run/user/<uid>/clip.txt`; `gui` loads it into the app's clipboard at launch, so Ctrl+V in Chromium pastes the last tmux copy (one way only: cage has no data-control). Fallback: open `file:///run/user/1000/clip.txt`. `clip FILE` (or `cmd | clip`) does the same for a file.
+- **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one). Each copy is also written to `/run/user/<uid>/clip.txt`; `gui` loads it into the app's clipboard at launch, so Ctrl+V in Chromium pastes the last tmux copy (one way only: cage has no data-control). Fallback: open `file:///run/user/1000/clip.txt`. `clip FILE` (or `cmd | clip`) does the same for a file. Over SSH (Windows Terminal, Termux), copies also land in that device's clipboard via OSC 52.
 
 ## Local LLM
 
@@ -67,3 +69,18 @@ Radeon 890M through Vulkan. The Fedora `llama-cpp` package is HIP-only and too o
   processing; 64K context.
 - Update llama.cpp: bump `TAG` in `bin/llama-setup`, run it, restart the service.
 
+## Remote access
+
+The router (ASUS RT-AX82U) does the network part, so nothing on balaur faces the internet:
+its WireGuard server (VPN → VPN Server) lets clients into the LAN, ASUS DDNS tracks the home
+IP, and at Gandi `balaur.space` is an `ALIAS` to the asuscomm.com name. balaur has a DHCP
+reservation at 192.168.50.123.
+
+- **SSH:** connect WireGuard, then `ssh alex@192.168.50.123`; `tmux attach` gives the same session as the screen. Keys only.
+- **Browser (tty2):** with WireGuard on (or at home), open
+  `http://192.168.50.123:6080/vnc.html?autoconnect=1&resize=scale`. Start the app first
+  (`chromium` over SSH). No password: anyone on the home Wi-Fi can open it too.
+- **VNC (tty2):** while an app runs on tty2, `gui` also runs wayvnc on `127.0.0.1:5900`.
+  Tunnel it: `ssh -L 5900:127.0.0.1:5900 alex@192.168.50.123`, then point a VNC client at
+  `localhost:5900`. Start the app from SSH with `chromium`: that also makes tty2 the active
+  VT, which cage needs to draw.

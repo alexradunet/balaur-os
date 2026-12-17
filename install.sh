@@ -41,6 +41,8 @@ link systemd/llama-server.service "$HOME/.config/systemd/user/llama-server.servi
 # Starts at login once `llama-setup` has fetched the model (ConditionPathExists).
 systemctl --user daemon-reload
 systemctl --user enable llama-server.service
+link systemd/novnc.service "$HOME/.config/systemd/user/novnc.service"
+systemctl --user enable --now novnc.service
 
 # Let Claude Code drive the `chromium` Chromium over DevTools (port 9222).
 # Pinned: npx would otherwise run whatever npm serves as latest.
@@ -70,6 +72,21 @@ fi
 if sysfile etc/modprobe.d/ttm.conf; then
     sudo dracut -f
     echo "GPU memory limit changed: takes effect after a reboot"
+fi
+
+# Key-only SSH. Not before a key is authorized, or remote login would lock out.
+if [ -s "$HOME/.ssh/authorized_keys" ]; then
+    if sysfile etc/ssh/sshd_config.d/40-balaur.conf; then
+        sudo sshd -t && sudo systemctl reload sshd && echo "sshd: keys only now"
+    fi
+else
+    echo "sshd: add a client key to ~/.ssh/authorized_keys, then re-run to turn off passwords"
+fi
+
+# noVNC from the LAN and WireGuard clients. The router forwards nothing, so this
+# port never faces the internet.
+if ! sudo firewall-cmd --query-port=6080/tcp >/dev/null; then
+    sudo firewall-cmd --permanent --add-port=6080/tcp && sudo firewall-cmd --reload
 fi
 
 # Reload tmux if a server is running.
