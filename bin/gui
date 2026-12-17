@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run a GUI app full screen: kmscon hands over the display, cage hosts the app,
+# and kmscon comes back when it exits. e.g. `gui chromium-browser`, `gui mpv film.mkv`.
+# Needs tmux allow-passthrough (kmscon-launch-gui signals kmscon via OSC).
+# If cage can't take the seat, kmscon issue #406 suggests LIBSEAT_BACKEND=noop.
+[ $# -gt 0 ] || { echo "usage: gui <command> [args...]" >&2; exit 1; }
+exec kmscon-launch-gui cage -- "$@"

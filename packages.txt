@@ -8,7 +8,10 @@ git
 cascadia-code-nf-fonts
 google-noto-emoji-fonts
 unifont-ttf-fonts
-# Video: `kmscon-launch-gui cage -- mpv file` (kmscon hands over the GPU;
-# cage gives mpv keyboard input). Needs tmux allow-passthrough.
+# In a pane: `play` (mpv text video), chafa (images as sextant/octant glyphs).
+# Full screen: `gui <app>`, e.g. `gui chromium-browser` (kmscon hands the GPU to cage;
+# needs tmux passthrough).
 mpv
 cage
+chafa
+chromium

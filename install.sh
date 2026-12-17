@@ -31,6 +31,8 @@ link() {
 
 link tmux/tmux.conf "$HOME/.config/tmux/tmux.conf"
 link bin/glyph-test  "$HOME/.local/bin/glyph-test"
+link bin/play        "$HOME/.local/bin/play"
+link bin/gui         "$HOME/.local/bin/gui"
 
 # --- System configs (copied, root-owned) ------------------------------------------
 # Copy $1 (repo path under etc/) to /$1 if it differs, backing up the old file.

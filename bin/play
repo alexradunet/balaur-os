@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Play video in the current tmux pane as truecolour half-blocks.
+# kmscon has no sixel/kitty graphics, so text cells are the only way into a pane
+# (and over SSH). Full-screen pixels instead: kmscon-launch-gui cage -- mpv FILE
+exec mpv --vo=tct --vo-tct-buffering=frame --really-quiet --profile=sw-fast "$@"
