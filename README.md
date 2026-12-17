@@ -37,7 +37,6 @@ My Fedora setup, rebuilt from a minimal install.
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
 | `etc/modprobe.d/ttm.conf` | `/etc/modprobe.d/ttm.conf` (copied, sudo) | Lets the iGPU use up to 46 GiB of RAM (GTT) |
 | `etc/ssh/sshd_config.d/40-balaur.conf` | `/etc/ssh/sshd_config.d/` (copied, sudo) | SSH with keys only (copied once `authorized_keys` exists) |
-| `systemd/novnc.service` | `~/.config/systemd/user/` | noVNC: the tty2 GUI in a browser on `:6080` (LAN/WireGuard only) |
 | `install.sh`     | —                             | Installs packages, symlinks configs, reloads tmux |
 
 ## Console fonts
@@ -77,10 +76,3 @@ IP, and at Gandi `balaur.space` is an `ALIAS` to the asuscomm.com name. balaur h
 reservation at 192.168.50.123.
 
 - **SSH:** connect WireGuard, then `ssh alex@192.168.50.123`; `tmux attach` gives the same session as the screen. Keys only.
-- **Browser (tty2):** with WireGuard on (or at home), open
-  `http://192.168.50.123:6080/vnc.html?autoconnect=1&resize=scale`. Start the app first
-  (`chromium` over SSH). No password: anyone on the home Wi-Fi can open it too.
-- **VNC (tty2):** while an app runs on tty2, `gui` also runs wayvnc on `127.0.0.1:5900`.
-  Tunnel it: `ssh -L 5900:127.0.0.1:5900 alex@192.168.50.123`, then point a VNC client at
-  `localhost:5900`. Start the app from SSH with `chromium`: that also makes tty2 the active
-  VT, which cage needs to draw.

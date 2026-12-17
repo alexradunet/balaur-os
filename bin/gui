@@ -51,21 +51,13 @@ case "${1-}" in
         # works; cage lacks data-control, so wl-copy maps its own window to set it.
         # wl-copy must not outlive the app: as a connected client it would keep
         # cage (and a blank screen) alive, so it runs in the foreground and is killed.
-        # wayvnc mirrors the app over VNC on 127.0.0.1:5900 only: reach it through
-        # `ssh -L 5900:127.0.0.1:5900 balaur`, so SSH keys are its only auth.
-        # Same lifetime rule as wl-copy. Expect the picture to freeze while tty2
-        # isn't the active VT (cage loses the display then; untested).
         kmscon-launch-gui cage -s -- sh -c '
           clip="${XDG_RUNTIME_DIR:-/tmp}/clip.txt"
           if [ -s "$clip" ] && command -v wl-copy >/dev/null; then
             wl-copy --foreground < "$clip" & wlc=$!
           fi
-          if command -v wayvnc >/dev/null; then
-            wayvnc 127.0.0.1 5900 & vnc=$!
-          fi
           "$@"; rc=$?
           [ -n "${wlc-}" ] && kill "$wlc" 2>/dev/null
-          [ -n "${vnc-}" ] && kill "$vnc" 2>/dev/null
           exit "$rc"' sh "$@"
     done ;;
 esac
