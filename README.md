@@ -73,8 +73,8 @@ Radeon 890M through Vulkan. The Fedora `llama-cpp` package is HIP-only and too o
 ## Remote access
 
 The router (ASUS RT-AX82U) does the network part, so nothing on balaur faces the internet:
-its WireGuard server (VPN → VPN Server) lets clients into the LAN, ASUS DDNS tracks the home
-IP, and at Gandi `balaur.space` is an `ALIAS` to the asuscomm.com name. balaur has a DHCP
-reservation at 192.168.50.123.
+its WireGuard server (VPN → VPN Server) lets clients into the LAN, and ASUS DDNS keeps
+`balauros.asuscomm.com` on the home IP (clients: `Endpoint = balauros.asuscomm.com:51820`).
+balaur has a DHCP reservation at 192.168.50.123.
 
 - **SSH:** connect WireGuard, then `ssh alex@192.168.50.123`; `tmux attach` gives the same session as the screen. Keys only.
