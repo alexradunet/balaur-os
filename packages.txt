@@ -1,0 +1,6 @@
+# Packages installed on top of the Fedora 45 minimal install
+# (base: "Minimal Install" + network tools + standard tools; kmscon came with it).
+# Installed automatically by ./install.sh (only the ones that are missing).
+iwlwifi-mvm-firmware
+tmux
+git
