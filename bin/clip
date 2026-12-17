@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Put a file (or stdin) on the clipboard: a tmux buffer plus the clip file that
+# GUI apps under `gui` can open (kmscon and cage share no clipboard).
+# e.g. `clip ~/.ssh/id_ed25519.pub`, then file:///run/user/$UID/clip.txt in Chromium.
+f="${XDG_RUNTIME_DIR:-/tmp}/clip.txt"
+cat -- "${@:--}" > "$f" && tmux load-buffer "$f"
