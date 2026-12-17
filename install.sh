@@ -38,6 +38,13 @@ link bin/chromium    "$HOME/.local/bin/chromium"
 link bin/llama-setup "$HOME/.local/bin/llama-setup"
 link bash/gui-host.sh "$HOME/.bashrc.d/gui-host.sh"
 link systemd/llama-server.service "$HOME/.config/systemd/user/llama-server.service"
+# API key for llama-server, which listens on the LAN. Generated once, never in the repo.
+keys="$HOME/.config/llama-server/api-keys"
+if [ ! -s "$keys" ]; then
+    mkdir -p "$(dirname "$keys")"
+    (umask 077; od -An -tx1 -N24 /dev/urandom | tr -d " \n" > "$keys")
+    echo "llama-server API key created in $keys"
+fi
 # Starts at login once `llama-setup` has fetched the model (ConditionPathExists).
 systemctl --user daemon-reload
 systemctl --user enable llama-server.service
@@ -79,6 +86,11 @@ if [ -s "$HOME/.ssh/authorized_keys" ]; then
     fi
 else
     echo "sshd: add a client key to ~/.ssh/authorized_keys, then re-run to turn off passwords"
+fi
+
+# llama-server on the LAN (8080). Only LAN/WireGuard can reach it: the router forwards nothing.
+if command -v firewall-cmd >/dev/null && ! sudo firewall-cmd --query-port=8080/tcp >/dev/null; then
+    sudo firewall-cmd --permanent --add-port=8080/tcp && sudo firewall-cmd --reload
 fi
 
 # Reload tmux if a server is running.

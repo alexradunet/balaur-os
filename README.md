@@ -63,7 +63,9 @@ Radeon 890M through Vulkan. The Fedora `llama-cpp` package is HIP-only and too o
 
 - First time: `./install.sh`, reboot (GPU memory limit), then `llama-setup` (build + ~53 GB download)
   and `systemctl --user start llama-server`. It starts at login after that.
-- Use: web UI or OpenAI-compatible API at `http://127.0.0.1:8080` (`/v1/chat/completions`).
+- Use: web UI or OpenAI-compatible API at `http://192.168.50.123:8080` (`/v1/chat/completions`)
+  from the LAN or WireGuard. Key: `cat ~/.config/llama-server/api-keys`; paste it once in the
+  web UI settings, or send `Authorization: Bearer <key>`.
 - Speed (measured): ~25 tok/s generation with MTP speculative decoding (~15 tok/s deep into a
   long context), ~340-370 tok/s prompt processing; 256K context.
 - Update llama.cpp: bump `TAG` in `bin/llama-setup`, run it, restart the service.
