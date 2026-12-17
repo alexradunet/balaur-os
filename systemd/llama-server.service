@@ -7,15 +7,16 @@ ConditionPathExists=%h/.local/share/models/Qwen4-35B-A3B-abliterated/Qwen4-35B-A
 [Service]
 # Shard 2 (engram table) is loaded automatically and kept on the CPU, read lazily from disk.
 # MTP heads ship inside the GGUF: speculative decoding, measured 25.6 vs 22.2 tok/s.
-# 64K context (shared by the server's 4 slots) is what fits with a 29 GiB GTT; 256K ran
-# out of GPU memory there. Retest after the ttm.conf limit is live.
+# 256K context (shared by the server's 4 slots): ~31 of 46 GiB GTT with a 69K prompt in
+# flight; needs etc/modprobe.d/ttm.conf (29 GiB default GTT ran out). More would fit, but
+# prompt processing at ~340 tok/s makes it moot.
 # Sampling: Qwen's thinking-mode defaults; send other values per request if needed.
 ExecStart=%h/.local/bin/llama-server \
     --model %h/.local/share/models/Qwen4-35B-A3B-abliterated/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf \
     --mmproj %h/.local/share/models/Qwen4-35B-A3B-abliterated/mmproj-BF16.gguf \
     --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \
     --spec-type draft-mtp --spec-draft-n-max 2 \
-    --ctx-size 65536 \
+    --ctx-size 262144 \
     --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 \
     --host 127.0.0.1 --port 8080
 Restart=on-failure
