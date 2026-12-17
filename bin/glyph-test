@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Print a sample of every glyph class the console font setup should cover.
+
+section() { printf '\n\e[1;36m%s\e[0m\n' "$1"; }
+range() { # print codepoints $1..$2 (hex)
+    local i
+    for ((i = 16#$1; i <= 16#$2; i++)); do printf "\\U$(printf %08x "$i")"; done
+    echo
+}
+
+section "Box drawing";       range 2500 257F
+section "Block elements";    range 2580 259F
+section "Braille";           range 2800 28FF
+section "Sextants";          range 1FB00 1FB3B
+section "Octants";           range 1CD00 1CDE5
+section "Legacy computing";  range 1FB3C 1FBCA
+section "Powerline / Nerd";  printf '\ue0b0 \ue0b2 \ue0b4 \ue0b6  \uf113 \ue712 \uf31b \ue7c5 \uf489 \U000f0219 \U000f02a2\n'
+section "Math / arrows";     range 2200 223F; range 2190 21BF
+section "Emoji (mono)";      printf '😀 🚀 🐧 🔥 ✅ ❤ 🎉 🦀 🐍 ☕\n'
+section "CJK / scripts";     printf '漢字 かな 한글 Ελληνικά Кирилица עברית العربية\n'
+section "Ligature test (only in GUI terminals)"; printf '=> -> != === <= >= :: |> <|> www\n'
+
+section "Truecolor"
+for ((c = 0; c < 72; c++)); do
+    r=$((255 - c * 255 / 71)); g=$((c * 510 / 71)); ((g > 255)) && g=$((510 - g)); b=$((c * 255 / 71))
+    printf '\e[48;2;%d;%d;%dm \e[0m' "$r" "$g" "$b"
+done
+echo

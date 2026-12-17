@@ -4,3 +4,7 @@
 iwlwifi-mvm-firmware
 tmux
 git
+# Console fonts (see etc/kmscon/kmscon.conf for the fallback order)
+cascadia-code-nf-fonts
+google-noto-emoji-fonts
+unifont-ttf-fonts

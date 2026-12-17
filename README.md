@@ -27,7 +27,18 @@ My Fedora setup, rebuilt from a minimal install.
 |------------------|-------------------------------|----------------------------------------|
 | `tmux/tmux.conf` | `~/.config/tmux/tmux.conf`    | Tuned for kmscon: RGB, mouse, cursor shape |
 | `packages.txt`   | —                             | Packages added on top of minimal install |
+| `etc/kmscon/kmscon.conf` | `/etc/kmscon/kmscon.conf` (copied, sudo) | Console font fallback chain, mouse |
+| `bin/glyph-test` | `~/.local/bin/glyph-test`     | Prints braille/sextants/octants/icons/emoji/truecolor samples |
 | `install.sh`     | —                             | Installs packages, symlinks configs, reloads tmux |
+
+## Console fonts
+
+`font-name` in `etc/kmscon/kmscon.conf` is a fontconfig fallback list, tried for each character:
+**Cascadia Code NF** → Noto Emoji → Unifont (catch-all for the rest of Unicode).
+
+- Cascadia Code NF has all of braille, sextants, octants, box/blocks and Nerd Font icons, so drawn graphics tile seamlessly.
+- kmscon doesn't do text shaping, so **no ligatures on the console** with any font. Cascadia Code still has them in GUI terminals.
+- kmscon can't draw the colour emoji font (COLRv1), so emoji render monochrome in the text colour.
 
 ## tmux + kmscon cheat sheet
 
