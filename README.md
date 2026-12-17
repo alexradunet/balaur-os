@@ -33,6 +33,9 @@ My Fedora setup, rebuilt from a minimal install.
 | `bin/chromium`   | `~/.local/bin/chromium`       | Starts Chromium on tty2 via `gui`, or switches to it if running; drivable by agents (DevTools :9222) |
 | `bin/gui`        | `~/.local/bin/gui`            | Runs a GUI app full screen on tty2 (`gui --host` there) |
 | `bash/gui-host.sh` | `~/.bashrc.d/gui-host.sh`   | Starts the GUI host when you log in on tty2 |
+| `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
+| `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
+| `etc/modprobe.d/ttm.conf` | `/etc/modprobe.d/ttm.conf` (copied, sudo) | Lets the iGPU use up to 46 GiB of RAM (GTT) |
 | `install.sh`     | —                             | Installs packages, symlinks configs, reloads tmux |
 
 ## Console fonts
@@ -51,3 +54,16 @@ My Fedora setup, rebuilt from a minimal install.
 - **Reload config:** `prefix r`.
 - **tty1 = terminal, tty2 = GUI:** log in on tty2 once per boot (`Ctrl+Alt+F2`); that starts the GUI host. Then `chromium` (or `prefix b`) on tty1 starts Chromium on tty2, or switches to it if it's running; `gui CMD` does the same for any app (one at a time). `Ctrl+Alt+F1` comes back; the app keeps running. Claude Code drives Chromium through the `chrome-devtools` MCP server. Its profile is `~/.local/share/chromium-main`, not `~/.config/chromium`.
 - **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one). Each copy is also written to `/run/user/<uid>/clip.txt`; `gui` loads it into the app's clipboard at launch, so Ctrl+V in Chromium pastes the last tmux copy (one way only: cage has no data-control). Fallback: open `file:///run/user/1000/clip.txt`. `clip FILE` (or `cmd | clip`) does the same for a file.
+
+## Local LLM
+
+Qwen4-35B-A3B, abliterated (huihui-ai), Unsloth UD-Q6_K_XL quant, served by llama.cpp on the
+Radeon 890M through Vulkan. The Fedora `llama-cpp` package is HIP-only and too old for Qwen4.
+
+- First time: `./install.sh`, reboot (GPU memory limit), then `llama-setup` (build + ~53 GB download)
+  and `systemctl --user start llama-server`. It starts at login after that.
+- Use: web UI or OpenAI-compatible API at `http://127.0.0.1:8080` (`/v1/chat/completions`).
+- Speed (measured): ~25 tok/s generation with MTP speculative decoding, ~370 tok/s prompt
+  processing; 64K context.
+- Update llama.cpp: bump `TAG` in `bin/llama-setup`, run it, restart the service.
+

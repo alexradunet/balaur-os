@@ -35,7 +35,12 @@ link bin/play        "$HOME/.local/bin/play"
 link bin/gui         "$HOME/.local/bin/gui"
 link bin/clip        "$HOME/.local/bin/clip"
 link bin/chromium    "$HOME/.local/bin/chromium"
+link bin/llama-setup "$HOME/.local/bin/llama-setup"
 link bash/gui-host.sh "$HOME/.bashrc.d/gui-host.sh"
+link systemd/llama-server.service "$HOME/.config/systemd/user/llama-server.service"
+# Starts at login once `llama-setup` has fetched the model (ConditionPathExists).
+systemctl --user daemon-reload
+systemctl --user enable llama-server.service
 
 # Let Claude Code drive the `chromium` Chromium over DevTools (port 9222).
 # Pinned: npx would otherwise run whatever npm serves as latest.
@@ -59,6 +64,12 @@ sysfile() {
 if sysfile etc/kmscon/kmscon.conf; then
     echo "kmscon config changed: open another VT (Ctrl+Alt+F2) to try it, or"
     echo "  sudo systemctl restart kmsconvt@tty1   (ends the sessions on tty1)"
+fi
+
+# amdgpu (and ttm) load from the initramfs, so rebuild it to pick up the GTT limit.
+if sysfile etc/modprobe.d/ttm.conf; then
+    sudo dracut -f
+    echo "GPU memory limit changed: takes effect after a reboot"
 fi
 
 # Reload tmux if a server is running.

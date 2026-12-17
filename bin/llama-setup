@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Build llama.cpp (Vulkan) at a pinned tag and fetch the model. Safe to re-run:
+# rebuilds only when TAG changes, downloads only missing files.
+# Bump TAG deliberately (https://github.com/ggml-org/llama.cpp/releases), then
+# `llama-setup && systemctl --user restart llama-server`.
+set -euo pipefail
+
+TAG=b13418                       # Qwen4 support needs PR #33626 (merged 2026-12-03)
+SRC="$HOME/.local/src/llama.cpp"
+BIN="$HOME/.local/bin"
+
+# Model: huihui-ai's abliterated (uncensored) Qwen4, quantized with Unsloth's UD recipe
+# (Unsloth itself publishes no abliterated build). UD-Q6_K_XL: near-lossless, and ~25-30%
+# faster decode than Q8 (generation is memory-bandwidth bound). Shard 1 (30.5 GB) goes to
+# the GPU (8 GB carve-out + GTT, see etc/modprobe.d/ttm.conf); shard 2 is the 21.8 GB
+# engram table, mmapped on the CPU (-ot in the unit) and read only a few rows per token.
+REPO=huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF
+MODELS="$HOME/.local/share/models/Qwen4-35B-A3B-abliterated"
+FILES=(
+    unsloth/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf
+    unsloth/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf
+    unsloth/mmproj-BF16.gguf
+)
+
+# --- Build ------------------------------------------------------------------------
+if ! "$BIN/llama-server" --version 2>&1 | grep -q "(build ${TAG#b},"; then
+    [ -d "$SRC/.git" ] || git clone --filter=blob:none https://github.com/ggml-org/llama.cpp "$SRC"
+    git -C "$SRC" fetch --tags --force origin
+    git -C "$SRC" checkout --force "$TAG"
+    # Static build: the copied binaries don't depend on the build tree.
+    cmake -S "$SRC" -B "$SRC/build" -DCMAKE_BUILD_TYPE=Release \
+        -DGGML_VULKAN=ON -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=OFF \
+        -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+    cmake --build "$SRC/build" -j"$(nproc)" --target llama-server llama-cli llama-bench
+    install -D -m 755 -t "$BIN" "$SRC"/build/bin/{llama-server,llama-cli,llama-bench}
+fi
+"$BIN/llama-server" --version 2>&1 | head -1
+
+# --- Model ------------------------------------------------------------------------
+mkdir -p "$MODELS"
+for f in "${FILES[@]}"; do
+    out="$MODELS/$(basename "$f")"
+    [ -s "$out" ] && continue
+    echo "Downloading $f"
+    # Survives Wi-Fi drops (--retry-all-errors resumes via -C -); the .part rename means a
+    # half-download is never mistaken for a model.
+    curl -fL --retry 50 --retry-all-errors --retry-delay 10 -C - -o "$out.part" "https://huggingface.co/$REPO/resolve/main/$f"
+    mv "$out.part" "$out"
+done

@@ -22,3 +22,11 @@ wl-clipboard
 nodejs-npm
 # GitHub from the terminal (keys, PRs, issues) instead of copy-pasting into a browser.
 gh
+# Local LLM: llama.cpp built from source with the Vulkan backend by `llama-setup`
+# (Fedora's llama-cpp is HIP-only and too old for Qwen4). Vulkan on RADV needs no ROCm stack.
+cmake
+gcc-c++
+glslc
+vulkan-loader-devel
+spirv-headers-devel
+openssl-devel
