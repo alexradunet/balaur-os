@@ -37,6 +37,7 @@ link bin/clip        "$HOME/.local/bin/clip"
 link bin/chromium    "$HOME/.local/bin/chromium"
 link bin/llama-setup "$HOME/.local/bin/llama-setup"
 link bin/barec       "$HOME/.local/bin/barec"
+link bin/barec-session "$HOME/.local/bin/barec-session"
 link bash/vt.sh     "$HOME/.bashrc.d/vt.sh"
 rm -f "$HOME/.bashrc.d/gui-host.sh"   # renamed to vt.sh
 link barec/AGENTS.md "$HOME/.config/barec/AGENTS.md"

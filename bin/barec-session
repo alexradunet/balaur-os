@@ -1,0 +1,14 @@
+#!/bin/sh
+# The always-on barec: makes sure the tmux session `barec` runs it, and with --attach shows it
+# (run in a tmux popup by prefix a / Alt+a, see tmux.conf). Quitting barec restarts it on its
+# last conversation (-c), or a new one if there is none.
+set -eu
+sock=${TMUX%%,*}                 # the server we were called from, also with tmux -L
+t() { tmux -S "$sock" "$@"; }
+if ! t has-session -t =barec 2>/dev/null; then
+    t new-session -d -s barec -n barec -c "$HOME" 'while :; do barec -c || barec; sleep 1; done'
+    t set -t barec status off   # the popup has its own frame and title
+    t set -w -t barec pane-border-status off
+fi
+[ "${1-}" = --attach ] && exec env -u TMUX tmux -S "$sock" attach -t =barec
+exit 0

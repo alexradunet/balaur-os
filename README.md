@@ -36,6 +36,7 @@ My Fedora setup, rebuilt from a minimal install.
 | `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
 | `bin/barec`      | `~/.local/bin/barec`          | barec (system agent) with the llama-server key; binary built by `install.sh` |
+| `bin/barec-session` | `~/.local/bin/barec-session` | Keeps barec running in the tmux session `barec`; shows it in the popup |
 | `barec/AGENTS.md` | `~/.config/barec/AGENTS.md`  | What barec is told about this machine |
 | `systemd/barec@.service` | `~/.config/systemd/user/` | Headless barec job from `~/.config/barec/jobs/NAME.md` |
 | `etc/sudoers.d/balaur` | `/etc/sudoers.d/balaur` (copied, sudo, 0440) | Passwordless sudo for alex, so barec can act on the system |
@@ -83,7 +84,9 @@ commands are logged (`journalctl _COMM=sudo`). Passwordless sudo also covers eve
 
 - `install.sh` builds it at a pinned commit (`BAREC_REV`) into `~/.local/lib/barec`; `~/.local/bin/barec`
   is a wrapper that passes it the llama-server key. Bump `BAREC_REV` and re-run to update.
-- **tmux:** `prefix a` or `Alt+a` opens barec in a new window, in the current folder.
+- **Always on:** barec runs in its own tmux session `barec`, started with the tmux server, working in `~`.
+  `prefix a` or `Alt+a` shows it as a popup over whatever you're doing; the same key hides it, and it
+  keeps running. Quitting barec restarts it on the same conversation (`bin/barec-session`).
 - **Headless:** put a task in `~/.config/barec/jobs/NAME.md`, then `systemctl --user start barec@NAME`
   (add a `barec@NAME.timer` to schedule it). Output: `journalctl --user -u barec@NAME`.
 - Settings: `~/.config/barec/config.json` (written once by `install.sh`; barec edits it itself).
