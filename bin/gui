@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# GUI apps live on tty2, terminals on tty1.
-#   gui CMD...    hand CMD to the GUI host on tty2 and switch there
+# GUI apps live on tty3, tmux on tty1.
+#   gui CMD...    hand CMD to the GUI host on tty3 and switch there
 #                 (e.g. `chromium`, `gui mpv film.mkv`); Ctrl+Alt+F1 comes back
-#   gui --switch  switch to tty2 without starting anything
-#   gui --host    the GUI host: runs on tty2 after login (bash/gui-host.sh)
-# The app must start from tty2's own login session: logind gives the display to
+#   gui --switch  switch to tty3 without starting anything
+#   gui --host    the GUI host: runs on tty3 after login (bash/vt.sh)
+# The app must start from tty3's own login session: logind gives the display to
 # the session a process belongs to, and anything under tmux belongs to tty1's.
-# The host runs one app at a time: kmscon on tty2 hands the display to cage
+# The host runs one app at a time: kmscon on tty3 hands the display to cage
 # (kmscon-launch-gui) and takes it back when the app exits.
 # cage -s keeps Ctrl+Alt+F<n> working (cage itself has no keybindings).
 # If cage can't take the seat, kmscon issue #406 suggests LIBSEAT_BACKEND=noop.
@@ -15,7 +15,7 @@ fifo="$run/gui.fifo" pidf="$run/gui.pid" vtf="$run/gui.vt"
 
 active_vt() { local t; read -r t < /sys/class/tty/tty0/active; echo "${t#tty}"; }
 host_up() { [ -p "$fifo" ] && kill -0 "$(cat "$pidf" 2>/dev/null)" 2>/dev/null; }
-nohost() { echo "gui: no GUI host; log in on tty2 (Ctrl+Alt+F2) first" >&2; exit 1; }
+nohost() { echo "gui: no GUI host; log in on tty3 (Ctrl+Alt+F3) first" >&2; exit 1; }
 
 # loginctl switches VTs without root, to a session on that VT.
 switch() {
@@ -66,5 +66,5 @@ host_up || nohost
 # The host only reads while idle; don't hang if an app is already open there.
 printf -v line '%q ' "$@"
 timeout 2 sh -c 'printf "%s\n" "$1" > "$2"' sh "$line" "$fifo" ||
-    { echo "gui: tty2 is busy with another app; close it first" >&2; exit 1; }
+    { echo "gui: tty3 is busy with another app; close it first" >&2; exit 1; }
 switch

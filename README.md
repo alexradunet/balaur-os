@@ -30,9 +30,9 @@ My Fedora setup, rebuilt from a minimal install.
 | `etc/kmscon/kmscon.conf` | `/etc/kmscon/kmscon.conf` (copied, sudo) | Console font fallback chain, mouse |
 | `bin/glyph-test` | `~/.local/bin/glyph-test`     | Prints braille/sextants/octants/icons/emoji/truecolor samples |
 | `bin/clip`       | `~/.local/bin/clip`           | Copies a file or stdin to a tmux buffer and the clip file |
-| `bin/chromium`   | `~/.local/bin/chromium`       | Starts Chromium on tty2 via `gui`, or switches to it if running; drivable by agents (DevTools :9222) |
-| `bin/gui`        | `~/.local/bin/gui`            | Runs a GUI app full screen on tty2 (`gui --host` there) |
-| `bash/gui-host.sh` | `~/.bashrc.d/gui-host.sh`   | Starts the GUI host when you log in on tty2 |
+| `bin/chromium`   | `~/.local/bin/chromium`       | Starts Chromium on tty3 via `gui`, or switches to it if running; drivable by agents (DevTools :9222) |
+| `bin/gui`        | `~/.local/bin/gui`            | Runs a GUI app full screen on tty3 (`gui --host` there) |
+| `bash/vt.sh`     | `~/.bashrc.d/vt.sh`           | Login per console: tty1 tmux, tty2 shell, tty3 GUI host |
 | `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
 | `bin/barec`      | `~/.local/bin/barec`          | barec (system agent) with the llama-server key; binary built by `install.sh` |
@@ -57,7 +57,7 @@ My Fedora setup, rebuilt from a minimal install.
 - **Mouse:** click a pane or window to focus it. Drag a border to resize. Use the wheel to scroll back. Drag to select, which copies to the tmux buffer. Double-click copies a word and triple-click copies a line. Middle-click pastes.
 - **Scrollback:** kmscon's `Shift+PgUp` doesn't help inside tmux. Use the wheel or `prefix [`.
 - **Reload config:** `prefix r`.
-- **tty1 = terminal, tty2 = GUI:** log in on tty2 once per boot (`Ctrl+Alt+F2`); that starts the GUI host. Then `chromium` (or `prefix b`) on tty1 starts Chromium on tty2, or switches to it if it's running; `gui CMD` does the same for any app (one at a time). `Ctrl+Alt+F1` comes back; the app keeps running. Claude Code drives Chromium through the `chrome-devtools` MCP server. Its profile is `~/.local/share/chromium-main`, not `~/.config/chromium`.
+- **Consoles:** tty1 = tmux (session `main`, the main interface; detaching logs out), tty2 = plain shell (`Ctrl+Alt+F2`, a way in if tmux breaks), tty3 = GUI. Log in on tty3 once per boot (`Ctrl+Alt+F3`); that starts the GUI host. Then `chromium` (or `prefix b`) in tmux starts Chromium on tty3, or switches to it if it's running; `gui CMD` does the same for any app (one at a time). `Ctrl+Alt+F1` comes back; the app keeps running. Claude Code drives Chromium through the `chrome-devtools` MCP server. Its profile is `~/.local/share/chromium-main`, not `~/.config/chromium`.
 - **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one). Each copy is also written to `/run/user/<uid>/clip.txt`; `gui` loads it into the app's clipboard at launch, so Ctrl+V in Chromium pastes the last tmux copy (one way only: cage has no data-control). Fallback: open `file:///run/user/1000/clip.txt`. `clip FILE` (or `cmd | clip`) does the same for a file. Over SSH (Windows Terminal, Termux), copies also land in that device's clipboard via OSC 52.
 
 ## Local LLM
@@ -95,4 +95,4 @@ its WireGuard server (VPN → VPN Server) lets clients into the LAN, and ASUS DD
 `balauros.asuscomm.com` on the home IP (clients: `Endpoint = balauros.asuscomm.com:51820`).
 balaur has a DHCP reservation at 192.168.50.123.
 
-- **SSH:** connect WireGuard, then `ssh alex@192.168.50.123`; `tmux attach` gives the same session as the screen. Keys only.
+- **SSH:** connect WireGuard, then `ssh alex@192.168.50.123`; `tmux attach -t main` gives the same session as the screen. Keys only.
