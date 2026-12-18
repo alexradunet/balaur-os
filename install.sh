@@ -73,10 +73,13 @@ if sysfile etc/kmscon/kmscon.conf; then
     echo "  sudo systemctl restart kmsconvt@tty1   (ends the sessions on tty1)"
 fi
 
-# amdgpu (and ttm) load from the initramfs, so rebuild it to pick up the GTT limit.
-if sysfile etc/modprobe.d/ttm.conf; then
+# amdgpu (and ttm) load from the initramfs, so rebuild it to pick up their options.
+gpu_changed=0
+sysfile etc/modprobe.d/ttm.conf && gpu_changed=1
+sysfile etc/modprobe.d/amdgpu.conf && gpu_changed=1
+if [ "$gpu_changed" = 1 ]; then
     sudo dracut -f
-    echo "GPU memory limit changed: takes effect after a reboot"
+    echo "GPU module options changed: take effect after a reboot"
 fi
 
 # Key-only SSH. Not before a key is authorized, or remote login would lock out.
