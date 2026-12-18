@@ -1,0 +1,13 @@
+# Daily check by barec (barec/jobs/check.md): it reports to the inbox only what needs alex.
+# Persistent: run at the next login if the machine was off or alex logged out at 09:00.
+[Unit]
+Description=Daily barec check
+
+[Timer]
+OnCalendar=*-*-* 09:00
+Persistent=true
+RandomizedDelaySec=10min
+Unit=barec@check.service
+
+[Install]
+WantedBy=timers.target

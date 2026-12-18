@@ -38,7 +38,14 @@ My Fedora setup, rebuilt from a minimal install.
 | `bin/barec`      | `~/.local/bin/barec`          | barec (system agent) with the llama-server key; binary built by `install.sh` |
 | `bin/barec-session` | `~/.local/bin/barec-session` | Keeps barec running in the tmux session `barec`; shows it in the popup |
 | `barec/AGENTS.md` | `~/.config/barec/AGENTS.md`  | What barec is told about this machine |
+| `barec/skills/`  | `~/.config/barec/skills`      | How this machine is run, one skill per kind of operation |
+| `barec/jobs/check.md` | `~/.config/barec/jobs/check.md` | The daily check's task |
+| `bin/balaur-status` | `~/.local/bin/balaur-status` | The machine's state now: failed units, errors, model, updates, drift |
+| `bin/barec-triage` | `~/.local/bin/barec-triage`  | barec's report on a failed unit, into the inbox |
 | `systemd/barec@.service` | `~/.config/systemd/user/` | Headless barec job from `~/.config/barec/jobs/NAME.md` |
+| `systemd/barec-check.timer` | `~/.config/systemd/user/` | Runs `barec@check` daily at 09:00 |
+| `systemd/barec-triage@.service`, `systemd/service.d/` | `~/.config/systemd/user/` | Triage of every failed user service |
+| `etc/systemd/system/barec-triage@.service`, `.../service.d/` | `/etc/systemd/system/` (copied, sudo) | Triage of every failed system service |
 | `etc/sudoers.d/balaur` | `/etc/sudoers.d/balaur` (copied, sudo, 0440) | Passwordless sudo for alex, so barec can act on the system |
 | `etc/modprobe.d/ttm.conf` | `/etc/modprobe.d/ttm.conf` (copied, sudo) | Lets the iGPU use up to 46 GiB of RAM (GTT) |
 | `etc/ssh/sshd_config.d/40-balaur.conf` | `/etc/ssh/sshd_config.d/` (copied, sudo) | SSH with keys only (copied once `authorized_keys` exists) |
@@ -89,6 +96,21 @@ commands are logged (`journalctl _COMM=sudo`). Passwordless sudo also covers eve
   keeps running. Quitting barec restarts it on the same conversation (`bin/barec-session`).
 - **Headless:** put a task in `~/.config/barec/jobs/NAME.md`, then `systemctl --user start barec@NAME`
   (add a `barec@NAME.timer` to schedule it). Output: `journalctl --user -u barec@NAME`.
+- **Fresh each boot:** a new tmux server starts a new session, so its context (date, `AGENTS.md`, skills) is
+  current; `/new` in barec starts one by hand. Within a boot, quitting resumes the same one.
+- **Knows the machine:** `barec/AGENTS.md` says what barec is, where things are and what to ask first;
+  `barec/skills/` holds how each kind of operation is done here (apply-change, packages, services, diagnose,
+  updates, model, console), read only when a task matches. For the state now it runs `balaur-status`. Its
+  memory is the repo: every lasting change goes through `install.sh` and a commit, so `git log` says what was
+  done and why.
+- **Inbox:** reports for you land in `~/.local/state/balaur/inbox/`, counted in a yellow `inbox N` pill in
+  the tmux status bar. Ask barec what's new; it moves a report to `done/` once dealt with.
+  - Every service, system and user, has `OnFailure=barec-triage@%n.service` (top-level `service.d/`
+    drop-ins): a headless barec looks into the failure, changes nothing, and writes a report, at most one per
+    unit per 6 hours (without the model, the report is the status and journal alone).
+  - `barec-check.timer` runs `barec@check` daily at 09:00 (at the next login if missed): it runs
+    `balaur-status`, looks into what it flags and writes a report only when something needs you.
+  - User units, the timer included, run only while alex is logged in (no linger).
 - Settings: `~/.config/barec/config.json` (written once by `install.sh`; barec edits it itself).
 
 ## Remote access

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# barec-triage UNIT [--user]: puts a report on a failed unit in the inbox. Started by
+# barec-triage@UNIT.service, the OnFailure= every service gets (see systemd/service.d/).
+# barec looks but changes nothing: fixing is for alex, with the interactive barec.
+# Without the model (it may be what failed), the report is the status and journal alone.
+set -uo pipefail
+PATH="$HOME/.local/bin:$PATH"
+
+unit=$1
+sc=(); scope=system
+[ "${2-}" = --user ] && { sc=(--user); scope=user; }
+inbox="${XDG_STATE_HOME:-$HOME/.local/state}/balaur/inbox"
+mkdir -p "$inbox"
+
+# One report per unit per 6 hours: a unit that keeps failing makes one, not a stream.
+[ -n "$(find "$inbox" "$inbox/done" -maxdepth 1 -name "*-$unit.md" -mmin -360 2>/dev/null)" ] && exit 0
+
+report="$inbox/$(date +%Y%m%d-%H%M)-$unit.md"
+prompt="The $scope unit $unit failed on this machine. Find out why: its status and journal \
+(systemctl ${sc[*]} status $unit, journalctl ${sc[*]} -u $unit -b), its unit file, what it depends on, \
+and balaur-status if it helps. Change nothing: no restarts, no edits, no installs, no sudo that writes. \
+Reply in Markdown for alex, starting with one line that says what failed and why. Then the cause, or your \
+best guess said as a guess, and the fix you propose: commands, or a change to ~/Projects/balaur."
+
+cd "$HOME"
+{
+    echo "# $scope unit $unit failed, $(date '+%F %R')"
+    echo
+    if ! timeout 30m barec -p "$prompt" 2>/dev/null; then
+        echo "(barec could not look into it: the model may be down. Status and journal follow.)"
+    fi
+    printf '\n## Status\n\n```\n%s\n```\n' "$(systemctl "${sc[@]}" status --no-pager -n 0 "$unit" 2>&1)"
+    printf '\n## Journal (last 40 lines this boot)\n\n```\n%s\n```\n' \
+        "$(journalctl "${sc[@]}" -u "$unit" -b -n 40 -q --no-pager 2>&1)"
+} > "$report.tmp"
+mv "$report.tmp" "$report"     # whole, or not at all: tmux counts *.md

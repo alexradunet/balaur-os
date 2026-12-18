@@ -1,0 +1,9 @@
+# A user service failed: barec looks into it and leaves a report in the inbox (bin/barec-triage).
+# Started by OnFailure= in service.d/10-barec-triage.conf; the instance is the failed unit's name.
+[Unit]
+Description=barec triage of %i
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/barec-triage %i --user
+TimeoutStartSec=45min

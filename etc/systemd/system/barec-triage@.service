@@ -1,0 +1,11 @@
+# A system service failed: barec (as alex, who has the model and the inbox) looks into it and
+# leaves a report in the inbox (bin/barec-triage). Started by OnFailure= in
+# service.d/10-barec-triage.conf. User= sets $HOME; %h would be /root here.
+[Unit]
+Description=barec triage of %i
+
+[Service]
+Type=oneshot
+User=alex
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/barec-triage" "$1"' sh %i
+TimeoutStartSec=45min

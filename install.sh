@@ -40,9 +40,24 @@ link bin/barec       "$HOME/.local/bin/barec"
 link bin/barec-session "$HOME/.local/bin/barec-session"
 link bash/vt.sh     "$HOME/.bashrc.d/vt.sh"
 rm -f "$HOME/.bashrc.d/gui-host.sh"   # renamed to vt.sh
+link bin/balaur-status "$HOME/.local/bin/balaur-status"
+link bin/barec-triage "$HOME/.local/bin/barec-triage"
 link barec/AGENTS.md "$HOME/.config/barec/AGENTS.md"
+link barec/skills   "$HOME/.config/barec/skills"
+link barec/jobs/check.md "$HOME/.config/barec/jobs/check.md"
 link systemd/barec@.service "$HOME/.config/systemd/user/barec@.service"
+link systemd/barec-check.timer "$HOME/.config/systemd/user/barec-check.timer"
+link systemd/barec-triage@.service "$HOME/.config/systemd/user/barec-triage@.service"
+link systemd/service.d/10-barec-triage.conf "$HOME/.config/systemd/user/service.d/10-barec-triage.conf"
 link systemd/llama-server.service "$HOME/.config/systemd/user/llama-server.service"
+# barec's own units get no triage: a failed triage or job is the model down, which llama-server's
+# own triage reports. Masked as systemd.unit(5) shows: the drop-in's name linked to /dev/null.
+for u in barec-triage@ barec@; do
+    mkdir -p "$HOME/.config/systemd/user/$u.service.d"
+    ln -sfn /dev/null "$HOME/.config/systemd/user/$u.service.d/10-barec-triage.conf"
+done
+# Reports from triage and the daily check; tmux counts the *.md here, barec moves them to done/.
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/balaur/inbox/done"
 # API key for llama-server, which listens on the LAN. Generated once, never in the repo.
 keys="$HOME/.config/llama-server/api-keys"
 if [ ! -s "$keys" ]; then
@@ -59,6 +74,7 @@ fi
 # Starts at login once `llama-setup` has fetched the model (ConditionPathExists).
 systemctl --user daemon-reload
 systemctl --user enable llama-server.service
+systemctl --user enable --now barec-check.timer
 
 # barec: built at a pinned commit, installed behind the bin/barec wrapper. Bump REV deliberately.
 BAREC_REV=92c653ab4c5b8156560488518f74470846eee03b
@@ -103,6 +119,17 @@ if [ "$gpu_changed" = 1 ]; then
     sudo dracut -f
     echo "GPU module options changed: take effect after a reboot"
 fi
+
+# A failed system service gets a barec triage report in alex's inbox, like the user ones.
+triage_changed=0
+sysfile etc/systemd/system/barec-triage@.service && triage_changed=1
+sysfile etc/systemd/system/service.d/10-barec-triage.conf && triage_changed=1
+mask=/etc/systemd/system/barec-triage@.service.d/10-barec-triage.conf
+if [ "$(readlink "$mask")" != /dev/null ]; then
+    sudo mkdir -p "$(dirname "$mask")" && sudo ln -sfn /dev/null "$mask"
+    triage_changed=1
+fi
+[ "$triage_changed" = 1 ] && sudo systemctl daemon-reload
 
 # Passwordless sudo, so barec can act on the system (validated first: a broken sudoers locks sudo).
 if ! sudo cmp -s "$REPO/etc/sudoers.d/balaur" /etc/sudoers.d/balaur; then
