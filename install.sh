@@ -36,7 +36,11 @@ link bin/gui         "$HOME/.local/bin/gui"
 link bin/clip        "$HOME/.local/bin/clip"
 link bin/chromium    "$HOME/.local/bin/chromium"
 link bin/llama-setup "$HOME/.local/bin/llama-setup"
+link bin/barec       "$HOME/.local/bin/barec"
 link bash/gui-host.sh "$HOME/.bashrc.d/gui-host.sh"
+link bash/barec-console.sh "$HOME/.bashrc.d/barec-console.sh"
+link barec/AGENTS.md "$HOME/.config/barec/AGENTS.md"
+link systemd/barec@.service "$HOME/.config/systemd/user/barec@.service"
 link systemd/llama-server.service "$HOME/.config/systemd/user/llama-server.service"
 # API key for llama-server, which listens on the LAN. Generated once, never in the repo.
 keys="$HOME/.config/llama-server/api-keys"
@@ -45,9 +49,26 @@ if [ ! -s "$keys" ]; then
     (umask 077; od -An -tx1 -N24 /dev/urandom | tr -d " \n" > "$keys")
     echo "llama-server API key created in $keys"
 fi
+# barec config: written once, not linked, as barec rewrites it (trusted folders).
+# Server, model and window come from llama-server itself; the wrapper bin/barec supplies the key.
+chmod 700 "$HOME/.config/barec"
+if [ ! -e "$HOME/.config/barec/config.json" ]; then
+    printf '{\n  "api_key_env": "LLAMA_API_KEY"\n}\n' > "$HOME/.config/barec/config.json"
+fi
 # Starts at login once `llama-setup` has fetched the model (ConditionPathExists).
 systemctl --user daemon-reload
 systemctl --user enable llama-server.service
+
+# barec: built at a pinned commit, installed behind the bin/barec wrapper. Bump REV deliberately.
+BAREC_REV=4acb253e959df5fe5e7f534c44e3654c991eb24c
+BAREC_SRC="$HOME/.local/src/barec"
+if [ "$(cat "$HOME/.local/lib/barec/rev" 2>/dev/null)" != "$BAREC_REV" ]; then
+    [ -d "$BAREC_SRC/.git" ] || git clone https://github.com/alexradunet/barec "$BAREC_SRC"
+    git -C "$BAREC_SRC" fetch origin
+    git -C "$BAREC_SRC" checkout --force "$BAREC_REV"
+    make -C "$BAREC_SRC" -s install PREFIX="$HOME/.local/lib/barec"
+    echo "$BAREC_REV" > "$HOME/.local/lib/barec/rev"
+fi
 
 # Let Claude Code drive the `chromium` Chromium over DevTools (port 9222).
 # Pinned: npx would otherwise run whatever npm serves as latest.
@@ -80,6 +101,12 @@ sysfile etc/modprobe.d/amdgpu.conf && gpu_changed=1
 if [ "$gpu_changed" = 1 ]; then
     sudo dracut -f
     echo "GPU module options changed: take effect after a reboot"
+fi
+
+# Passwordless sudo, so barec can act on the system (validated first: a broken sudoers locks sudo).
+if ! sudo cmp -s "$REPO/etc/sudoers.d/balaur" /etc/sudoers.d/balaur; then
+    sudo visudo -cf "$REPO/etc/sudoers.d/balaur" \
+        && sudo install -v -m 440 "$REPO/etc/sudoers.d/balaur" /etc/sudoers.d/balaur
 fi
 
 # Key-only SSH. Not before a key is authorized, or remote login would lock out.

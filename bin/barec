@@ -1,0 +1,5 @@
+#!/bin/sh
+# barec (built by install.sh into ~/.local/lib/barec) with the local llama-server's key.
+# The key goes only to barec: it strips LLAMA_API_KEY from the commands the model runs.
+LLAMA_API_KEY=$(cat "$HOME/.config/llama-server/api-keys") \
+    exec "$HOME/.local/lib/barec/bin/barec" "$@"

@@ -1,0 +1,13 @@
+# Headless barec job: `systemctl --user start barec@NAME` runs the task in ~/.config/barec/jobs/NAME.md
+# in $HOME. Pair it with a barec@NAME.timer to schedule it. The reply and progress go to
+# journalctl --user -u barec@NAME. Exit status: 0 done, 1 error, 2 stopped at a limit.
+[Unit]
+Description=barec job %i
+After=llama-server.service
+Wants=llama-server.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h
+StandardInput=file:%h/.config/barec/jobs/%i.md
+ExecStart=%h/.local/bin/barec -p -

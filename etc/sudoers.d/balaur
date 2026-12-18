@@ -1,0 +1,3 @@
+# barec (the system agent) runs as alex and must use sudo without a terminal to type a password in.
+# This covers everything alex runs: anything running as alex can become root.
+alex ALL=(ALL) NOPASSWD: ALL

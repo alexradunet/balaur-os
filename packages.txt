@@ -30,3 +30,8 @@ glslc
 vulkan-loader-devel
 spirv-headers-devel
 openssl-devel
+# barec, the system agent (built from source by install.sh; talks to the local llama-server).
+gcc
+make
+libcurl-devel
+readline-devel

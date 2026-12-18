@@ -35,6 +35,11 @@ My Fedora setup, rebuilt from a minimal install.
 | `bash/gui-host.sh` | `~/.bashrc.d/gui-host.sh`   | Starts the GUI host when you log in on tty2 |
 | `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
+| `bin/barec`      | `~/.local/bin/barec`          | barec (system agent) with the llama-server key; binary built by `install.sh` |
+| `barec/AGENTS.md` | `~/.config/barec/AGENTS.md`  | What barec is told about this machine |
+| `bash/barec-console.sh` | `~/.bashrc.d/barec-console.sh` | Opens barec when you log in on tty3 |
+| `systemd/barec@.service` | `~/.config/systemd/user/` | Headless barec job from `~/.config/barec/jobs/NAME.md` |
+| `etc/sudoers.d/balaur` | `/etc/sudoers.d/balaur` (copied, sudo, 0440) | Passwordless sudo for alex, so barec can act on the system |
 | `etc/modprobe.d/ttm.conf` | `/etc/modprobe.d/ttm.conf` (copied, sudo) | Lets the iGPU use up to 46 GiB of RAM (GTT) |
 | `etc/ssh/sshd_config.d/40-balaur.conf` | `/etc/ssh/sshd_config.d/` (copied, sudo) | SSH with keys only (copied once `authorized_keys` exists) |
 | `install.sh`     | —                             | Installs packages, symlinks configs, reloads tmux |
@@ -69,6 +74,22 @@ Radeon 890M through Vulkan. The Fedora `llama-cpp` package is HIP-only and too o
 - Speed (measured): ~25 tok/s generation with MTP speculative decoding (~15 tok/s deep into a
   long context), ~340-370 tok/s prompt processing; 256K context.
 - Update llama.cpp: bump `TAG` in `bin/llama-setup`, run it, restart the service.
+
+## System agent (barec)
+
+[barec](https://github.com/alexradunet/barec) is a small C agent: one loop, one `bash` tool. Here it runs as
+alex against the local llama-server and has **passwordless sudo**, so it can administer the whole machine.
+No sandbox, no confirmation prompts: everything the model runs goes straight to the system, and root
+commands are logged (`journalctl _COMM=sudo`). Passwordless sudo also covers everything else alex runs.
+
+- `install.sh` builds it at a pinned commit (`BAREC_REV`) into `~/.local/lib/barec`; `~/.local/bin/barec`
+  is a wrapper that passes it the llama-server key. Bump `BAREC_REV` and re-run to update.
+- **tmux:** `prefix a` or `Alt+a` opens barec in a new window, in the current folder.
+- **tty3:** log in on `Ctrl+Alt+F3`; barec opens in the tmux session `barec` (`tmux attach -t barec` from
+  tty1 or SSH reaches the same one).
+- **Headless:** put a task in `~/.config/barec/jobs/NAME.md`, then `systemctl --user start barec@NAME`
+  (add a `barec@NAME.timer` to schedule it). Output: `journalctl --user -u barec@NAME`.
+- Settings: `~/.config/barec/config.json` (written once by `install.sh`; barec edits it itself).
 
 ## Remote access
 
