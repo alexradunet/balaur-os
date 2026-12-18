@@ -61,7 +61,7 @@ systemctl --user daemon-reload
 systemctl --user enable llama-server.service
 
 # barec: built at a pinned commit, installed behind the bin/barec wrapper. Bump REV deliberately.
-BAREC_REV=4acb253e959df5fe5e7f534c44e3654c991eb24c
+BAREC_REV=92c653ab4c5b8156560488518f74470846eee03b
 BAREC_SRC="$HOME/.local/src/barec"
 if [ "$(cat "$HOME/.local/lib/barec/rev" 2>/dev/null)" != "$BAREC_REV" ]; then
     [ -d "$BAREC_SRC/.git" ] || git clone https://github.com/alexradunet/barec "$BAREC_SRC"
