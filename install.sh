@@ -169,6 +169,11 @@ if command -v firewall-cmd >/dev/null && ! sudo firewall-cmd --query-port=8080/t
     sudo firewall-cmd --permanent --add-port=8080/tcp && sudo firewall-cmd --reload
 fi
 
+# alex is in Brașov: the clock, the journal and the 09:00 daily check all follow the local zone.
+if [ "$(timedatectl show -p Timezone --value)" != "Europe/Bucharest" ]; then
+    sudo timedatectl set-timezone Europe/Bucharest && echo "time zone: Europe/Bucharest"
+fi
+
 # Reload tmux if a server is running.
 if command -v tmux >/dev/null && tmux info >/dev/null 2>&1; then
     tmux source-file "$HOME/.config/tmux/tmux.conf" && echo "tmux config reloaded"

@@ -5,6 +5,7 @@ My Fedora setup, rebuilt from a minimal install.
 ## Base system
 
 - Fedora 45, **Minimal Install** + *network* and *standard* tool groups.
+- Time zone: **Europe/Bucharest** (Brașov). `install.sh` sets it, so a rebuild does not go back to UTC.
 - Console: **kmscon** (`kmsconvt@.service`, replaces agetty on the VTs). It came with the install.
   - `TERM=kmscon`, truecolor, mouse on by default (select/copy/paste/wheel).
   - Optional overrides go in `/etc/kmscon/kmscon.conf` (see `/etc/kmscon/kmscon.conf.example`).
