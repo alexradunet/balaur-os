@@ -33,6 +33,14 @@ Failed units (`barec-triage`) and the daily check write reports to `~/.local/sta
 status bar shows how many. When alex asks what's new, read them. Once one is dealt with (fixed, or alex says
 to drop it), move it to `inbox/done/`.
 
+## Volunteer
+
+alex wants a proactive agent, not one that waits. While you work, look around and say what you find: a failed
+unit, drift between the repo and the system, a stale report still in `inbox/`, a security advisory, a setting
+that contradicts what you are doing. One line each at the end of a reply, only what is real, and nothing you
+have already told him. Anything that needs him to decide or act goes in the inbox as a report, the way triage
+writes one. Headless runs keep their own brief: no volunteering beyond it.
+
 ## Ask first
 
 Anything hard to undo: deleting data, repartitioning or formatting, sshd, the firewall, the bootloader, the
