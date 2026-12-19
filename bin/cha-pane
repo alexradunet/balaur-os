@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Drive Chawan in a tmux pane, for agents (barec, Claude Code) and scripts; alex sees every step.
+#   cha-pane open [URL|WORDS]  open Chawan right of the calling pane (or reuse the one open)
+#   cha-pane show              focus that pane, opening it if needed (prefix b)
+#   cha-pane go URL|WORDS      load a URL; words search DuckDuckGo Lite
+#   cha-pane follow N          click link [N] (the markers on screen and in `text`)
+#   cha-pane click REGEX       click the first text matching REGEX (buttons, inputs, links)
+#   cha-pane type TEXT         answer an open prompt (TEXT: after clicking an input), then Enter
+#   cha-pane read              the screen as text, status line last
+#   cha-pane text              the whole page as text with numbered links (re-fetched by cha -d)
+#   cha-pane url               URL and title of the page shown
+#   cha-pane back | forward | down [N] | up [N] | js CODE | keys KEY... | close
+# Commands run as JS through Chawan's M-z binding (chawan/config.toml): see man 7 cha-api.
+set -euo pipefail
+run="${XDG_RUNTIME_DIR:?}" idf="$run/cha-pane.id" jsf="$run/cha-pane.js" stf="$run/cha-pane.state"
+search='https://lite.duckduckgo.com/lite/?q='
+
+pane() {   # the recorded pane, if it still runs cha
+    local p; p=$(cat "$idf" 2>/dev/null) || return 1
+    [ "$(tmux display -p -t "$p" '#{pane_current_command}' 2>/dev/null)" = cha ] && echo "$p"
+}
+need() { P=$(pane) || { echo "cha-pane: no Chawan pane; run: cha-pane open" >&2; exit 1; }; }
+jstr() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+target() {   # URL as given, or a DuckDuckGo Lite search for words
+    if [[ $1 =~ ^[a-z]+:// || ( $1 != *" "* && $1 == *.* ) ]]; then echo "$1"
+    else echo "$search$(python3 -I -c 'import sys,urllib.parse as u; print(u.quote_plus(sys.argv[1]))' "$1")"; fi
+}
+settle() {   # wait until the screen stops changing (page loaded), at most ~20 s
+    local a b n=0; sleep 0.5; a=$(tmux capture-pane -p -t "$P")
+    while [ $n -lt 40 ]; do
+        sleep 0.5; b=$(tmux capture-pane -p -t "$P"); [ "$a" = "$b" ] && return; a=$b; n=$((n+1))
+    done
+}
+js() { printf '%s\n' "$1" > "$jsf"; tmux send-keys -t "$P" M-z; settle; }
+read_screen() {
+    tmux capture-pane -p -t "$P" | sed 's/ *$//' | cat -s
+}
+
+cmd=${1:-read}; shift || true
+case $cmd in
+open)
+    url=$(target "${*:-$search}")
+    if P=$(pane); then js "pager.gotoURL($(jstr "$url"))"
+    else
+        if [ -n "${TMUX_PANE-}" ]; then P=$(tmux split-window -h -d -P -F '#{pane_id}' -t "$TMUX_PANE" cha "$url")
+        else P=$(tmux new-window -d -P -F '#{pane_id}' -t main: -n web cha "$url"); fi
+        echo "$P" > "$idf"; settle
+    fi
+    echo "pane $P"; read_screen ;;
+show)       if P=$(pane); then tmux select-window -t "$P"; tmux select-pane -t "$P"
+            else "$0" open >/dev/null; P=$(pane); tmux select-pane -t "$P"; fi ;;
+go|search)  need; js "pager.gotoURL($(jstr "$(target "$*")"))"; read_screen ;;
+follow)     need; [[ ${1-} =~ ^[0-9]+$ ]] || { echo "usage: cha-pane follow N" >&2; exit 2; }
+            js "(async () => { const [x, y, w] = await buffer.findNextMatch(/\\[$1\\]/, 0, 0, true);
+                 if (y < 0) return pager.alert('no link [$1]'); buffer.setCursorXY(x + w, y); buffer.click() })()"
+            read_screen ;;
+click)      need; js "(async () => { const [x, y] = await buffer.findNextMatch(new RegExp($(jstr "$*")), 0, 0, true);
+                 if (y < 0) return pager.alert('no match'); buffer.setCursorXY(x, y); buffer.click() })()"
+            read_screen ;;
+type)       need; tmux send-keys -t "$P" C-u; tmux send-keys -t "$P" -l "$*"; tmux send-keys -t "$P" Enter
+            settle; read_screen ;;
+back)       need; js 'pager.prevBuffer()'; read_screen ;;
+forward)    need; js 'pager.nextBuffer()'; read_screen ;;
+down|up)    need; js "buffer.page${cmd^}(${1:-1})"; read_screen ;;
+read)       need; read_screen ;;
+url)        need; rm -f "$stf"; js "writeFile($(jstr "$stf"), String(buffer.url) + '\n' + buffer.title + '\n')"
+            cat "$stf" ;;
+text)       need; rm -f "$stf"; js "writeFile($(jstr "$stf"), String(buffer.url) + '\n')"
+            cha -d "$(head -1 "$stf")" </dev/null | sed 's/ *$//' | cat -s ;;
+js)         need; js "$*"; read_screen ;;
+keys)       need; tmux send-keys -t "$P" "$@"; settle; read_screen ;;
+close)      need; tmux kill-pane -t "$P"; rm -f "$idf" ;;
+*)          sed -n '2,13p' "$0" >&2; exit 2 ;;
+esac

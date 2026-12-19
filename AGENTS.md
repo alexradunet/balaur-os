@@ -60,5 +60,7 @@ agent, **barec**: a headless one-shot is `barec -p TASK` (`barec/AGENTS.md`, `ba
   - daily check: `systemctl --user start barec@check`, output in `journalctl --user -u barec@check`.
   - Clean up what a test leaves: delete its inbox report (a report, in `done/` too, holds off the next
     one for that unit for 6 hours) and run `systemctl --user reset-failed`.
+- **Web:** read pages with `cha -d URL </dev/null`; to browse where alex can watch (clicks, forms, JS), drive
+  the Chawan pane with `cha-pane` (`cha-pane open WORDS`, `follow N`, `click REGEX`, `type TEXT`, `read`).
 - **Don't:** type into the always-on `barec` tmux session (it is alex's conversation), or stop or restart
   `llama-server` (it is barec's model, and alex's).

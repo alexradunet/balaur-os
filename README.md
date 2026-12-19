@@ -31,6 +31,7 @@ My Fedora setup, rebuilt from a minimal install.
 | `bin/glyph-test` | `~/.local/bin/glyph-test`     | Prints braille/sextants/octants/icons/emoji/truecolor samples |
 | `bin/clip`       | `~/.local/bin/clip`           | Copies a file or stdin to a tmux buffer |
 | `chawan/config.toml` | `~/.config/chawan/config.toml` | Chawan, the browser (`cha`); installed by `install.sh`, pinned |
+| `bin/cha-pane`   | `~/.local/bin/cha-pane`       | Drives Chawan in a tmux pane for agents: open, go, follow N, click, type, read |
 | `bash/vt.sh`     | `~/.bashrc.d/vt.sh`           | Login per console: tty1 tmux, the rest a shell |
 | `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
@@ -66,7 +67,7 @@ My Fedora setup, rebuilt from a minimal install.
 - **Reload config:** `prefix r`.
 - **Consoles:** tty1 = tmux (session `main`, the main interface; detaching logs out), tty2 and up = plain shell (`Ctrl+Alt+F2`, a way in if tmux breaks).
 - **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one, `prefix ]` to paste). `clip FILE` (or `cmd | clip`) loads a file into one. Over SSH (Windows Terminal, Termux), copies also land in that device's clipboard via OSC 52.
-- **Browser:** Chawan, `cha URL`, or `prefix b` for a new window at a search page (`C-l` in it for a URL). Images show over SSH from a sixel/kitty terminal, not in kmscon. barec reads the web with `cha -d` (its `web` skill).
+- **Browser:** Chawan. `prefix b` opens it right of the current pane at a DuckDuckGo Lite search (`C-l` for a URL), or focuses it if open; `cha URL` anywhere. Links carry `[N]` markers. Agents drive that same pane with `cha-pane` (open, go, follow N, click, type, read), so you watch what they do; barec reads pages with `cha -d` (its `web` skill). Google search blocks non-JS browsers; DuckDuckGo Lite works. Images show over SSH from a sixel/kitty terminal, not in kmscon.
 
 ## Local LLM
 

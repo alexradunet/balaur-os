@@ -1,5 +1,16 @@
 # Chawan (`cha`), linked to ~/.config/chawan/config.toml by install.sh. Options: man 5 cha-config.
+# Set up to be driven by agents as well as by alex (bin/cha-pane): numbered links, no prompts.
 [buffer]
 # Images show over SSH from a sixel/kitty terminal (image-mode auto-detects); kmscon has
 # neither, so there they are fetched but not drawn.
 images = true
+# [N] before every link, on screen and in `cha -d`: "follow 3" for people and agents alike.
+mark-links = true
+# Follow refresh redirects (DuckDuckGo's result links are one) instead of asking y/n.
+meta-refresh = "always"
+# Per-site cookie jars, kept for the session only: logins and consent pages work.
+cookie = true
+
+[page]
+# Agent hook: run the JS that `cha-pane` wrote. Any process of alex's could already send keys.
+'M-z' = '() => eval(readFile(getenv("XDG_RUNTIME_DIR") + "/cha-pane.js"))'

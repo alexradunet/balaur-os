@@ -21,7 +21,7 @@ description: The terminal desktop - kmscon, the VTs, tmux and its look and keys,
   (`status-format[1]`), which is hardcoded. Your popup is `Alt+a` / `prefix a` (`bin/barec-session`).
 - **Clipboard**: tmux buffers (`prefix =` to pick, `prefix ]` to paste); `clip FILE` loads a file into one.
   Over SSH, copies also reach the device's clipboard (OSC 52); kmscon itself has none.
-- **Media in a pane**: `play` (mpv as text), `chafa` for images. **Browser**: Chawan, `cha URL` (prefix b
-  opens it at a search page); see the web skill.
+- **Media in a pane**: `play` (mpv as text), `chafa` for images. **Browser**: Chawan, `cha URL`; prefix b
+  opens or focuses the Chawan pane that agents drive with `cha-pane` (web skill).
 
 Consistency is a rule here: a change to one tool should match the others' colours, keys and mouse behaviour.
