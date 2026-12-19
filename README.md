@@ -40,6 +40,7 @@ Tested in a VM with `qemu-kvm`, `qemu-img` and `edk2-ovmf` (UEFI), kept installe
 | `tmux/tmux.conf` | `~/.config/tmux/tmux.conf`    | Tuned for kmscon: RGB, mouse, cursor shape |
 | `packages.txt`   | —                             | Packages added on top of minimal install |
 | `etc/kmscon/kmscon.conf` | `/etc/kmscon/kmscon.conf` (copied, sudo) | Console font fallback chain, mouse |
+| `etc/hostname` | `/etc/hostname` (copied, sudo) | Static hostname: the machine is balaur without DHCP |
 | `bin/glyph-test` | `~/.local/bin/glyph-test`     | Prints braille/sextants/octants/icons/emoji/truecolor samples |
 | `bin/clip`       | `~/.local/bin/clip`           | Copies a file or stdin to a tmux buffer |
 | `chawan/config.toml` | `~/.config/chawan/config.toml` | Chawan, the browser (`cha`); installed by `install.sh`, pinned |

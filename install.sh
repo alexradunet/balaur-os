@@ -125,6 +125,9 @@ sysfile() {
     return 1
 }
 
+# Static hostname: without it the machine boots as "fedora" and takes its name from DHCP.
+sysfile etc/hostname
+
 if sysfile etc/kmscon/kmscon.conf; then
     echo "kmscon config changed: open another VT (Ctrl+Alt+F2) to try it, or"
     echo "  sudo systemctl restart kmsconvt@tty1   (ends the sessions on tty1)"
