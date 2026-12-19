@@ -26,7 +26,7 @@ cd "$HOME"
 {
     echo "# $scope unit $unit failed, $(date '+%F %R')"
     echo
-    if ! timeout 30m barec -p "$prompt" 2>/dev/null; then
+    if ! timeout 30m barec --effort low -p "$prompt" 2>/dev/null; then
         echo "(barec could not look into it: the model may be down. Status and journal follow.)"
     fi
     printf '\n## Status\n\n```\n%s\n```\n' "$(systemctl "${sc[@]}" status --no-pager -n 0 "$unit" 2>&1)"

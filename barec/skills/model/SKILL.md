@@ -7,7 +7,7 @@ description: The local LLM that runs you - llama-server, the model files, its fl
 
 - Unit: `~/.config/systemd/user/llama-server.service` (repo `systemd/llama-server.service`). Its `ExecStart`
   has the model path, context size (262144), sampling and the multimodal projector. Read it, don't guess.
-- Model: Qwen4-35B-A3B, huihui-ai abliterated, Unsloth UD-Q6_K_XL, in
+- Model: Qwen4-35B-A3B, huihui-ai abliterated, Unsloth UD-IQ4_XS (with UD-Q6_K_XL's Q8_0 engram table), in
   `~/.local/share/models/Qwen4-35B-A3B-abliterated/`. Shard 1 goes to the iGPU, shard 2 (engram table) is
   mmapped on the CPU. Why: comments in `bin/llama-setup`.
 - Build: llama.cpp, Vulkan (RADV), built from source by `bin/llama-setup` at `TAG=`, into `~/.local/bin`.

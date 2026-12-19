@@ -76,7 +76,7 @@ My Fedora setup, rebuilt from a minimal install.
 
 ## Local LLM
 
-Qwen4-35B-A3B, abliterated (huihui-ai), Unsloth UD-Q6_K_XL quant, served by llama.cpp on the
+Qwen4-35B-A3B, abliterated (huihui-ai), Unsloth UD-IQ4_XS quant (Q8_0 engram table), served by llama.cpp on the
 Radeon 890M through Vulkan. The Fedora `llama-cpp` package is HIP-only and too old for Qwen4.
 
 - First time: `./install.sh`, reboot (GPU memory limit), then `llama-setup` (build + ~53 GB download)

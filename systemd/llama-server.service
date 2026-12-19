@@ -4,26 +4,46 @@
 # Built and model fetched by `llama-setup`. Logs: journalctl --user -u llama-server
 [Unit]
 Description=llama.cpp server (Qwen4-35B-A3B abliterated)
-ConditionPathExists=%h/.local/share/models/Qwen4-35B-A3B-abliterated/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf
+ConditionPathExists=%h/.local/share/models/Qwen4-35B-A3B-abliterated/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
 
 [Service]
-# Shard 2 (engram table) is loaded automatically and kept on the CPU, read lazily from disk.
-# MTP heads ship inside the GGUF: speculative decoding, measured 25.6 vs 22.2 tok/s.
-# 256K context (shared by the server's 4 slots): ~31 of 46 GiB GTT with a 69K prompt in
-# flight; needs etc/modprobe.d/ttm.conf (29 GiB default GTT ran out). More would fit, but
-# prompt processing at ~340 tok/s makes it moot.
+# Shard 2 (engram table, Q6_K_XL's Q8_0 one: see llama-setup) is loaded automatically and
+# kept on the CPU, read lazily from disk. MTP heads ship inside the GGUF.
+# llama-bench, BIOS performance mode, 2026-12-19: UD-IQ4_XS tg128 27.9 / pp2048 628 tok/s;
+# UD-Q6_K_XL was 23.8 / 576.
+# 256K context (shared by the server's 4 slots) needs etc/modprobe.d/ttm.conf (the 29 GiB
+# default GTT ran out with Q6_K_XL and a 69K prompt in flight).
 # CORS same-origin only: other web pages can't call it from a browser; scripts/apps can.
 # Sampling: Qwen's thinking-mode defaults; send other values per request if needed.
+# Speed (reports/Llama cpp speed on Radeon 890M.md): decode is memory-bandwidth bound, so
+# flags trade only a few percent; the big wins are less thinking and less reprocessing.
+# - ngram-mod drafts long runs of text already in context (file edits, repeated tool args)
+#   before MTP; MTP covers the rest. Watch the "ngram_mod" stats line in the journal.
+# - -fa on: auto already picks it on Vulkan; on fails loudly instead of falling back.
+#   -ub 1024: faster long prefills (larger ubatches have tripped RADV "device lost").
+# - -t 6 --poll 0: the CPU only gathers engram rows; spinning 12 threads wastes power.
+# - Thinking capped at 4096 tokens; barec jobs also ask for low effort (barec@.service).
+#   Effort is in the system prompt, so change it per session, never per turn (cache).
+# - Prompt cache: a new session must match 50% of a slot to take it (was 10%: every new
+#   barec session evicted a long conversation, since they share the system prompt).
+#   Evicted prompts go to RAM (12 GiB), then to disk (32 GiB cap, survives restarts;
+#   experimental). The disk cache holds prompts in plain text, hence the 0700 directory.
 ExecStart=%h/.local/bin/llama-server \
-    --model %h/.local/share/models/Qwen4-35B-A3B-abliterated/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf \
+    --model %h/.local/share/models/Qwen4-35B-A3B-abliterated/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
     --mmproj %h/.local/share/models/Qwen4-35B-A3B-abliterated/mmproj-BF16.gguf \
     --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \
-    --spec-type draft-mtp --spec-draft-n-max 2 \
+    --spec-type ngram-mod,draft-mtp --spec-draft-n-max 2 \
+    -fa on -ub 1024 -t 6 --poll 0 \
+    --reasoning-budget 4096 --reasoning-budget-message "Enough thinking; I will answer now." \
+    --slot-prompt-similarity 0.5 --cache-ram 12288 \
+    --cache-disk %C/llama-server --cache-disk-max-size 32768 \
     --ctx-size 262144 \
     --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 \
     --host 0.0.0.0 --port 8080 \
     --api-key-file %h/.config/llama-server/api-keys \
     --cors-origins localhost
+CacheDirectory=llama-server
+CacheDirectoryMode=0700
 Restart=on-failure
 RestartSec=5
 

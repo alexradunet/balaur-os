@@ -10,16 +10,20 @@ SRC="$HOME/.local/src/llama.cpp"
 BIN="$HOME/.local/bin"
 
 # Model: huihui-ai's abliterated (uncensored) Qwen4, quantized with Unsloth's UD recipe
-# (Unsloth itself publishes no abliterated build). UD-Q6_K_XL: near-lossless, and ~25-30%
-# faster decode than Q8 (generation is memory-bandwidth bound). Shard 1 (30.5 GB) goes to
-# the GPU (8 GB carve-out + GTT, see etc/modprobe.d/ttm.conf); shard 2 is the 21.8 GB
-# engram table, mmapped on the CPU (-ot in the unit) and read only a few rows per token.
+# (Unsloth itself publishes no abliterated build). Decode is memory-bandwidth bound, and
+# UD-IQ4_XS reads ~21% fewer bytes per token than UD-Q6_K_XL: unlike the other 4-5 bit
+# quants it also shrinks dense tensors (output head, attention gate), not just experts.
+# Its KLD cost (0.053 vs 0.025) is about Qwen4's own drift between two llama.cpp builds.
+# Shard 1 (20.5 GB) goes to the GPU; shard 2 is the engram table, mmapped on the CPU (-ot in
+# the unit) and read a few rows per token. We keep Q6_K_XL's Q8_0 table (21.8 GB; same rows,
+# ~6% lower KLD than IQ4_XS's own IQ4_NL table) under IQ4_XS's shard-2 name, so the loader
+# finds it as the split's second file.
 REPO=huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF
 MODELS="$HOME/.local/share/models/Qwen4-35B-A3B-abliterated"
-FILES=(
-    unsloth/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf
-    unsloth/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf
-    unsloth/mmproj-BF16.gguf
+FILES=(   # path in REPO, sha256
+    "unsloth/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf 4870d37aadc34474bbe00b3013c33a3b43cb5cfb61201227da5ba8a64060a0df"
+    "unsloth/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf 537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+    "unsloth/mmproj-BF16.gguf db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"
 )
 
 # --- Build ------------------------------------------------------------------------
@@ -38,12 +42,15 @@ fi
 
 # --- Model ------------------------------------------------------------------------
 mkdir -p "$MODELS"
-for f in "${FILES[@]}"; do
+for entry in "${FILES[@]}"; do
+    read -r f sum <<<"$entry"
     out="$MODELS/$(basename "$f")"
     [ -s "$out" ] && continue
     echo "Downloading $f"
-    # Survives Wi-Fi drops (--retry-all-errors resumes via -C -); the .part rename means a
-    # half-download is never mistaken for a model.
+    # Survives Wi-Fi drops (--retry-all-errors resumes via -C -); the .part rename after the
+    # checksum means a half or bad download is never mistaken for a model.
     curl -fL --retry 50 --retry-all-errors --retry-delay 10 -C - -o "$out.part" "https://huggingface.co/$REPO/resolve/main/$f"
+    echo "$sum  $out.part" | sha256sum -c --quiet -
     mv "$out.part" "$out"
 done
+ln -sfn Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf "$MODELS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"

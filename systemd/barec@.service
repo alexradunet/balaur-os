@@ -10,4 +10,5 @@ Wants=llama-server.service
 Type=oneshot
 WorkingDirectory=%h
 StandardInput=file:%h/.config/barec/jobs/%i.md
-ExecStart=%h/.local/bin/barec -p -
+# Low effort: a job is routine checking, and thinking costs ~1 min per 1,500 tokens at ~25 tok/s.
+ExecStart=%h/.local/bin/barec --effort low -p -
