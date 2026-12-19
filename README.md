@@ -67,7 +67,7 @@ My Fedora setup, rebuilt from a minimal install.
 - **Mouse:** click a pane or window to focus it. Drag a border to resize. Use the wheel to scroll back. Drag to select, which copies to the tmux buffer. Double-click copies a word and triple-click copies a line. Middle-click pastes.
 - **Scrollback:** kmscon's `Shift+PgUp` doesn't help inside tmux. Use the wheel or `prefix [`.
 - **Reload config:** `prefix r`.
-- **Keys:** tmux's Alt keys (arrows, `n`, `,` `.`, `\` `-`, `z`, `a`, `x`) work the same in every pane, so programs never bind them; what they hid in Helix, Chawan and bash moved (table in `barec/skills/keybindings/SKILL.md`, the check to run for any new tool or key).
+- **Keys:** the tmux prefix is `Ctrl+Space` (`prefix` in this README), then: arrows focus a pane, `\` and `-` split, `c` new window, `n`/`p` next/previous, `z` zoom, `x` close, `a` barec, `b` browser. tmux binds nothing without the prefix, so every program keeps all its own keys (`barec/skills/keybindings/SKILL.md`: the rule, and the check for a new tool or key).
 - **Editor:** Helix, `hx` (`EDITOR`). Copies go to tmux buffers, like everything else. `hx --tutor` to learn it.
 - **Consoles:** tty1 = tmux (session `main`, the main interface; detaching logs out), tty2 and up = plain shell (`Ctrl+Alt+F2`, a way in if tmux breaks).
 - **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one, `prefix ]` to paste). `clip FILE` (or `cmd | clip`) loads a file into one. Over SSH (Windows Terminal, Termux), copies also land in that device's clipboard via OSC 52.
@@ -97,7 +97,7 @@ commands are logged (`journalctl _COMM=sudo`). Passwordless sudo also covers eve
 - `install.sh` builds it at a pinned commit (`BAREC_REV`) into `~/.local/lib/barec`; `~/.local/bin/barec`
   is a wrapper that passes it the llama-server key. Bump `BAREC_REV` and re-run to update.
 - **Always on:** barec runs in its own tmux session `barec`, started with the tmux server, working in `~`.
-  `prefix a` or `Alt+a` opens it in a sidebar on the right of the current window (each window has its
+  `prefix a` opens it in a sidebar on the right of the current window (each window has its
   own); the same key closes it, and it keeps running. Quitting barec restarts it on the same conversation (`bin/barec-session`).
 - **Headless:** put a task in `~/.config/barec/jobs/NAME.md`, then `systemctl --user start barec@NAME`
   (add a `barec@NAME.timer` to schedule it). Output: `journalctl --user -u barec@NAME`.

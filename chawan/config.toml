@@ -21,7 +21,5 @@ paste-cmd = "tmux save-buffer -"
 osc52-copy = false   # else it may skip copy-cmd; tmux passes copies on itself (-w above)
 
 [page]
-# tmux owns M-a (barec sidebar), so add a bookmark with M-B, next to M-b that opens them.
-'M-B' = 'addBookmark'
 # Agent hook: run the JS that `cha-pane` wrote. Any process of alex's could already send keys.
 'M-z' = '() => eval(readFile(getenv("XDG_RUNTIME_DIR") + "/cha-pane.js"))'

@@ -3,7 +3,7 @@
 # a new session, so barec's context (date, AGENTS.md, skills) is current; quitting barec restarts it on
 # that conversation (-c), or a new one if there is none.
 #   barec-session           start the session if it isn't running (tmux.conf, at server start)
-#   barec-session --toggle  open or close the barec sidebar in the window of $TMUX_PANE (prefix a / Alt+a)
+#   barec-session --toggle  open or close the barec sidebar in the window of $TMUX_PANE (prefix a)
 #   barec-session --attach  attach to the session (what the sidebar pane runs)
 # The sidebar is a tmux client of the same server nested in a pane, so each window can have its own and
 # closing one leaves barec running; buffers are shared, so copy and paste work across it.
