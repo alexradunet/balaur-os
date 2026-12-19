@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# tmux-sixel CLIENT, run by tmux's client-attached hook (tmux/tmux.conf).
+# tmux turns sixel on only when a terminal's DA1 reply has a 4. WezTerm draws sixel but leaves
+# that out, and over SSH it is just TERM=xterm-256color, so terminal-features can't single it out.
+# Its XTVERSION reply names it, but arrives just after the hook, so wait for it, then
+# reattach that client with -T sixel. Every other terminal is left alone.
+c=$1
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 0.2
+    IFS='|' read -r type feats sess sock < <(tmux display -c "$c" -p \
+        '#{client_termtype}|#{client_termfeatures}|#{session_name}|#{socket_path}') || exit 0
+    [ -n "$type" ] && break
+done
+case $type in WezTerm\ *) ;; *) exit 0 ;; esac
+case ,$feats, in *,sixel,*) exit 0 ;; esac
+exec tmux detach-client -t "$c" -E "exec tmux -S $(printf %q "$sock") -T sixel attach -t $(printf %q "$sess")"
