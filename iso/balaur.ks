@@ -7,6 +7,7 @@ lang en_US.UTF-8
 keyboard --vckeymap=us --xlayouts='us'
 rootpw --lock
 timezone Europe/Bucharest --utc   # as install.sh sets it
+network --hostname=balaur
 
 # Same base as the original install (/root/anaconda-ks.cfg), plus packages.txt.
 %packages
