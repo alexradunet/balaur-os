@@ -29,6 +29,9 @@ signed checksums), with `iso/balaur.ks` and this repo as committed baked in by `
 `pykickstart` (build-time only) and sudo. Write it to a USB stick (`sudo dd if=balaur.iso of=/dev/sdX bs=4M`).
 The installer is Fedora's: pick the disk, create the user **alex**, connect the network. It installs the
 same base plus `packages.txt`, and puts the repo in `~/Projects/balaur`; the first login runs `install.sh`.
+Tested in a VM with `qemu-kvm`, `qemu-img` and `edk2-ovmf` (UEFI), kept installed on balaur for that and, like
+`lorax`, not in `packages.txt` so installs from the ISO stay lean. For an unattended test, append `text`,
+`autopart`, `clearpart --all --initlabel`, a `user --name=alex ... --plaintext` and `poweroff` to the kickstart.
 
 ## Layout
 
