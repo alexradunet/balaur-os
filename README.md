@@ -33,6 +33,8 @@ My Fedora setup, rebuilt from a minimal install.
 | `chawan/config.toml` | `~/.config/chawan/config.toml` | Chawan, the browser (`cha`); installed by `install.sh`, pinned |
 | `bin/cha-pane`   | `~/.local/bin/cha-pane`       | Drives Chawan in a tmux pane for agents: open, go, follow N, click, type, read |
 | `bash/vt.sh`     | `~/.bashrc.d/vt.sh`           | Login per console: tty1 tmux, the rest a shell |
+| `helix/config.toml` | `~/.config/helix/config.toml` | Helix (`hx`), the editor: Catppuccin Mocha, tmux clipboard |
+| `bash/editor.sh` | `~/.bashrc.d/editor.sh`       | `EDITOR=hx`, so git, gh and sudoedit open Helix |
 | `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
 | `bin/barec`      | `~/.local/bin/barec`          | barec (system agent) with the llama-server key; binary built by `install.sh` |

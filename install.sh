@@ -38,6 +38,8 @@ link bin/llama-setup "$HOME/.local/bin/llama-setup"
 link bin/barec       "$HOME/.local/bin/barec"
 link bin/barec-session "$HOME/.local/bin/barec-session"
 link bash/vt.sh     "$HOME/.bashrc.d/vt.sh"
+link bash/editor.sh "$HOME/.bashrc.d/editor.sh"
+link helix/config.toml "$HOME/.config/helix/config.toml"
 rm -f "$HOME/.bashrc.d/gui-host.sh"   # renamed to vt.sh
 rm -f "$HOME/.local/bin/gui" "$HOME/.local/bin/chromium"   # GUI removed: terminal only
 link chawan/config.toml "$HOME/.config/chawan/config.toml"

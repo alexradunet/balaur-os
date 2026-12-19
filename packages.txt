@@ -11,6 +11,8 @@ unifont-ttf-fonts
 # Media in a pane: `play` (mpv text video), chafa (images as sextant/octant glyphs).
 mpv
 chafa
+# Editor: Helix (`hx`), see helix/config.toml.
+helix
 # Web: Chawan (`cha`), not in Fedora: installed by install.sh from upstream's static build, pinned.
 # GitHub from the terminal (keys, PRs, issues) instead of copy-pasting into a browser.
 gh
