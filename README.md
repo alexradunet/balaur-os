@@ -100,7 +100,7 @@ commands are logged (`journalctl _COMM=sudo`). Passwordless sudo also covers eve
   current; `/new` in barec starts one by hand. Within a boot, quitting resumes the same one.
 - **Knows the machine:** `barec/AGENTS.md` says what barec is, where things are and what to ask first;
   `barec/skills/` holds how each kind of operation is done here (apply-change, packages, services, diagnose,
-  updates, model, console), read only when a task matches. For the state now it runs `balaur-status`. Its
+  updates, model, console, web), read only when a task matches. For the state now it runs `balaur-status`. Its
   memory is the repo: every lasting change goes through `install.sh` and a commit, so `git log` says what was
   done and why.
 - **Inbox:** reports for you land in `~/.local/state/balaur/inbox/`, counted in a yellow `inbox N` pill in

@@ -20,6 +20,8 @@ chromium
 wl-clipboard
 # Node for chrome-devtools-mcp (agents drive Chromium started by `chromium`; registered by install.sh).
 nodejs-npm
+# Web as text: barec reads pages with `lynx -dump` (numbered links); alex browses in a pane.
+lynx
 # GitHub from the terminal (keys, PRs, issues) instead of copy-pasting into a browser.
 gh
 # Local LLM: llama.cpp built from source with the Vulkan backend by `llama-setup`
