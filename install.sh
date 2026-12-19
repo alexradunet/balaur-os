@@ -46,6 +46,7 @@ link chawan/config.toml "$HOME/.config/chawan/config.toml"
 link bin/balaur-status "$HOME/.local/bin/balaur-status"
 link bin/barec-triage "$HOME/.local/bin/barec-triage"
 link barec/AGENTS.md "$HOME/.config/barec/AGENTS.md"
+link barec/SOUL.md   "$HOME/.config/barec/SOUL.md"
 link barec/skills   "$HOME/.config/barec/skills"
 link barec/jobs/check.md "$HOME/.config/barec/jobs/check.md"
 link systemd/barec@.service "$HOME/.config/systemd/user/barec@.service"
@@ -80,7 +81,7 @@ systemctl --user enable llama-server.service
 systemctl --user enable --now barec-check.timer
 
 # barec: built at a pinned commit, installed behind the bin/barec wrapper. Bump REV deliberately.
-BAREC_REV=92c653ab4c5b8156560488518f74470846eee03b
+BAREC_REV=6ceb4bb175e10a77d5ae4bda0caf9f86607994ab
 BAREC_SRC="$HOME/.local/src/barec"
 if [ "$(cat "$HOME/.local/lib/barec/rev" 2>/dev/null)" != "$BAREC_REV" ]; then
     [ -d "$BAREC_SRC/.git" ] || git clone https://github.com/alexradunet/barec "$BAREC_SRC"

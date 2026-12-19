@@ -40,6 +40,7 @@ My Fedora setup, rebuilt from a minimal install.
 | `bin/barec`      | `~/.local/bin/barec`          | barec (system agent) with the llama-server key; binary built by `install.sh` |
 | `bin/barec-session` | `~/.local/bin/barec-session` | Keeps barec running in the tmux session `barec`; shows it in the sidebar |
 | `barec/AGENTS.md` | `~/.config/barec/AGENTS.md`  | What barec is told about this machine |
+| `barec/SOUL.md`  | `~/.config/barec/SOUL.md`     | barec's voice: tone and stance, in every session |
 | `barec/skills/`  | `~/.config/barec/skills`      | How this machine is run, one skill per kind of operation |
 | `barec/jobs/check.md` | `~/.config/barec/jobs/check.md` | The daily check's task |
 | `bin/balaur-status` | `~/.local/bin/balaur-status` | The machine's state now: failed units, errors, model, updates, drift |
