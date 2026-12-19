@@ -25,3 +25,4 @@ description: The terminal desktop - kmscon, the VTs, tmux and its look and keys,
   opens or focuses the Chawan pane that agents drive with `cha-pane` (web skill).
 
 Consistency is a rule here: a change to one tool should match the others' colours, keys and mouse behaviour.
+Keys, mouse and clipboard in any tool: the keybindings skill.

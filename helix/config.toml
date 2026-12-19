@@ -1,6 +1,6 @@
 # Helix (`hx`): LSP, tree-sitter and a picker built in, so no plugins. Language servers are
 # separate packages: `hx --health` lists what each language finds.
-theme = "catppuccin_mocha"   # the palette tmux's status bar uses
+theme = "catppuccin_mocha" # the palette tmux's status bar uses
 
 [editor]
 # kmscon has truecolor (tmux.conf: RGB), but COLORTERM is not always passed on, so don't guess.
@@ -18,3 +18,28 @@ select = "underline"
 
 [editor.indent-guides]
 render = true
+
+# tmux owns Alt+arrows, n , . \ - z a x before Helix sees them (keybindings skill), so the Helix
+# defaults on those keys move: a shifted Alt key where it is free (A-A for A-a), Alt+hjkl for the
+# tree moves that were on Alt+arrows. A-o/A-i/A-p still work as well.
+[keys.normal]
+A-h = "select_prev_sibling" # was A-left
+A-l = "select_next_sibling" # was A-right, A-n
+A-k = "expand_selection" # was A-up
+A-j = "shrink_selection" # was A-down
+A-gt = "repeat_last_motion" # was A-. (now A-S-.)
+A-lt = "remove_primary_selection" # was A-, (now A-S-,)
+"A-=" = "merge_selections" # was A-minus (A-_ is taken)
+A-A = "select_all_siblings" # was A-a
+A-X = "shrink_to_line_bounds" # was A-x
+
+[keys.select]
+A-h = "select_prev_sibling"
+A-l = "select_next_sibling"
+A-k = "expand_selection"
+A-j = "shrink_selection"
+A-gt = "repeat_last_motion"
+A-lt = "remove_primary_selection"
+"A-=" = "merge_selections"
+A-A = "select_all_siblings"
+A-X = "shrink_to_line_bounds"

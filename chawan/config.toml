@@ -11,6 +11,17 @@ meta-refresh = "always"
 # Per-site cookie jars, kept for the session only: logins and consent pages work.
 cookie = true
 
+[external]
+# Copy and paste through tmux buffers, like Helix and `clip` (default xsel needs X). -w also sends
+# OSC 52 on to SSH clients that take it.
+copy-cmd = "tmux load-buffer -w -"
+paste-cmd = "tmux save-buffer -"
+
+[input]
+osc52-copy = false   # else it may skip copy-cmd; tmux passes copies on itself (-w above)
+
 [page]
+# tmux owns M-a (barec sidebar), so add a bookmark with M-B, next to M-b that opens them.
+'M-B' = 'addBookmark'
 # Agent hook: run the JS that `cha-pane` wrote. Any process of alex's could already send keys.
 'M-z' = '() => eval(readFile(getenv("XDG_RUNTIME_DIR") + "/cha-pane.js"))'

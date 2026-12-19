@@ -34,6 +34,8 @@ The aim is to get the most out of the terminal alone.
   Note known limits in comments (e.g. kmscon: no ligatures, no OSC 52, no colour emoji, no sixel/kitty).
 - Not in Fedora: install it from `install.sh` at a pinned version (and checksum for downloads), as with
   barec and Chawan, never by hand into `/usr/local`.
+- Keys: before adding or changing a key binding, or adding a tool that takes keys, follow
+  `barec/skills/keybindings/SKILL.md` (who owns which key, where hidden defaults move, the check).
 - Keep comments short and explain *why*, not what.
 
 ## On balaur: barec, the system agent

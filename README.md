@@ -67,6 +67,8 @@ My Fedora setup, rebuilt from a minimal install.
 - **Mouse:** click a pane or window to focus it. Drag a border to resize. Use the wheel to scroll back. Drag to select, which copies to the tmux buffer. Double-click copies a word and triple-click copies a line. Middle-click pastes.
 - **Scrollback:** kmscon's `Shift+PgUp` doesn't help inside tmux. Use the wheel or `prefix [`.
 - **Reload config:** `prefix r`.
+- **Keys:** tmux's Alt keys (arrows, `n`, `,` `.`, `\` `-`, `z`, `a`, `x`) work the same in every pane, so programs never bind them; what they hid in Helix, Chawan and bash moved (table in `barec/skills/keybindings/SKILL.md`, the check to run for any new tool or key).
+- **Editor:** Helix, `hx` (`EDITOR`). Copies go to tmux buffers, like everything else. `hx --tutor` to learn it.
 - **Consoles:** tty1 = tmux (session `main`, the main interface; detaching logs out), tty2 and up = plain shell (`Ctrl+Alt+F2`, a way in if tmux breaks).
 - **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one, `prefix ]` to paste). `clip FILE` (or `cmd | clip`) loads a file into one. Over SSH (Windows Terminal, Termux), copies also land in that device's clipboard via OSC 52.
 - **Browser:** Chawan. `prefix b` opens it right of the current pane at a DuckDuckGo Lite search (`C-l` for a URL), or focuses it if open; `cha URL` anywhere. Links carry `[N]` markers. Agents drive that same pane with `cha-pane` (open, go, follow N, click, type, read), so you watch what they do; barec reads pages with `cha -d` (its `web` skill). Google search blocks non-JS browsers; DuckDuckGo Lite works. Images show over SSH from a sixel/kitty terminal, not in kmscon.
@@ -103,7 +105,7 @@ commands are logged (`journalctl _COMM=sudo`). Passwordless sudo also covers eve
   current; `/new` in barec starts one by hand. Within a boot, quitting resumes the same one.
 - **Knows the machine:** `barec/AGENTS.md` says what barec is, where things are and what to ask first;
   `barec/skills/` holds how each kind of operation is done here (apply-change, packages, services, diagnose,
-  updates, model, console, web), read only when a task matches. For the state now it runs `balaur-status`. Its
+  updates, model, console, keybindings, web), read only when a task matches. For the state now it runs `balaur-status`. Its
   memory is the repo: every lasting change goes through `install.sh` and a commit, so `git log` says what was
   done and why.
 - **Inbox:** reports for you land in `~/.local/state/balaur/inbox/`, counted in a yellow `inbox N` pill in
