@@ -9,7 +9,8 @@ description: Update the system - check what is waiting, read security advisories
 
 1. What is waiting: `dnf check-upgrade` (refreshes metadata), `dnf advisory list --security --updates`,
    `dnf advisory info ID` for what an advisory fixes.
-2. Upgrade: `sudo dnf upgrade -y --refresh`. Read the output for failed scriptlets and `.rpmnew` files
+2. Upgrade: security advisories go in without asking (alex, 2026-12-19): `sudo dnf upgrade --refresh --security`.
+   Everything else waits for his yes. Read the output for failed scriptlets and `.rpmnew` files
    (`sudo find /etc -name '*.rpmnew'`): a `.rpmnew` next to a file balaur copies means the vendor default
    changed; compare and say what to do.
 3. After: `dnf needs-restarting` (reboot needed?), `dnf needs-restarting -s` (services to restart).
