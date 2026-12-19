@@ -18,7 +18,7 @@ description: The terminal desktop - kmscon, the VTs, tmux and its look and keys,
   C-b, prefix-free Alt keys, Catppuccin Mocha. The palette is shared with `kmscon.conf`: crust #11111b,
   mantle #181825, base #1e1e2e, surface #313244, overlay #6c7086, text #cdd6f4, mauve #cba6f7 (active),
   blue #89b4fa, green #a6e3a1, yellow #f9e2af (attention), red #f38ba8. A new key also goes in the hint bar
-  (`status-format[1]`), which is hardcoded. Your popup is `Alt+a` / `prefix a` (`bin/barec-session`).
+  (`status-format[1]`), which is hardcoded. Your sidebar is `Alt+a` / `prefix a` (`bin/barec-session`).
 - **Clipboard**: tmux buffers (`prefix =` to pick, `prefix ]` to paste); `clip FILE` loads a file into one.
   Over SSH, copies also reach the device's clipboard (OSC 52); kmscon itself has none.
 - **Media in a pane**: `play` (mpv as text), `chafa` for images. **Browser**: Chawan, `cha URL`; prefix b
