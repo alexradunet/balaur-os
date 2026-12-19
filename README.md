@@ -22,6 +22,14 @@ My Fedora setup, rebuilt from a minimal install.
    curl -fsSL https://claude.ai/install.sh | bash
    ```
 
+### Or from the balaur installer ISO
+
+`iso/build.sh` makes `~/Downloads/balaur-iso/balaur.iso`: Fedora's netinst ISO (checked against Fedora's
+signed checksums), with `iso/balaur.ks` and this repo as committed baked in by `mkksiso`. Needs `lorax` and
+`pykickstart` (build-time only) and sudo. Write it to a USB stick (`sudo dd if=balaur.iso of=/dev/sdX bs=4M`).
+The installer is Fedora's: pick the disk, create the user **alex**, connect the network. It installs the
+same base plus `packages.txt`, and puts the repo in `~/Projects/balaur`; the first login runs `install.sh`.
+
 ## Layout
 
 | Path             | Installed to                  | Notes                                  |
@@ -53,6 +61,7 @@ My Fedora setup, rebuilt from a minimal install.
 | `etc/sudoers.d/balaur` | `/etc/sudoers.d/balaur` (copied, sudo, 0440) | Passwordless sudo for alex, so barec can act on the system |
 | `etc/modprobe.d/ttm.conf` | `/etc/modprobe.d/ttm.conf` (copied, sudo) | Lets the iGPU use up to 46 GiB of RAM (GTT) |
 | `etc/ssh/sshd_config.d/40-balaur.conf` | `/etc/ssh/sshd_config.d/` (copied, sudo) | SSH with keys only (copied once `authorized_keys` exists) |
+| `iso/balaur.ks`, `iso/build.sh` | — | The installer ISO: kickstart and its build |
 | `install.sh`     | —                             | Installs packages, symlinks configs, reloads tmux |
 
 ## Console fonts
