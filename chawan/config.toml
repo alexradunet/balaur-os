@@ -1,0 +1,5 @@
+# Chawan (`cha`), linked to ~/.config/chawan/config.toml by install.sh. Options: man 5 cha-config.
+[buffer]
+# Images show over SSH from a sixel/kitty terminal (image-mode auto-detects); kmscon has
+# neither, so there they are fetched but not drawn.
+images = true

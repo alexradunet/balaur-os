@@ -2,6 +2,8 @@
 
 This repo holds the full configuration of a Fedora machine, built from a minimal install.
 The target is a terminal-only desktop/server: kmscon console → tmux → small CLI tools.
+**Terminal only means no GUI at all:** no Wayland or X, no compositor (cage), no graphical browser.
+The aim is to get the most out of the terminal alone.
 
 ## Principles
 
@@ -14,7 +16,11 @@ The target is a terminal-only desktop/server: kmscon console → tmux → small 
    Avoid frameworks, plugin managers and all-in-one suites.
 5. **Modern and stable can replace old.** Consider a newer tool when it is stable, packaged in
    Fedora, and *removes* parts or simplifies the setup. Novelty alone isn't a reason.
-6. **Consistency.** One coherent terminal UI/UX across tools: the same colours and font, similar
+6. **Terminal only.** Everything runs as text in kmscon and tmux, and works the same over SSH. Don't add a
+   GUI app, a display server or a "full-screen escape hatch". When something seems to need one, find the
+   terminal way (a TUI, a CLI, text rendering of images and video), or name the gap and leave it.
+   Graphics go only as far as kmscon goes: truecolor and Unicode block/braille glyphs, no sixel or kitty.
+7. **Consistency.** One coherent terminal UI/UX across tools: the same colours and font, similar
    keybindings (prefix, vi/emacs style), mouse behaviour and naming. A change to one tool should
    fit the others.
 
@@ -25,7 +31,9 @@ The target is a terminal-only desktop/server: kmscon console → tmux → small 
   are copied to `/etc` with sudo.
 - `install.sh` must stay idempotent and safe to re-run.
 - Verify claims about what a tool supports, from its man page, terminfo or binary, before relying on them.
-  Note known limits in comments (e.g. kmscon: no ligatures, no OSC 52, no colour emoji).
+  Note known limits in comments (e.g. kmscon: no ligatures, no OSC 52, no colour emoji, no sixel/kitty).
+- Not in Fedora: install it from `install.sh` at a pinned version (and checksum for downloads), as with
+  barec and Chawan, never by hand into `/usr/local`.
 - Keep comments short and explain *why*, not what.
 
 ## On balaur: barec, the system agent

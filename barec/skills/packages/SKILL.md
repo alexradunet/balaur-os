@@ -14,7 +14,7 @@ description: Find, install, remove or explain packages with dnf5, keeping packag
 - Remove: ask alex first (dependents may go too: read what `sudo dnf remove PKG` lists before saying yes; run
   it with `--assumeno` to see). Remove its line from `packages.txt` too.
 - History: `dnf history list`, `dnf history info ID`; `sudo dnf history undo ID` to roll one back (ask first).
-- Not in Fedora: llama.cpp and barec are built from source at pinned versions (`bin/llama-setup`,
-  `BAREC_REV` in `install.sh`). Follow that pattern only when no package will do; no COPR or third-party repo
+- Not in Fedora: llama.cpp and barec are built from source, Chawan installed from its static build, all at
+  pinned versions (`bin/llama-setup`, `BAREC_REV` and `CHAWAN_VER` in `install.sh`). Follow that pattern only when no package will do; no COPR or third-party repo
   without alex's yes.
 - `-y` always: there is no one to answer dnf's prompt in a headless command.

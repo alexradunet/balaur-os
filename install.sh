@@ -32,14 +32,14 @@ link() {
 link tmux/tmux.conf "$HOME/.config/tmux/tmux.conf"
 link bin/glyph-test  "$HOME/.local/bin/glyph-test"
 link bin/play        "$HOME/.local/bin/play"
-link bin/gui         "$HOME/.local/bin/gui"
 link bin/clip        "$HOME/.local/bin/clip"
-link bin/chromium    "$HOME/.local/bin/chromium"
 link bin/llama-setup "$HOME/.local/bin/llama-setup"
 link bin/barec       "$HOME/.local/bin/barec"
 link bin/barec-session "$HOME/.local/bin/barec-session"
 link bash/vt.sh     "$HOME/.bashrc.d/vt.sh"
 rm -f "$HOME/.bashrc.d/gui-host.sh"   # renamed to vt.sh
+rm -f "$HOME/.local/bin/gui" "$HOME/.local/bin/chromium"   # GUI removed: terminal only
+link chawan/config.toml "$HOME/.config/chawan/config.toml"
 link bin/balaur-status "$HOME/.local/bin/balaur-status"
 link bin/barec-triage "$HOME/.local/bin/barec-triage"
 link barec/AGENTS.md "$HOME/.config/barec/AGENTS.md"
@@ -87,11 +87,25 @@ if [ "$(cat "$HOME/.local/lib/barec/rev" 2>/dev/null)" != "$BAREC_REV" ]; then
     echo "$BAREC_REV" > "$HOME/.local/lib/barec/rev"
 fi
 
-# Let Claude Code drive the `chromium` Chromium over DevTools (port 9222).
-# Pinned: npx would otherwise run whatever npm serves as latest.
-if command -v claude >/dev/null && ! claude mcp get chrome-devtools >/dev/null 2>&1; then
-    claude mcp add -s user chrome-devtools -- \
-        npx -y chrome-devtools-mcp@1.17.0 --browser-url=http://127.0.0.1:9222
+# Chawan (`cha`): upstream's static build, pinned and checksummed (not in Fedora). Into ~/.local,
+# so `man cha` finds its pages; cha finds its helpers in ../libexec/chawan. Bump both deliberately.
+CHAWAN_VER=0.5.4
+CHAWAN_SHA256=10bf24e1509e82bfaab98c610e7dae3b389eac7c40b2ab84dfc501068bb0c0b6
+if ! "$HOME/.local/bin/cha" --version 2>/dev/null | grep -q "v$CHAWAN_VER "; then
+    t="$(mktemp -d)"
+    v="${CHAWAN_VER//./-}"
+    curl -fsSL -o "$t/cha.tar.xz" \
+        "https://git.sr.ht/~bptato/chawan/refs/download/v$CHAWAN_VER/chawan-$v-linux-amd64.tar.xz"
+    echo "$CHAWAN_SHA256  $t/cha.tar.xz" | sha256sum -c --quiet
+    tar xJf "$t/cha.tar.xz" -C "$t"
+    r="$t/chawan-$v-linux-amd64"   # its Makefile wants build deps even to install: copy instead
+    cp -a "$r/target/release/bin" "$r/target/release/libexec" "$HOME/.local/"
+    for f in "$r"/doc/*.[157]; do install -D -m644 "$f" "$HOME/.local/share/man/man${f##*.}/${f##*/}"; done
+    rm -rf "$t"
+fi
+# The chrome-devtools MCP server drove the GUI Chromium, which is gone.
+if command -v claude >/dev/null && claude mcp get chrome-devtools >/dev/null 2>&1; then
+    claude mcp remove -s user chrome-devtools
 fi
 
 # --- System configs (copied, root-owned) ------------------------------------------

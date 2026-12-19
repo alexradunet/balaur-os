@@ -29,10 +29,9 @@ My Fedora setup, rebuilt from a minimal install.
 | `packages.txt`   | —                             | Packages added on top of minimal install |
 | `etc/kmscon/kmscon.conf` | `/etc/kmscon/kmscon.conf` (copied, sudo) | Console font fallback chain, mouse |
 | `bin/glyph-test` | `~/.local/bin/glyph-test`     | Prints braille/sextants/octants/icons/emoji/truecolor samples |
-| `bin/clip`       | `~/.local/bin/clip`           | Copies a file or stdin to a tmux buffer and the clip file |
-| `bin/chromium`   | `~/.local/bin/chromium`       | Starts Chromium on tty3 via `gui`, or switches to it if running; drivable by agents (DevTools :9222) |
-| `bin/gui`        | `~/.local/bin/gui`            | Runs a GUI app full screen on tty3 (`gui --host` there) |
-| `bash/vt.sh`     | `~/.bashrc.d/vt.sh`           | Login per console: tty1 tmux, tty2 shell, tty3 GUI host |
+| `bin/clip`       | `~/.local/bin/clip`           | Copies a file or stdin to a tmux buffer |
+| `chawan/config.toml` | `~/.config/chawan/config.toml` | Chawan, the browser (`cha`); installed by `install.sh`, pinned |
+| `bash/vt.sh`     | `~/.bashrc.d/vt.sh`           | Login per console: tty1 tmux, the rest a shell |
 | `bin/llama-setup` | `~/.local/bin/llama-setup`   | Builds llama.cpp (Vulkan) at a pinned tag, downloads the model |
 | `systemd/llama-server.service` | `~/.config/systemd/user/` | Local LLM API + web UI on `127.0.0.1:8080` |
 | `bin/barec`      | `~/.local/bin/barec`          | barec (system agent) with the llama-server key; binary built by `install.sh` |
@@ -57,7 +56,7 @@ My Fedora setup, rebuilt from a minimal install.
 **Cascadia Code NF** → Noto Emoji → Unifont (catch-all for the rest of Unicode).
 
 - Cascadia Code NF has all of braille, sextants, octants, box/blocks and Nerd Font icons, so drawn graphics tile seamlessly.
-- kmscon doesn't do text shaping, so **no ligatures on the console** with any font. Cascadia Code still has them in GUI terminals.
+- kmscon doesn't do text shaping, so **no ligatures on the console** with any font. Cascadia Code still has them in the terminal you SSH in from.
 - kmscon can't draw the colour emoji font (COLRv1), so emoji render monochrome in the text colour.
 
 ## tmux + kmscon cheat sheet
@@ -65,8 +64,9 @@ My Fedora setup, rebuilt from a minimal install.
 - **Mouse:** click a pane or window to focus it. Drag a border to resize. Use the wheel to scroll back. Drag to select, which copies to the tmux buffer. Double-click copies a word and triple-click copies a line. Middle-click pastes.
 - **Scrollback:** kmscon's `Shift+PgUp` doesn't help inside tmux. Use the wheel or `prefix [`.
 - **Reload config:** `prefix r`.
-- **Consoles:** tty1 = tmux (session `main`, the main interface; detaching logs out), tty2 = plain shell (`Ctrl+Alt+F2`, a way in if tmux breaks), tty3 = GUI. Log in on tty3 once per boot (`Ctrl+Alt+F3`); that starts the GUI host. Then `chromium` (or `prefix b`) in tmux starts Chromium on tty3, or switches to it if it's running; `gui CMD` does the same for any app (one at a time). `Ctrl+Alt+F1` comes back; the app keeps running. Claude Code drives Chromium through the `chrome-devtools` MCP server. Its profile is `~/.local/share/chromium-main`, not `~/.config/chromium`.
-- **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one). Each copy is also written to `/run/user/<uid>/clip.txt`; `gui` loads it into the app's clipboard at launch, so Ctrl+V in Chromium pastes the last tmux copy (one way only: cage has no data-control). Fallback: open `file:///run/user/1000/clip.txt`. `clip FILE` (or `cmd | clip`) does the same for a file. Over SSH (Windows Terminal, Termux), copies also land in that device's clipboard via OSC 52.
+- **Consoles:** tty1 = tmux (session `main`, the main interface; detaching logs out), tty2 and up = plain shell (`Ctrl+Alt+F2`, a way in if tmux breaks).
+- **No system clipboard:** kmscon has no OSC 52, so copies live in tmux buffers (`prefix =` to pick one, `prefix ]` to paste). `clip FILE` (or `cmd | clip`) loads a file into one. Over SSH (Windows Terminal, Termux), copies also land in that device's clipboard via OSC 52.
+- **Browser:** Chawan, `cha URL`, or `prefix b` for a new window at a search page (`C-l` in it for a URL). Images show over SSH from a sixel/kitty terminal, not in kmscon. barec reads the web with `cha -d` (its `web` skill).
 
 ## Local LLM
 

@@ -64,4 +64,6 @@ while read -r f; do               # etc/ files, copied to /etc (sudoers is reada
 done < <(cd "$REPO" && find etc -type f)
 want=$(grep -oP '^BAREC_REV=\K\w+' "$REPO/install.sh")
 [ "$(cat "$HOME/.local/lib/barec/rev" 2>/dev/null)" = "$want" ] || { echo "barec: not built at BAREC_REV"; drift=1; }
+want=$(grep -oP '^CHAWAN_VER=\K[\d.]+' "$REPO/install.sh")
+"$HOME/.local/bin/cha" --version 2>/dev/null | grep -q "v$want " || { echo "chawan: not v$want (CHAWAN_VER)"; drift=1; }
 [ $drift = 0 ] && echo "none"

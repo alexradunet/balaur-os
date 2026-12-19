@@ -8,20 +8,10 @@ git
 cascadia-code-nf-fonts
 google-noto-emoji-fonts
 unifont-ttf-fonts
-# In a pane: `play` (mpv text video), chafa (images as sextant/octant glyphs).
-# Full screen: `gui <app>`, e.g. `gui chromium-browser` (kmscon hands the GPU to cage;
-# needs tmux passthrough).
+# Media in a pane: `play` (mpv text video), chafa (images as sextant/octant glyphs).
 mpv
-cage
 chafa
-chromium
-# Clipboard into GUI apps: `gui` loads the tmux clip file with wl-copy at launch
-# (cage has no data-control, so only tmux -> app, not back).
-wl-clipboard
-# Node for chrome-devtools-mcp (agents drive Chromium started by `chromium`; registered by install.sh).
-nodejs-npm
-# Web as text: barec reads pages with `lynx -dump` (numbered links); alex browses in a pane.
-lynx
+# Web: Chawan (`cha`), not in Fedora: installed by install.sh from upstream's static build, pinned.
 # GitHub from the terminal (keys, PRs, issues) instead of copy-pasting into a browser.
 gh
 # Local LLM: llama.cpp built from source with the Vulkan backend by `llama-setup`
