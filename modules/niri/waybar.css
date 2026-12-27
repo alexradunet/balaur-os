@@ -1,0 +1,83 @@
+/* Basm (modules/basm.nix fills in its colours): flat tiles on the ground that is niri's background too. */
+* {
+    /* The second has the icons, which take the room they need */
+    font-family: "Bricolage Grotesque", "JetBrainsMono Nerd Font Propo";
+    font-size: 14px;
+    font-weight: 600;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    text-shadow: none;
+    min-height: 0;
+}
+window#waybar {
+    background: #@ground@;
+    color: #@text@;
+}
+#workspaces,
+#window,
+#custom-inbox,
+#custom-dictation,
+#network,
+#bluetooth,
+#pulseaudio,
+#battery,
+#tray,
+#clock {
+    background: #@slate@;
+    border-radius: 10px;
+    margin: 8px 3px 0;
+    padding: 4px 12px;
+}
+/* In line with the windows below */
+#workspaces {
+    margin-left: 12px;
+    padding: 0;
+}
+#clock {
+    margin-right: 12px;
+    background: #@forest@;
+    color: #@paper@;
+}
+#workspaces button {
+    color: #@muted@;
+    padding: 0 11px;
+    border-radius: 10px;
+}
+#workspaces button:hover {
+    background: #@moss@;
+}
+#workspaces button.active {
+    background: #@forest@;
+    color: #@paper@;
+}
+#workspaces button.focused {
+    background: #@sun@;
+    color: #@forest@;
+}
+#window {
+    color: #@muted@;
+}
+window#waybar.empty #window {
+    background: transparent;
+}
+#custom-inbox {
+    background: #@lavender@;
+    color: #@ink@;
+}
+#custom-dictation.stopped,
+#pulseaudio.muted {
+    color: #@stone@;
+}
+#custom-dictation.recording,
+#battery.critical:not(.charging) {
+    background: #@carmine@;
+    color: #@paper@;
+}
+tooltip {
+    background: #@forest@;
+    border-radius: 10px;
+}
+tooltip label {
+    color: #@paper@;
+}

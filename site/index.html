@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Balaur OS: one body, a head for each machine</title>
+  <meta name="description" content="My laptop and my server, on NixOS, described whole in one repository. The repository is
+    the body of the dragon, and each machine is a head.">
+  <meta name="author" content="Alex Radu">
+  <meta name="theme-color" content="#071413">
+  <link rel="canonical" href="https://alexradunet.github.io/balaur-os/">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Balaur OS">
+  <meta property="og:description" content="One body, a head for each machine: my laptop and my server, on NixOS.">
+  <meta property="og:url" content="https://alexradunet.github.io/balaur-os/">
+  <meta property="og:image" content="https://alexradunet.github.io/balaur-os/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Balaur OS: one body, a head for each machine. Beside it, a smiling dragon with two heads.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="basm.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="basm.js" defer></script>
+</head>
+<body>
+  <nav class="nav site-nav" aria-label="On this page">
+    <a href="#heads">The heads</a>
+    <a href="#body">The body</a>
+    <a href="#changes">Changes</a>
+    <a href="#yours">For you?</a>
+    <a href="https://github.com/alexradunet/balaur-os">GitHub</a>
+  </nav>
+
+  <main class="bento">
+    <header class="tile band--lavender stack" style="--span: 6">
+      <h1 class="display">Balaur<br>OS</h1>
+      <p class="lede">One body, a head for each machine.</p>
+      <p class="large">My laptop and my server run <a href="https://nixos.org">NixOS</a>, and one repository describes
+        both of them, whole.</p>
+      <p class="actions"><a class="button" href="https://github.com/alexradunet/balaur-os">Code on GitHub</a></p>
+    </header>
+    <!-- As many heads as there are machines in modules/hosts/. The first is the laptop, as on its wallpaper. -->
+    <div class="tile tile--figure head head--all band--forest" style="--span: 6">
+      <p class="large">The balaur is the dragon of Romanian folk tales. It has many heads, and it is still one creature. I
+        want my computers to be like that.</p>
+      <basm-figure heads="2" specs label="A smiling dragon with two heads, the laptop and the server"></basm-figure>
+    </div>
+
+    <h2 id="heads">Each machine is a head</h2>
+    <section class="tile tile--figure head band--forest" style="--span: 4">
+      <div class="stack">
+        <h3>The laptop</h3>
+        <p>The one I sit at, so it wears the glasses. Windows stand side by side on an endless strip, with
+          <a href="https://github.com/YaLTeR/niri">niri</a>. I can speak instead of typing, and no sound leaves the
+          machine.</p>
+      </div>
+      <basm-figure heads="1" specs label="The laptop's head, with glasses"></basm-figure>
+    </section>
+    <section class="tile tile--figure head band--carmine" style="--span: 4">
+      <div class="stack">
+        <h3>The server</h3>
+        <p>A small rented machine, without a screen. Terminals go on running there when I close the laptop, and my notes pass
+          through it on their way to the other devices.</p>
+      </div>
+      <basm-figure heads="1" label="The server's head"></basm-figure>
+    </section>
+    <section class="tile tile--figure head head--next band--sun" style="--span: 4">
+      <div class="stack">
+        <h3>The next one</h3>
+        <p>A new machine is a new file in <code>modules/hosts/</code>. It comes up beside the others, on the same body:
+          it only says what is different about it.</p>
+      </div>
+      <basm-figure heads="0" sprout></basm-figure>
+    </section>
+
+    <h2 id="body">One body under all of them</h2>
+    <section class="tile band--forest stack" style="--span: 7">
+      <h3>One file, one feature</h3>
+      <p>A file holds one feature for every machine that has it, and it counts just by being there. To add a feature, I add
+        a file. This is the <a href="https://github.com/mightyiam/dendritic">dendritic pattern</a>.</p>
+<pre tabindex="0" role="region" aria-label="Some of the files in the repository">modules/
+  helix.nix           the editor, everywhere
+  ssh.nix             who gets in where
+  basm.nix            the colours of everything
+  vault/              my notes, the same everywhere
+  niri/               the laptop's desktop
+  hosts/laptop.nix    only the laptop: disk, chips
+  hosts/server.nix    only the server: disk, network</pre>
+    </section>
+    <section class="tile band--sun stack" style="--span: 5">
+      <h3>The dragon counts</h3>
+      <p>My wallpaper is drawn when the system is built, and this line gives the dragon its heads. When I add a machine, it
+        grows one more.</p>
+<pre tabindex="0" role="region" aria-label="The line that counts the machines">heads = toString (lib.length
+  (lib.attrNames config.hosts));</pre>
+      <p>So the dragon at the top of this page is the one on my screen.</p>
+    </section>
+    <section class="tile stack" style="--span: 12">
+      <h3>The same on every head</h3>
+      <dl class="shared">
+        <div><dt>The tools</dt><dd><a href="https://helix-editor.com">Helix</a> to write,
+          <a href="https://yazi-rs.github.io">Yazi</a> for files, Git for versions, and
+          terminals that go on when their window closes.</dd></div>
+        <div><dt>The notes</dt><dd>One folder, <code>~/Vault</code>, brought into step every 5 minutes with Git.</dd></div>
+        <div><dt>The agents</dt><dd><a href="https://alexradunet.github.io/barec-ai-harness/">barec</a> and Claude Code. They
+          can read what machine they are on, how it works, and what to ask me first.</dd></div>
+        <div><dt>The check-up</dt><dd><code>balaur-status</code> says how a machine is. Every morning, what is new in it
+          becomes a note for me.</dd></div>
+      </dl>
+      <p>My Android tablet is no head, because it cannot run NixOS. But the server writes it a script with the same editor,
+        colours and Git settings.</p>
+    </section>
+
+    <h2 id="changes">A change reaches every head</h2>
+    <section class="tile stack" style="--span: 7">
+      <ol class="steps">
+        <li><strong>I try it</strong> on the machine in front of me. Until I keep it, a restart takes it away again.</li>
+        <li><strong>Both machines start in a test</strong> as virtual ones, and log in, sync notes and open windows.</li>
+        <li><strong>I push it</strong> to GitHub. Within 15 minutes each machine fetches it, builds it and switches to
+          it.</li>
+        <li><strong>If it goes wrong</strong> I go back one version. Older ones are in the boot menu.</li>
+      </ol>
+    </section>
+    <section class="tile band--forest stack" style="--span: 5">
+      <h3>The commands</h3>
+<pre tabindex="0" role="region" aria-label="Commands to try, test, keep and undo a change"
+># try it, until the next start
+sudo nixos-rebuild test --flake .
+
+# both machines, in a test
+nix build -L .#machines-test
+
+# keep it, or go back
+sudo nixos-rebuild switch --flake .
+sudo nixos-rebuild switch --rollback</pre>
+    </section>
+    <section class="tile band--lavender stack" style="--span: 6">
+      <h3>Every night, newer packages</h3>
+      <p>GitHub takes the newest packages and builds both machines with them. Only if both build do they get them. No
+        machine restarts by itself.</p>
+    </section>
+    <section class="tile band--carmine stack" style="--span: 6">
+      <h3>Some changes wait for me</h3>
+      <p>A mistake in the wrong place could lock me out. So a change to who can log in, to the firewall or to the network is
+        never taken in by itself. The machine leaves me a note, and waits.</p>
+    </section>
+
+    <h2 id="yours">Is it for you?</h2>
+    <section class="tile band--sun stack" style="--span: 7">
+      <h3>To read, yes. To install, no.</h3>
+      <p class="large">This is not a distribution. It is the configuration of my own machines, with my name, my disks and
+        my SSH keys in it.</p>
+      <p>A machine installed from it would let me in, and it would follow every change I push. The two installers erase a
+        disk. For a dragon of your own, start with <a href="https://nixos.org">NixOS</a>, and look here to see how one
+        can grow.</p>
+    </section>
+    <footer class="tile band--forest stack" style="--span: 5">
+      <h2 class="tile-label">Read on</h2>
+      <ul class="plain large">
+        <li><a href="https://github.com/alexradunet/balaur-os#readme">How it is used</a></li>
+        <li><a href="https://github.com/alexradunet/balaur-os/tree/main/modules">Every feature</a></li>
+        <li><a href="https://github.com/alexradunet/balaur-os/blob/main/AGENTS.md">What the agents are told</a></li>
+      </ul>
+      <p>Made by <a href="https://alexradu.net">Alex Radu</a>, with
+        <a href="https://alexradunet.github.io/basm-design-system/">Basm</a>.</p>
+    </footer>
+  </main>
+</body>
+</html>
