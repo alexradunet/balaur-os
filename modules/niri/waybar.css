@@ -20,6 +20,7 @@ window#waybar {
 #custom-dictation,
 #network,
 #bluetooth,
+#custom-night,
 #pulseaudio,
 #battery,
 #tray,
@@ -66,6 +67,7 @@ window#waybar.empty #window {
     color: #@ink@;
 }
 #custom-dictation.stopped,
+#custom-night.off,
 #pulseaudio.muted {
     color: #@stone@;
 }

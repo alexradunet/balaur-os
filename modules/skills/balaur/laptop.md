@@ -6,7 +6,7 @@ Alex's own computer, with niri: the screen in front of Alex. Nobody logs in to i
   and why, and ask Alex to run it in a terminal (`balaur-panes` can put it there without Enter). Then read the result.
 - Ask first before anything that touches the firewall, the network or `~/.ssh`.
 - Only here: `foot` (the terminal), `term` (opens one in a zmx session, here or on the server), `nmgui`, `nmtui` and `nmcli` (Wi-Fi), `blueman-manager` and `bluetoothctl` (Bluetooth), `wpctl` and `volume` (sound),
-  `brightnessctl`, `grim` and `slurp` (screenshots), `wtype` and `wlrctl` (keyboard and mouse), LibreWolf.
+  `night` (the night light), `brightnessctl`, `grim` and `slurp` (screenshots), `wtype` and `wlrctl` (keyboard and mouse), LibreWolf.
 
 ## Where to look
 
@@ -14,6 +14,7 @@ Alex's own computer, with niri: the screen in front of Alex. Nobody logs in to i
 - **Bluetooth**: `bluetoothctl show`, `bluetoothctl devices Connected`
 - **sound**: `wpctl status`, `systemctl --user status pipewire wireplumber`
 - **dictation**: `voxtype status`, `journalctl --user -u voxtype`
+- **night light**: `sunsetr status`, `journalctl --user -u sunsetr`
 - **niri**: `niri msg outputs`, `journalctl --user -u niri -u waybar -u swayidle`; its config is `modules/niri/niri.kdl`
 
 ## Using the screen

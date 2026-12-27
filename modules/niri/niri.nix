@@ -97,6 +97,7 @@ in
             "custom/dictation"
             "network"
             "bluetooth"
+            "custom/night"
             "pulseaudio"
             "battery"
             "tray"
@@ -163,6 +164,19 @@ in
             on-click-right = "volume mute";
             on-scroll-up = "volume up";
             on-scroll-down = "volume down";
+          };
+          # The night light: click for on and off, wheel for stronger and weaker.
+          "custom/night" = {
+            exec = "night bar";
+            return-type = "json";
+            restart-interval = 5; # when the light itself starts again
+            format = "{icon}  {text}";
+            format-icons.on = icon "󰖔";
+            format-icons.off = "<span size='larger'>󰖔</span>";
+            tooltip = false;
+            on-click = "night toggle";
+            on-scroll-up = "night up";
+            on-scroll-down = "night down";
           };
           battery = {
             format = "${icon "{icon}"}  {capacity}%";

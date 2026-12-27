@@ -6,6 +6,7 @@
 //   Super+Shift+b LibreWolf   Super+Escape lock   Super+Shift+e leave
 //   Super+v or the mouse's forward button: speak, and again to have it typed   its back button: Enter
 //   Super+] louder   Super+[ quieter   Super+\ mute   Super+Shift+\ next sound output
+//   Super+n night light   Super+Shift+] stronger   Super+Shift+[ weaker
 
 input {
     keyboard {
@@ -163,6 +164,11 @@ binds {
     XF86AudioLowerVolume allow-when-locked=true { spawn "volume" "down"; }
     XF86AudioMute allow-when-locked=true { spawn "volume" "mute"; }
     XF86AudioMicMute allow-when-locked=true { spawn "volume" "mic"; }
+
+    // Night light: the volume's keys with Shift. The bar's moon shows its strength, and takes the mouse too.
+    Mod+N allow-when-locked=true repeat=false { spawn "night" "toggle"; }
+    Mod+Shift+BracketRight allow-when-locked=true { spawn "night" "up"; }
+    Mod+Shift+BracketLeft allow-when-locked=true { spawn "night" "down"; }
 
     XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "set" "5%+"; }
     XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "5%-"; }

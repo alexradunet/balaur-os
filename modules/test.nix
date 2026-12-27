@@ -132,7 +132,7 @@ in
               laptop.sleep(4)
               laptop.send_key("meta_l-ret")
               laptop.wait_for_file("/home/${user}/.local/state/term/last") # foot itself ends at once without a screen
-              laptop.succeed("systemctl --user -M ${user}@ is-active niri waybar swaybg swayidle voxtype")
+              laptop.succeed("systemctl --user -M ${user}@ is-active niri waybar swaybg swayidle sunsetr voxtype")
               laptop.wait_until_succeeds("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 voxtype status' | grep idle")
 
           # On a console niri wants a real GPU, so above it has no screen. Inside another compositor it draws without one.
@@ -153,6 +153,16 @@ in
               assert "\"foot\"" in windows, windows
               screen("wtype \"touch typed\" -k Return")
               laptop.wait_for_file("/home/${user}/typed")
+              # The night light: on as it was, stronger, weaker, off, on. The bar's text tells. Only on a console does niri
+              # let it colour a screen, so here it is given cage's.
+              screen("systemctl --user stop sunsetr")
+              screen("systemd-run --user --unit=light -E WAYLAND_DISPLAY=wayland-0 sunsetr")
+              laptop.sleep(3)
+              for command, shown in ("up", "50%"), ("up", "55%"), ("down", "50%"), ("toggle", "off"), ("toggle", "50%"):
+                  screen(f"timeout 5 night {command}")
+                  laptop.sleep(1)
+                  bar = screen("timeout 2 night bar || true")
+                  assert f"\"{shown}\"" in bar, bar
               # Terminals of `term`, here and on the server, read and filled by `pane`; closing one leaves it running.
               for app, args in ("foot.t2", ""), ("foot.server.laptop-3", "server"):
                   screen(f"term {args}")

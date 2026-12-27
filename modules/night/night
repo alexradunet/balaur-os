@@ -1,0 +1,28 @@
+#!/bin/sh
+# Night light, for niri's keys and bar: night up|down|toggle|bar
+#   up     stronger, by 5%; when it is off, on as it was
+#   down   weaker, by 5%
+#   bar    its state for waybar, again after each change
+# 0% is 6500 K, as by day; 100% is 2500 K, like a candle. sunsetr keeps the strength in its preset `night`; without
+# the preset the light is off.
+set -eu
+
+is_on() { [ "$(sunsetr preset active)" = night ]; }
+warmer() { # KELVIN
+    temp=$(($(sunsetr get -t night static_temp) - $1))
+    [ "$temp" -ge 2500 ] || temp=2500
+    [ "$temp" -le 6500 ] || temp=6500
+    sunsetr set -t night static_temp=$temp
+}
+
+case "${1-}" in
+    up)     if is_on; then warmer 200; else sunsetr preset night; fi ;;
+    down)   if is_on; then warmer -200; fi ;;
+    toggle) sunsetr preset night ;; # a second time, sunsetr takes it off
+    bar)    sunsetr status --json --follow | jq --unbuffered -c '
+                select(.event_type == "state_applied")
+                | if .active_preset == "night" then { alt: "on", text: "\((6500 - .current_temp) / 40 | round)%" }
+                  else { alt: "off", text: "off" } end
+                | .class = .alt' ;;
+    *)      echo "usage: night up|down|toggle|bar" >&2; exit 64 ;;
+esac
