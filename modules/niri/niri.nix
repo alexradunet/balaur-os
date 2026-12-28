@@ -7,7 +7,10 @@
 }:
 let
   inherit (config.basm) colors fill terminal;
-  heads = toString (lib.length (lib.attrNames config.hosts));
+  # Every machine, also the tablet, which is no NixOS and so is not among `hosts`.
+  heads = toString (
+    lib.length (lib.attrNames (config.hosts // config.flake.nixOnDroidConfigurations))
+  );
   icon = glyph: "<span color='#${colors.sun}' size='larger'>${glyph}</span>";
 in
 {

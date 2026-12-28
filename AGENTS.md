@@ -5,6 +5,8 @@ machine is a head.
 
 - **server**: headless, reached over SSH (an OVHcloud VPS).
 - **laptop**: niri on its own hardware.
+- **tablet**: Android with Nix-on-Droid, which is Nix in a terminal and no NixOS. All of it is `modules/hosts/tablet.nix`;
+  of the features it has only `home.base`. No push reaches it: Alex runs `balaur-apply` there.
 
 `hostname` says which one you are on. Unless Alex names another target, a request means the machine you are on.
 
@@ -25,7 +27,8 @@ Every `.nix` file in `modules/` is a flake-parts module, imported by itself (imp
 ## Work
 
 - `git add` new files: Nix does not see untracked ones.
-- `nix fmt`; `nixos-rebuild build --flake .` builds without root; `nix flake check` builds both machines.
+- `nix fmt`; `nixos-rebuild build --flake .` builds without root; `nix flake check` builds both machines and, for this
+  kind of processor, the tablet's programs and files.
 - `nix build -L .#machines-test` starts both in VMs and tests logins, the vault, niri and the tools. Run it after a change
   to any of those.
 - `sudo nixos-rebuild test --flake .` runs a change until the next boot, `switch` for good, `switch --rollback` goes back.

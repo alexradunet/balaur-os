@@ -21,11 +21,12 @@ jobs:
           curl -fsSL https://releases.nixos.org/nix/nix-2.36.1/install | sh -s -- --no-daemon
           echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
       - run: nix flake update nixpkgs nixpkgs-unstable home-manager barec
-      - name: Build both machines
+      - name: Build both machines, and the programs of the tablet
         run: |
           for host in laptop server; do
             nix build --no-link -L ".#nixosConfigurations.$host.config.system.build.toplevel"
           done
+          nix build --no-link -L .#checks.x86_64-linux.tablet
       - name: Commit
         run: |
           git diff --quiet flake.lock && exit 0

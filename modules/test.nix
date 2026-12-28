@@ -1,4 +1,5 @@
-# Both machines, started together in VMs, doing what matters: logins, the vault, niri, the tools.
+# Both machines, started together in VMs, doing what matters: logins, the vault, niri, the tools. And the programs of
+# the tablet, which no VM can be.
 #   nix build -L .#machines-test
 { config, ... }:
 let
@@ -7,7 +8,7 @@ let
 in
 {
   perSystem =
-    { pkgs, ... }:
+    { pkgs, self', ... }:
     let
       # Keys that nixpkgs publishes for tests, in place of the real ones.
       inherit (import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs)
@@ -96,20 +97,18 @@ in
                   machine.succeed("jq . /etc/balaur/access.json")
                   assert "0 loaded" in machine.succeed("systemctl --failed")
 
-          with subtest("Termux, with the vault"):
-              server.succeed("termux-config > /tmp/setup && chmod 644 /tmp/setup")
-              laptop.succeed("mkdir -p /tmp/termux/usr/bin /tmp/termux/home && printf '#!/bin/sh\\n' > /tmp/termux/usr/bin/dpkg && chmod +x /tmp/termux/usr/bin/dpkg && chown -R ${user} /tmp/termux")
-              user(laptop, f"{ssh} ${user}@server cat /tmp/setup > /tmp/termux/setup")
-              termux = "env HOME=/tmp/termux/home PREFIX=/tmp/termux/usr PATH=/tmp/termux/usr/bin:$PATH"
-              user(laptop, f"{termux} sh /tmp/termux/setup")
-              user(laptop, "grep basm /tmp/termux/home/.config/helix/config.toml && test -s /tmp/termux/home/.config/helix/themes/basm.toml && test -s /tmp/termux/home/.termux/colors.properties && test -x /tmp/termux/usr/bin/balaur-apply")
-              key = user(laptop, f"{termux} vault-sync key 2>/dev/null").strip()
+          with subtest("the tablet's programs, with the vault"):
+              laptop.succeed("install -d -o ${user} /tmp/tablet")
+              tablet = "env HOME=/tmp/tablet PATH=${self'.checks.tablet}/programs/bin"
+              user(laptop, f"{tablet} bash -n ${self'.checks.tablet}/home/home-files/.profile")
+              user(laptop, f"{tablet} hx --version && {tablet} inbox")
+              key = user(laptop, f"{tablet} vault-sync key 2>/dev/null").strip()
               assert key.endswith("vault@tablet"), key
               server.succeed(
                   f"echo 'restrict,command=\"${shell}/bin/vault-git-shell\" {key}' >> /etc/ssh/test-keys"
               )
-              user(laptop, f"{termux} vault-sync join ${user}@server")
-              user(laptop, f"echo from-the-tablet > /tmp/termux/home/Vault/third.md && {termux} vault-sync")
+              user(laptop, f"{tablet} vault-sync join ${user}@server")
+              user(laptop, f"echo from-the-tablet > /tmp/tablet/Vault/third.md && {tablet} vault-sync")
               server.succeed("systemctl start vault-sync.service")
               assert "from-the-tablet" in user(server, "cat Vault/third.md")
 

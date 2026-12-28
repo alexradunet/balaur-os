@@ -1,10 +1,11 @@
 # Balaur OS
 
 One body, a head for each machine. The balaur is the many-headed dragon of Romanian folk tales. Here its body is this
-repository, one [NixOS](https://nixos.org) flake that describes Alex's machines whole, and its heads are the machines:
+repository, one [Nix](https://nixos.org) flake that describes Alex's machines whole, and its heads are the machines:
 
 - `laptop`, with niri;
-- `server`, a VPS reached over SSH.
+- `server`, a VPS reached over SSH;
+- `tablet`, Android with Nix-on-Droid: no NixOS, but built from the same files ([The tablet](#the-tablet)).
 
 What the heads share is written once. A new machine is a new file in `modules/hosts/`, and the dragon on the desktop, which
 counts them, grows a head. Heads come up from the ground beside the others: none depends on another to run.
@@ -15,7 +16,7 @@ counts them, grows a head. Heads come up from the ground beside the others: none
 flake.nix            the inputs; imports everything in modules/
 modules/
   configurations.nix what a machine is made of: nixos.base, .pc, .server, and home.* for the user's files
-  hosts/             what only one machine has: disk, boot, hardware
+  hosts/             what only one machine has: disk, boot, hardware; and the whole tablet
   ssh.nix            who gets in where
   balaur-pull.nix    how a push reaches the machines
   install/           the two installers
@@ -40,7 +41,8 @@ nix shell nixpkgs#NAME                    # a program, for now only
 `git add` new files first: Nix does not see untracked ones.
 
 **Updates come by themselves.** Every 15 minutes `balaur-pull` takes the newest `main` from GitHub and switches to it
-(`sudo balaur-pull` does it now). Every night GitHub updates `flake.lock`, builds both machines, and commits it if they
+(`sudo balaur-pull` does it now). Every night GitHub updates `flake.lock`, builds both machines and the tablet's
+programs, and commits it if they
 build: newer packages, security fixes included. Nothing reboots by itself; `balaur-status` says when a new kernel waits.
 
 `balaur-pull` waits, and says why in the `inbox`, while a machine runs something that is not on `main`, and when logins,
@@ -85,27 +87,30 @@ If it does not come back: OVHcloud's console, or its rescue mode, and the copy. 
 
 ## The tablet
 
-An Android tablet is no machine of this flake, but a client: [Termux](https://github.com/termux/termux-app#installation)
-(from F-Droid or GitHub), with this Helix, git and SSH configuration, so that it also works offline. The server makes a
-script of them, `termux-config`, and the tablet runs it. Once, in Termux:
+An Android tablet cannot run NixOS. It runs [Nix-on-Droid](https://github.com/nix-community/nix-on-droid#readme) (from
+F-Droid): Nix in a terminal, which builds `modules/hosts/tablet.nix`. That gives it this Helix, Yazi, git and SSH
+configuration, the colours and the vault, so that it also works offline. Once, in the app, after its first start:
 
 1. ```sh
-   pkg upgrade && pkg install openssh
+   nix-on-droid switch --flake github:alexradunet/balaur-os#tablet
+   ```
+   Then close the terminal and open a new one.
+2. ```sh
    ssh-keygen -t ed25519 -C alex@tablet     # with a passphrase
-   mkdir -p ~/.ssh/config.d
    ```
-2. Put `~/.ssh/id_ed25519.pub` in `modules/ssh.nix` (Keys), and the server's address in `~/.ssh/config.d/server`, as on
+3. Put `~/.ssh/id_ed25519.pub` in `modules/ssh.nix` (Keys), and the server's address in `~/.ssh/config.d/server`, as on
    the laptop.
-3. ```sh
-   ssh -F ~/.ssh/config.d/server server termux-config > setup && sh setup
-   ```
 
-From then on `server` opens a terminal on the server, which goes on when the connection ends, and `balaur-apply` takes in
-what changed here. To work offline: `gh auth login`, then `gh repo clone alexradunet/balaur-os ~/Projects/balaur-os`; commit there,
-and push when there is a connection. Nothing builds on the tablet: there is no Nix.
+From then on `server` opens a terminal on the server, which goes on when the connection ends. To work offline:
+`gh auth login`, then `gh repo clone alexradunet/balaur-os ~/Projects/balaur-os`; commit there, and push when there is a
+connection.
 
-`~/Vault` syncs there too (Vault, "For a new machine"), every 5 minutes while a terminal is open: Android has no timers for
-Termux. Before you close it, `vault-sync` does it at once.
+Nothing reaches the tablet by itself: `balaur-apply` switches it to the newest `main`, and `balaur-apply PATH` to a
+checkout. `nix-on-droid rollback` goes back. The other machines cannot build it whole, because its processor is another;
+`nix flake check` builds the same programs and files for theirs.
+
+`~/Vault` syncs there too (Vault, "For a new machine"), every 5 minutes while a terminal is open: there are no timers.
+Before you close it, `vault-sync` does it at once.
 
 ## Keys
 

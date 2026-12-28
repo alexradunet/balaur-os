@@ -1,5 +1,5 @@
 #!/bin/sh
-# The terminal "tablet" of hc on the server. It goes on there when the connection or Termux ends, and this connects
+# The terminal "tablet" of hc on the server. It goes on there when the connection or the app ends, and this connects
 # again by itself. `exit` ends it.
 name=${1:-tablet}
 while :; do

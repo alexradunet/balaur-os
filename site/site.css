@@ -34,8 +34,8 @@ pre { font-size: 1rem; line-height: 1.5; }
 @media (max-width: 1300px) { pre { font-size: 0.875rem; padding: var(--space-3); } }
 @media (max-width: 1000px) {
   .shared { grid-template-columns: 1fr 1fr; }
-  .bento > .tile { grid-column: span 12; }   /* no gaps beside them: only the laptop and the server stand together */
-  .bento > .head:not(.head--all, .head--next) { grid-column: span 6; }
+  .bento > .tile { grid-column: span 12; }   /* no gaps beside them: only the heads stand two by two */
+  .bento > .head:not(.head--all) { grid-column: span 6; }
 }
 @media (max-width: 640px) {
   .site-nav { justify-content: flex-start; }

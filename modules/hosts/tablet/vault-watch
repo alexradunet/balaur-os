@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sync ~/Vault every 5 minutes while a terminal is open: Termux has no timers. Each new terminal starts it
+# Sync ~/Vault every 5 minutes while a terminal is open: the tablet has no timers. Each new terminal starts it
 # (profile.sh), and only one runs.
 state=$HOME/.local/state/balaur
 mkdir -p "$state"

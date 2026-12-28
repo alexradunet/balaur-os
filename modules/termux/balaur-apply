@@ -1,7 +1,0 @@
-#!/bin/sh
-# Make Termux what Balaur OS on the server says.
-set -eu
-script=$(mktemp)
-trap 'rm -f "$script"' EXIT
-ssh -o AddKeysToAgent=yes server termux-config > "$script"
-sh "$script"

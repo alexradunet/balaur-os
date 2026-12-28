@@ -24,6 +24,11 @@
       url = "github:alexradunet/basm-design-system";
       flake = false; # only its drawings
     };
+    nix-on-droid = {
+      url = "github:nix-community/nix-on-droid"; # the tablet
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+    };
     disko = {
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";

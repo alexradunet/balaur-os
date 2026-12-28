@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Balaur OS: one body, a head for each machine</title>
-  <meta name="description" content="My laptop and my server, on NixOS, described whole in one repository. The repository is
+  <meta name="description" content="My laptop, my server and my tablet, on Nix, described whole in one repository. The repository is
     the body of the dragon, and each machine is a head.">
   <meta name="author" content="Alex Radu">
   <meta name="theme-color" content="#071413">
@@ -12,7 +12,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Balaur OS">
-  <meta property="og:description" content="One body, a head for each machine: my laptop and my server, on NixOS.">
+  <meta property="og:description" content="One body, a head for each machine: my laptop, my server and my tablet, on Nix.">
   <meta property="og:url" content="https://alexradunet.github.io/balaur-os/">
   <meta property="og:image" content="https://alexradunet.github.io/balaur-os/og.png?2">
   <meta property="og:image:width" content="1200">
@@ -37,19 +37,19 @@
     <header class="tile band--lavender stack" style="--span: 6">
       <h1 class="display">Balaur<br>OS</h1>
       <p class="lede">One body, a head for each machine.</p>
-      <p class="large">My laptop and my server run <a href="https://nixos.org">NixOS</a>, and one repository describes
-        both of them, whole.</p>
+      <p class="large">My laptop and my server run <a href="https://nixos.org">NixOS</a>, my tablet runs Nix on Android, and
+        one repository describes all three, whole.</p>
       <p class="actions"><a class="button" href="https://github.com/alexradunet/balaur-os">Code on GitHub</a></p>
     </header>
     <!-- As many heads as there are machines in modules/hosts/. The first is the laptop, as on its wallpaper. -->
     <div class="tile tile--figure head head--all band--forest" style="--span: 6">
       <p class="large">The balaur is the dragon of Romanian folk tales. It has many heads, and it is still one creature. I
         want my computers to be like that.</p>
-      <basm-figure heads="2" specs label="A smiling dragon with two heads, the laptop and the server"></basm-figure>
+      <basm-figure heads="3" specs label="A smiling dragon with three heads: the laptop, the server and the tablet"></basm-figure>
     </div>
 
     <h2 id="heads">Each machine is a head</h2>
-    <section class="tile tile--figure head band--forest" style="--span: 4">
+    <section class="tile tile--figure head band--forest" style="--span: 6">
       <div class="stack">
         <h3>The laptop</h3>
         <p>The one I sit at, so it wears the glasses. Windows stand side by side on an endless strip, with
@@ -58,7 +58,7 @@
       </div>
       <basm-figure heads="1" specs label="The laptop's head, with glasses"></basm-figure>
     </section>
-    <section class="tile tile--figure head band--carmine" style="--span: 4">
+    <section class="tile tile--figure head band--carmine" style="--span: 6">
       <div class="stack">
         <h3>The server</h3>
         <p>A small rented machine, without a screen. Terminals go on running there when I close the laptop, and my notes pass
@@ -66,7 +66,16 @@
       </div>
       <basm-figure heads="1" label="The server's head"></basm-figure>
     </section>
-    <section class="tile tile--figure head head--next band--sun" style="--span: 4">
+    <section class="tile tile--figure head band--lavender" style="--span: 6">
+      <div class="stack">
+        <h3>The tablet</h3>
+        <p>Android cannot run NixOS, so this head runs
+          <a href="https://github.com/nix-community/nix-on-droid">Nix-on-Droid</a>, which is Nix in a terminal. It has the same
+          editor, colours and notes, works without a connection, and opens terminals on the server.</p>
+      </div>
+      <basm-figure heads="1" label="The tablet's head"></basm-figure>
+    </section>
+    <section class="tile tile--figure head head--next band--sun" style="--span: 6">
       <div class="stack">
         <h3>The next one</h3>
         <p>A new machine is a new file in <code>modules/hosts/</code>. It comes up beside the others, on the same body:
@@ -87,14 +96,16 @@
   vault/              my notes, the same everywhere
   niri/               the laptop's desktop
   hosts/laptop.nix    only the laptop: disk, chips
-  hosts/server.nix    only the server: disk, network</pre>
+  hosts/server.nix    only the server: disk, network
+  hosts/tablet.nix    the tablet, which is no NixOS</pre>
     </section>
     <section class="tile band--sun stack" style="--span: 5">
       <h3>The dragon counts</h3>
       <p>My wallpaper is drawn when the system is built, and this line gives the dragon its heads. When I add a machine, it
         grows one more.</p>
-<pre tabindex="0" role="region" aria-label="The line that counts the machines">heads = toString (lib.length
-  (lib.attrNames config.hosts));</pre>
+<pre tabindex="0" role="region" aria-label="The line that counts the machines">heads = toString (lib.length (lib.attrNames
+  (config.hosts // config.flake
+    .nixOnDroidConfigurations)));</pre>
       <p>So the dragon at the top of this page is the one on my screen.</p>
     </section>
     <section class="tile stack" style="--span: 12">
@@ -109,8 +120,7 @@
         <div><dt>The check-up</dt><dd><code>balaur-status</code> says how a machine is. Every morning, what is new in it
           becomes a note for me.</dd></div>
       </dl>
-      <p>My Android tablet is no head, because it cannot run NixOS. But the server writes it a script with the same editor,
-        colours and Git settings.</p>
+      <p>The tablet has the tools and the notes. The agents and the check-up are only on the two that run NixOS.</p>
     </section>
 
     <h2 id="changes">A change reaches every head</h2>
@@ -138,7 +148,7 @@ sudo nixos-rebuild switch --rollback</pre>
     </section>
     <section class="tile band--lavender stack" style="--span: 6">
       <h3>Every night, newer packages</h3>
-      <p>GitHub takes the newest packages and builds both machines with them. Only if both build do they get them. No
+      <p>GitHub takes the newest packages and builds the machines with them. Only if all of it builds do they get them. No
         machine restarts by itself.</p>
     </section>
     <section class="tile band--carmine stack" style="--span: 6">
