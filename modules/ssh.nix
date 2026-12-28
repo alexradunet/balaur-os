@@ -18,6 +18,7 @@ in
     balaur.keys.login = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHVYb684gwNyrdYjDov2lOcZNKFUMlqVfi+QAG3Qkw09 alex@laptop"
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN9mp2+Ke6zekvKqugm3yLg+KEDNtAn4dbsd4Iei1UsD alex@tablet" # Termux
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnrj7mw+8+icxOb27v4V4vNEGhJQoclgl3n2q0b7xKj alex@phone" # Termux
     ];
     # Only the git repository of ~/Vault (modules/vault).
     balaur.keys.vault = [
