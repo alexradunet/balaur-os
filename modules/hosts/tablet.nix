@@ -23,7 +23,13 @@ let
     {
       system.stateVersion = "24.05"; # the release this began with; never raise it
       time.timeZone = "Europe/Bucharest";
-      nix.extraOptions = "experimental-features = nix-command flakes";
+      nix = {
+        extraOptions = "experimental-features = nix-command flakes";
+        # The Nix that Nix-on-Droid begins with, 2.18. This nixpkgs has 2.35, which cannot build on Android: "getting
+        # pseudoterminal attributes: Permission denied".
+        package =
+          inputs.nix-on-droid.inputs.nixpkgs-for-bootstrap.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nix;
+      };
 
       environment = {
         packages = with pkgs; [
