@@ -17,6 +17,7 @@ in
     # Full logins, with sudo.
     balaur.keys.login = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHVYb684gwNyrdYjDov2lOcZNKFUMlqVfi+QAG3Qkw09 alex@laptop"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHczzpsrF93T2us5chBsZ0nQHUgaKCc3Mj9xQ/GFQFI+ alex@tablet" # Nix-on-Droid
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnrj7mw+8+icxOb27v4V4vNEGhJQoclgl3n2q0b7xKj alex@phone" # Termux
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFtW5kn1jHCKpH4KMLqbRDM1UNeNGcech9fuXvou8tw3 herdr-mobile" # Herdr on Android
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILp/MschAJVBiM6Mr2lltRlNH+mn2GFYp2UfHMzkNXbr herdr-mobile" # Herdr on Android, second key
@@ -24,6 +25,7 @@ in
     # Only the git repository of ~/Vault (modules/vault).
     balaur.keys.vault = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOu3De5UWp1PPC9Hd6AVshee51UXLEwCd9G3PEvN853Y vault@laptop"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID7dRJVf95jIcCXflzMvd4K11ZAQzPb3c8ZUxgqsglu8 vault@tablet" # Nix-on-Droid
     ];
 
     nixos.server = {
