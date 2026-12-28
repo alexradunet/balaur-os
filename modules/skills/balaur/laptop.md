@@ -5,7 +5,7 @@ Alex's own computer, with niri: the screen in front of Alex. Nobody logs in to i
 - **You cannot use root here.** `sudo` asks for Alex's password: never ask for it or handle it. Say exactly what to run
   and why, and ask Alex to run it in a terminal (`balaur-panes` can put it there without Enter). Then read the result.
 - Ask first before anything that touches the firewall, the network or `~/.ssh`.
-- Only here: `foot` (the terminal), `term` (opens one in a zmx session, here or on the server), `nmgui`, `nmtui` and `nmcli` (Wi-Fi), `blueman-manager` and `bluetoothctl` (Bluetooth), `wpctl` and `volume` (sound),
+- Only here: `foot` (the terminal), `term` (opens one that `hc` keeps running, here or on the server), `herdr-app` (Herdr: the same terminals in one window of spaces, tabs and panes), `nmgui`, `nmtui` and `nmcli` (Wi-Fi), `blueman-manager` and `bluetoothctl` (Bluetooth), `wpctl` and `volume` (sound),
   `night` (the night light), `brightnessctl`, `grim` and `slurp` (screenshots), `wtype` and `wlrctl` (keyboard and mouse), LibreWolf.
 
 ## Where to look
@@ -20,7 +20,7 @@ Alex's own computer, with niri: the screen in front of Alex. Nobody logs in to i
 ## Using the screen
 
 Alex sits in front of it: say what you will do first, and do not type while Alex does. Without a working `NIRI_SOCKET` (as in an old
-zmx session), take it and `WAYLAND_DISPLAY` from `systemctl --user show-environment`.
+terminal of `hc`), take it and `WAYLAND_DISPLAY` from `systemctl --user show-environment`.
 
 - **Read**: `niri msg --json windows` (ids, titles, programs), `focused-window`, `workspaces`, `outputs`; `event-stream`
   follows what happens.

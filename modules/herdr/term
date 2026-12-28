@@ -1,0 +1,59 @@
+#!/bin/sh
+# Terminals as niri windows, each a terminal of hc, which keeps it running.
+#   term               a new one here
+#   term HOST          a new one on HOST; it connects again by itself, as after sleep
+#   term [HOST] --back  open a window for each of them that has none
+# Closing a window leaves its terminal running; `exit` ends it. Here, one that sits idle at its prompt without
+# a window is ended when the next terminal opens.
+# The window's app-id says what is in it, for `pane` and niri.kdl: foot.TERMINAL or foot.HOST.TERMINAL
+# Only what `term` started is its own (the label balaur=term): Herdr's and an AI's terminals are left alone.
+set -eu
+usage() { sed -n '3,5p' "$0" >&2; exit 2; }
+
+if [ "${1-}" = --ssh ]; then # what the window of a remote terminal runs
+    while :; do
+        code=0
+        ssh -t -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$2" "hc attach $3" || code=$?
+        [ "$code" -ne 0 ] || exit 0
+        if [ "$code" -ne 255 ]; then # 255 is ssh's own: no connection
+            printf '\nterm: this ended with an error (%s) on %s. Enter closes the window. ' "$code" "$2"
+            read -r _ || :
+            exit "$code"
+        fi
+        sleep 3
+        printf '\033c' # what the lost program had set, such as the mouse
+    done
+fi
+
+host=
+case ${1-} in "" | --back) ;; -*) usage ;; *) host=$1; shift ;; esac
+case $host in *[!A-Za-z0-9_-]*) usage ;; esac
+
+on() { if [ -n "$host" ]; then ssh -o ConnectTimeout=5 "$host" "$@"; else "$@"; fi; }
+app() { echo "foot.${host:+$host.}$1"; }
+window() { # TERMINAL; it keeps nothing of ours open, or whoever runs this would wait for it
+    if [ -n "$host" ]; then setsid -f foot -a "$(app "$1")" term --ssh "$host" "$1" </dev/null >/dev/null 2>&1
+    else setsid -f foot -a "$(app "$1")" hc attach "$1" </dev/null >/dev/null 2>&1; fi
+}
+hidden() { # those without a window here
+    on hc ls --json --label balaur=term | jq -r '.terminals[].address' | while read -r t; do
+        case $t in *[!a-z0-9]*) continue ;; esac
+        pgrep -u "$(id -u)" -f "^foot -a $(app "$t" | sed 's/\./\\./g') " >/dev/null || echo "$t"
+    done
+}
+
+case ${1-} in
+    --back)
+        [ $# -eq 1 ] || usage
+        hidden | while read -r t; do window "$t"; done ;;
+    "")
+        if [ -z "$host" ]; then
+            hidden | while read -r t; do # at its prompt: the shell it started with, and nothing under it
+                pid=$(hc get --json "$t" | jq -r 'select(.pid == .foreground.pid) | .pid')
+                [ -z "$pid" ] || pgrep -P "$pid" >/dev/null || hc kill "$t" >/dev/null 2>&1 || :
+            done
+        fi
+        t=$(on hc run --bg --no-parent --rm --label balaur=term --json | jq -r .address)
+        window "$t" ;;
+    *) usage ;;
+esac

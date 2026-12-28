@@ -3,13 +3,14 @@
 #   pane                    list the terminals; "beside" is the one you get when you name none
 #   pane read [ID] [LINES]  print what a terminal shows; with LINES, that many lines of scrollback too
 #   pane paste [ID]         type one line from stdin into a terminal, without Enter: a person reads it and runs it
-# An ID is a zmx session, such as t3, or HOST:SESSION for one on another machine. "beside" is the terminal window
-# used last on niri, other than yours and barec's; without niri, the only other one that is open, if there is one.
+# An ID is a terminal of hc, such as t3 or a name, or HOST:ID for one on another machine. "beside" is the terminal
+# window used last on niri, other than yours and barec's; without niri, the only other one that someone has open, if
+# there is one.
 set -eu
-me=${ZMX_SESSION-}
+me=${HC_TERMINAL_ID-}
 fail() { echo "pane: $*" >&2; exit 1; }
 
-# A session can be older than the niri that runs now.
+# A terminal can be older than the niri that runs now.
 [ -S "${NIRI_SOCKET-}" ] || NIRI_SOCKET=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^NIRI_SOCKET=//p')
 export NIRI_SOCKET
 windows() { # the terminals on niri, last used first
@@ -17,13 +18,15 @@ windows() { # the terminals on niri, last used first
     niri msg --json windows 2>/dev/null | jq -r 'sort_by(.focus_timestamp.secs, .focus_timestamp.nanos) | reverse | .[]
         | .app_id // "" | select(startswith("foot.")) | ltrimstr("foot.") | sub("\\."; ":")'
 }
-sessions() { # NAME PID CLIENTS DIRECTORY
-    zmx ls 2>/dev/null | awk -F '\t' '/clients=/ { for (i = 1; i <= NF; i++) { gsub(/^ +/, "", $i); k = $i; sub(/=.*/, "", k)
-        w = $i; sub(/^[^=]*=/, "", w); v[k] = w }; sub(/^file:\/\/[^\/]*/, "", v["cwd"]); print v["name"] "\t" v["pid"] "\t" v["clients"] "\t" v["cwd"] }'
+terminals() { # ID NAME PROGRAM DIRECTORY
+    hc ls --json 2>/dev/null | jq -r '.terminals[] | [.address, .name // "-", .agent // "-", .cwd // "-"] | @tsv'
 }
+open() { pgrep -u "$(id -u)" -f "hc attach $1\$" >/dev/null; } # someone looks at it through `hc attach`
 beside=$(windows | awk -v me="$me" '$0 != me && $0 != "barec" { print; exit }')
 if [ -z "$beside" ] && [ ! -S "$NIRI_SOCKET" ]; then
-    beside=$(sessions | awk -F '\t' -v me="$me" '$1 != me && $1 != "barec" && $3 > 0 { n++; s = $1 } END { if (n == 1) print s }')
+    beside=$(terminals | while IFS='	' read -r id name _; do
+        [ "$id" = "$me" ] || [ "$name" = barec ] || { ! open "$id" && ! open "$name"; } || echo "$id"
+    done | awk '{ n++; t = $0 } END { if (n == 1) print t }')
 fi
 
 cmd=${1:-list}
@@ -38,7 +41,6 @@ case $cmd in
 esac
 if [ "$cmd" = read ] || [ "$cmd" = paste ]; then
     [ -n "$to" ] || fail "no terminal beside this one; give an ID from: pane"
-    [ "$to" != "$me" ] || fail "$to is your own terminal"
     case ${to#*:} in "" | *[!A-Za-z0-9_-]*) fail "not an ID: $to" ;; esac
     case $to in
         -*) fail "not an ID: $to" ;;
@@ -46,20 +48,23 @@ if [ "$cmd" = read ] || [ "$cmd" = paste ]; then
             case ${to%%:*} in "" | *[!A-Za-z0-9_-]*) fail "not an ID: $to" ;; esac
             exec ssh -o BatchMode=yes -o ConnectTimeout=5 "${to%%:*}" pane "$cmd" "${to#*:}" "$@" ;;
     esac
-    zmx ls --short 2>/dev/null | grep -Fqx -- "$to" || fail "no terminal $to"
+    id=$(hc get --json "$to" 2>/dev/null | jq -r '.address // empty')
+    [ -n "$id" ] || fail "no terminal $to"
+    to=$id # a name becomes its ID
+    [ "$to" != "$me" ] || fail "$to is your own terminal"
 fi
 
 case $cmd in
     list)
-        mark() { if [ "$1" = "$me" ]; then echo "  <- you"; elif [ "$1" = "$beside" ]; then echo "  <- beside"; fi; }
-        sessions | while IFS='	' read -r name pid clients dir; do
-            [ "$clients" -gt 0 ] || dir="$dir  (no window)"
-            printf '%-20s %-16s %s%s\n' "$name" "$(ps -o comm= --ppid "$pid" | head -n 1)" "$dir" "$(mark "$name")"
+        mark() { if [ "$1" = "$me" ]; then echo "  <- you"; elif [ "$1" = "$beside" ] || [ "$2" = "$beside" ]; then echo "  <- beside"; fi; }
+        terminals | while IFS='	' read -r id name program dir; do
+            [ "$name" = - ] || id="$id $name"
+            printf '%-20s %-16s %s%s\n' "$id" "$program" "$dir" "$(mark "${id% *}" "$name")"
         done
-        windows | grep : | while read -r name; do printf '%-20s %s\n' "$name" "$(mark "$name")"; done || : ;;
+        windows | grep : | while read -r name; do printf '%-20s %s\n' "$name" "$(mark "$name" "")"; done || : ;;
     read)
         # The blank rest of the screen is dropped
-        if [ "${1-0}" -gt 0 ]; then zmx history --scrollback "$1" "$to"; else zmx history --screen "$to"; fi |
+        hc read --lines "${1-0}" "$to" |
             sed 's/ *$//' | awk '/^$/ { blank++; next } { while (blank) { print ""; blank-- } print }' ;;
     paste)
         # Only printable text: no control sequences, and no tab, which a shell would complete. $() drops the last
@@ -69,7 +74,20 @@ case $cmd in
         # One line only: a shell without bracketed paste runs each line as it arrives.
         [ "$(printf '%s\n' "$text" | wc -l)" -eq 1 ] ||
             fail "one line only, since more could run by themselves; join commands with && or paste the name of a script"
-        printf '%s' "$text" | zmx send "$to"
+        # `hc send` presses Enter, so the text is typed as a person's would be: by a viewer of our own, on a terminal
+        # that `script` makes for it, which then leaves with ctrl+\.
+        seen=$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/pane.XXXXXX")
+        mkfifo -m 600 "$seen"
+        trap 'rm -f "$seen"' EXIT
+        {
+            # Nothing before the viewer has drawn: until then its terminal would take ctrl+\ as a signal.
+            dd bs=1 count=1 >/dev/null 2>&1
+            sleep 0.2
+            printf '%s' "$text"
+            sleep 0.3 # ctrl+\ only leaves when it comes alone
+            printf '\034'
+            cat >/dev/null # until the viewer has gone: the end of this input would reach the program as ctrl+d
+        } <"$seen" | script -qec "hc attach $to" /dev/null >"$seen" 2>/dev/null || fail "could not type into $to"
         echo "typed into $to, not run" ;;
     *) sed -n '3,5p' "$0" >&2; exit 2 ;;
 esac

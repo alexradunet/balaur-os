@@ -90,9 +90,7 @@ in
                   print(user(machine, "balaur-status"))
                   user(machine, "balaur-check")
                   user(machine, "inbox")
-                  user(machine, "zmx run main -d echo from-the-session && sleep 2 && pane read main | grep -x from-the-session && cat .ssh/config")
-                  user(machine, "zmx run ends -d true && sleep 2 && zmx kill ends && sleep 3")
-                  machine.fail("coredumpctl list zmx") # it crashed whenever a session ended
+                  user(machine, "hc run --bg --no-parent --name main echo from-the-session && sleep 2 && pane read main | grep -x from-the-session && cat .ssh/config")
                   user(machine, "hx --version && yazi --version && claude --version && jq --version && barec --version")
                   user(machine, "test -e Vault/skills/balaur/SKILL.md && test -e Vault/skills/balaur/machine.md")
                   machine.succeed("jq . /etc/balaur/access.json")
@@ -131,7 +129,7 @@ in
               laptop.wait_until_succeeds("pgrep -u ${user} waybar && pgrep -u ${user} swaybg && pgrep -u ${user} swayidle")
               laptop.sleep(4)
               laptop.send_key("meta_l-ret")
-              laptop.wait_for_file("/home/${user}/.local/state/term/last") # foot itself ends at once without a screen
+              laptop.wait_until_succeeds("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 hc ls --label balaur=term' | grep -F '\"address\"'") # foot itself ends at once without a screen
               laptop.succeed("systemctl --user -M ${user}@ is-active niri waybar swaybg swayidle sunsetr voxtype")
               laptop.wait_until_succeeds("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 voxtype status' | grep idle")
 
@@ -164,7 +162,7 @@ in
                   bar = screen("timeout 2 night bar || true")
                   assert f"\"{shown}\"" in bar, bar
               # Terminals of `term`, here and on the server, read and filled by `pane`; closing one leaves it running.
-              for app, args in ("foot.t2", ""), ("foot.server.laptop-3", "server"):
+              for app, args in ("foot\\.t[0-9]+", ""), ("foot\\.server\\.t[0-9]+", "server"):
                   screen(f"term {args}")
                   laptop.wait_until_succeeds(f"pgrep -u ${user} -f \"^foot -a {app} \"")
                   laptop.sleep(4)
@@ -172,11 +170,12 @@ in
                   screen("echo \"echo pasted-$((40+2))\" | pane paste")
                   assert "pasted-42" in screen("pane read")
               screen("niri msg action close-window")
-              server.wait_until_succeeds("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 zmx ls | grep laptop-3 | grep -q clients=0'")
+              server.wait_until_fails("pgrep -u ${user} -f \"hc attach t[0-9]+$\"")
+              server.succeed("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 hc ls --label balaur=term' | grep -F '\"address\"'")
               screen("term server --back")
-              server.wait_until_succeeds("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 zmx ls | grep laptop-3 | grep -q clients=1'")
+              server.wait_until_succeeds("pgrep -u ${user} -f \"hc attach t[0-9]+$\"")
               screen("barec-window")
-              laptop.wait_until_succeeds("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 zmx ls | grep name=barec | grep -q clients=1'")
+              laptop.wait_until_succeeds("pgrep -u ${user} -f \"hc attach barec$\" && su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 hc get barec'")
               screen("niri msg action spawn -- foot -a yazi yazi")
               laptop.wait_until_succeeds("pgrep -u ${user} -x \"yazi|.yazi-wrapped\"")
               # As a graphical program opens a text file: GLib has to find a terminal for Helix.

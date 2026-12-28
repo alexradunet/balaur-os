@@ -5,7 +5,7 @@ description: Read what is in another terminal, or put text or a command into one
 ---
 # Other terminals
 
-Every terminal window is a zmx session, here (`t3`) or on another machine (`server:laptop-4`).
+Every terminal window is a terminal of `hc` (herdr-core), here (`t3`) or on another machine (`server:t4`).
 
 ```sh
 pane                                      # list the terminals
@@ -20,7 +20,7 @@ name the ID. On the server there is no "beside" when several are open: ask, or l
 
 - **Read only when Alex points at a terminal or the request needs it.** What you read goes to the model provider. If you
   see a password, key or token there, don't repeat it; say that it is on screen.
-- **Paste does not press Enter.** Alex reads the line and runs it. Do not press it for Alex with `zmx send` or `zmx run`
+- **Paste does not press Enter.** Alex reads the line and runs it. Do not press it for Alex with `hc send` or `hc keys`
   unless Alex asks for that command to be run there. To run something for yourself, use your own shell.
 - **One line at a time.** `pane paste` refuses more, because they could run by themselves. Join commands with `&&`, or
   write a script file and paste its name.

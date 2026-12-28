@@ -1,0 +1,8 @@
+#!/bin/sh
+# Copy a file (or stdin) to the clipboard of the machine you sit at: `clip FILE` or `cmd | clip`.
+# Over SSH the terminal does it (OSC 52), through hc's terminal: an AI's shell has no terminal of its own.
+set -eu
+if [ -n "${WAYLAND_DISPLAY-}" ]; then cat -- "${@:--}" | wl-copy; exit; fi
+tty=/dev/tty
+[ -z "${HC_TERMINAL_ID-}" ] || tty=$(readlink "/proc/$(hc get --json "$HC_TERMINAL_ID" | jq .pid)/fd/0")
+printf '\033]52;c;%s\a' "$(cat -- "${@:--}" | base64 -w 0)" > "$tty"
