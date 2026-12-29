@@ -22,7 +22,7 @@ in
         useNautilus = false; # GTK's own file chooser does
       };
       services.gnome.gnome-keyring.enable = false; # nothing here keeps secrets in it
-      # Where a program for the terminal, such as Neovim, opens when a graphical one starts it: GLib does not know foot.
+      # Where a program for the terminal, such as Helix, opens when a graphical one starts it: GLib does not know foot.
       xdg.terminal-exec = {
         enable = true;
         settings.default = [ "foot.desktop" ];

@@ -1,6 +1,6 @@
 # The tablet: how to begin
 
-Read this with `nvim ~/guide.md`. Move with the arrows, or `j` and `k`. `Ctrl+d` and `Ctrl+u` go half a page down and up.
+Read this with `hx ~/guide.md`. Move with the arrows, or `j` and `k`. `Ctrl+d` and `Ctrl+u` go half a page down and up.
 Leave with `:q` and Enter.
 
 ## 1. Before you fly, with a connection
@@ -16,50 +16,49 @@ Then try it in airplane mode:
 ```sh
 go test ./...                         # every line says ok, or "no test files"
 tour                                  # section 5
-nvim ~/guide.md
+hx ~/guide.md
 ```
 
 If `balaur-apply` said that something could not be fetched, run it again.
 
 What needs a connection: `claude`, `barec`, `server`, `balaur-apply`, and Go modules you have not fetched yet.
 
-## 2. Neovim in five minutes
+## 2. Helix in five minutes
 
-`nvim +Tutor` is a lesson of half an hour. It is worth it, and it works offline.
+`hx --tutor` is a lesson of half an hour. It is worth it, and it works offline.
 
-Neovim has modes. The bottom left corner names the one you are in.
+Helix has modes. The bottom left corner names the one you are in: `NOR` (keys are commands), `INS` (you write) or `SEL`.
+In Helix you first select, then act: `w` selects a word, `x` a line, and then `d` cuts it.
 
 | Key | What it does |
 | --- | --- |
 | `i` | write text (insert mode) |
-| `Esc` | back to normal mode, where keys are commands |
+| `Esc` | back to normal mode |
 | `:w` Enter | save |
 | `:q` Enter | close; `:q!` closes without saving |
-| `u`, `Ctrl+r` | undo, redo |
-| `dd`, `yy`, `p` | cut a line, copy a line, paste |
-| `v` | select; then `y` copies and `d` cuts |
+| `u`, `U` | undo, redo |
+| `x` | select the line; again for the next one too |
+| `d`, `y`, `p` | cut, copy, paste |
 | `/word` Enter | search; `n` goes to the next one |
-| `gg`, `G` | the start and the end of the file |
+| `gg`, `ge` | the start and the end of the file |
 
-`Space` begins most other commands. **Press it and wait: a menu shows what can follow.**
+`Space` and `g` begin other commands. **Press one and wait: a menu shows what can follow.**
 
 | Key | What it does |
 | --- | --- |
-| `Space Space` | find a file by its name |
+| `Space f` | find a file by its name |
 | `Space /` | search in all files |
-| `Space e` | the tree of files |
-| `Shift+h`, `Shift+l` | the previous and the next open file |
-| `Space b d` | close this file |
-| `Ctrl+h`, `Ctrl+l` | the window to the left, to the right |
-| `Space g g` | Git (lazygit); `q` leaves it |
-| `Space q q` | leave Neovim |
+| `Space b` | the open files |
+| `gn`, `gp` | the next and the previous open file |
+| `:bc` Enter | close this file |
+| `Space ?` | search in all the commands |
 
 ## 3. Your first Go program
 
 ```sh
 mkdir -p ~/Projects/hello && cd ~/Projects/hello
 go mod init hello
-nvim main.go
+hx main.go
 ```
 
 Press `i` and write:
@@ -74,7 +73,8 @@ func main() {
 
 Press `Esc`, then `:w` and Enter. Saving puts the code in order and adds `import "fmt"` by itself.
 
-`Ctrl+/` opens a terminal below, and closes it again. In it:
+Run it without leaving Helix: `:sh go run .` and Enter shows what it prints. Or press `Ctrl+z` for the terminal, and
+type `fg` to come back:
 
 ```sh
 go run .                              # compile and run
@@ -85,30 +85,31 @@ While you write Go:
 
 | Key | What it does |
 | --- | --- |
-| `K` | what is this? |
+| `Space k` | what is this? |
 | `gd` | go to where it is defined; `Ctrl+o` comes back |
 | `gr` | where it is used |
 | `]d`, `[d` | the next and the previous problem |
-| `Space c d` | the whole text of the problem on this line |
-| `Space c a` | what can be done about it |
-| `Space c r` | rename it everywhere |
+| `Space d` | the list of problems |
+| `Space a` | what can be done about it |
+| `Space r` | rename it everywhere |
+| `Ctrl+c` | make the line a comment, or not |
 
 In a terminal, `go doc strings` and `go doc fmt.Printf` are the manual.
 
 ## 4. Tests
 
-A test is in a file that ends in `_test.go`, in a function that begins with `Test`. In that file:
+A test is in a file that ends in `_test.go`, in a function that begins with `Test`.
 
-| Key | What it does |
-| --- | --- |
-| `Space t r` | run the test under the cursor |
-| `Space t t` | run all the tests of the file |
-| `Space t s` | the list of tests, with what passed |
-| `Space t o` | what the test printed |
+```sh
+go test                               # the tests of this folder
+go test -v                            # and what each one says
+go test -run TestHello                # only this one
+go test ./...                         # those of the folders below too
+```
 
-In a terminal: `go test`, or `go test -v` for more.
+In Helix: `:sh go test`.
 
-The debugger (`Space d`) does not work on Android. Print with `fmt.Println`, or write a test.
+There is no debugger here: it does not work on Android. Print with `fmt.Println`, or write a test.
 
 ## 5. What to learn from
 
@@ -127,7 +128,7 @@ answering, Android has put the terminal to sleep: hold a wakelock, from the term
 
 ```sh
 cd ~/Projects/learn-go-with-tests
-nvim SUMMARY.md                       # the chapters; begin with hello-world.md
+hx SUMMARY.md                       # the chapters; begin with hello-world.md
 ```
 
 `gf` with the cursor on a file's name opens it. Write your own answers in a folder of their own, such as

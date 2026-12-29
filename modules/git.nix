@@ -9,6 +9,9 @@
     };
   };
 
+  # Git in a window of its own: `lazygit`.
+  home.base.programs.lazygit.enable = true;
+
   # Logging in is by hand, on each machine: the token can reach every repository of the account.
   home.base.programs.gh = {
     enable = true; # with git's credential helper

@@ -1,5 +1,5 @@
 # The tablet: Android, with Nix-on-Droid (github.com/nix-community/nix-on-droid), which is Nix in a terminal and no
-# NixOS. So this is its whole configuration, and of the features it has those of `home.base`: Neovim, Go, Yazi, git, gh
+# NixOS. So this is its whole configuration, and of the features it has those of `home.base`: Helix, Go, Yazi, git, gh
 # and the SSH configuration. What NixOS gives the others, such as Claude Code and barec, it names itself. It is a client
 # of the server that can also write and build Go offline (README: The tablet):
 #   balaur-apply   switch to the newest main
@@ -35,7 +35,9 @@ let
           { doInstallCheck = false; };
       barec = inputs.barec.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs {
         doCheck = false;
-        preHook = cpWithoutMode;
+        # proot does not know the system call (fchmodat2) with which cp gives a folder it made its permissions, and the usual
+        # copy of the source fails. Into a folder that is there already it goes well.
+        unpackPhase = "mkdir source; cp -r --no-preserve=mode $src/. source; cd source";
       };
     in
     {
@@ -79,8 +81,8 @@ let
         etc."vault-sync.gitignore".source = ../vault/gitignore;
         etcBackupExtension = ".before-balaur";
         sessionVariables = {
-          EDITOR = "nvim";
-          VISUAL = "nvim";
+          EDITOR = "hx";
+          VISUAL = "hx";
           BAREC_HOST = "tablet"; # the folder of its sessions in the vault
         };
         motd = null;
@@ -140,38 +142,6 @@ let
       };
     };
 
-  # proot does not know the system call (fchmodat2) with which cp and tar give what they made its permissions: "No such
-  # file or directory". So what the tablet has to build itself, because no cache has it, copies without them.
-  cpWithoutMode = ''cp() { command cp --no-preserve=mode "$@"; }'';
-  # Neovim's plugins are such: no cache has most of them for ARM. Nix itself unpacks their sources, without tar.
-  overlay = _: prev: {
-    vimPlugins = prev.vimPlugins.extend (
-      _:
-      lib.mapAttrs (
-        _: plugin:
-        if !(lib.isDerivation plugin && plugin ? overrideAttrs) then
-          plugin
-        else
-          plugin.overrideAttrs (old: {
-            preHook = cpWithoutMode;
-            src =
-              if
-                lib.any (end: lib.hasSuffix end (old.src.url or "")) [
-                  ".tar.gz"
-                  ".zip"
-                ]
-              then
-                fetchTarball {
-                  inherit (old.src) url;
-                  sha256 = old.src.outputHash;
-                }
-              else
-                old.src;
-          })
-      )
-    );
-  };
-
   # Android's own processors are ARM. On x86 it is the same configuration, for the other machines to build and check.
   on =
     system: modules:
@@ -179,7 +149,6 @@ let
       pkgs = import inputs.nixpkgs {
         inherit system;
         config.allowUnfreePredicate = pkg: lib.getName pkg == "claude-code";
-        overlays = [ overlay ];
       };
       modules = [ tablet ] ++ modules;
     };
