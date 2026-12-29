@@ -89,8 +89,8 @@ If it does not come back: OVHcloud's console, or its rescue mode, and the copy. 
 
 An Android tablet cannot run NixOS. It runs [Nix-on-Droid](https://github.com/nix-community/nix-on-droid#readme) (from
 F-Droid): Nix in a terminal, which builds `modules/hosts/tablet.nix`. That gives it this Neovim, Yazi, git and SSH
-configuration, the colours and the vault, so that it also works offline, with Claude Code, barec and a C compiler. Once, in
-the app, after its first start:
+configuration, the colours and the vault, so that it also works offline, with Go, Claude Code and barec. Once, in the app,
+after its first start:
 
 1. ```sh
    nix-on-droid switch --flake github:alexradunet/balaur-os#tablet
@@ -113,9 +113,9 @@ checkout. `nix-on-droid rollback` goes back. The other machines cannot build it 
 `~/Vault` syncs there too (Vault, "For a new machine"), every 5 minutes while a terminal is open: there are no timers.
 Before you close it, `vault-sync` does it at once.
 
-C needs no connection: `nvim hello.c`, `gcc -Wall -g hello.c -o hello`, `./hello`; also `make`, and `man 3 printf` for the
-library. The agents do need one. Log in to `claude` once; barec gets its settings and key from the vault, once that has
-been joined and a new terminal opened.
+Go needs no connection either, but for modules it has not fetched yet: `go mod init hello`, `nvim main.go`, `go run .`, and
+`go doc fmt.Printf` for the library. The agents do need one. Log in to `claude` once; barec gets its settings and key from
+the vault, once that has been joined and a new terminal opened.
 
 ## Keys
 

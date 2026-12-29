@@ -1,7 +1,7 @@
 # The tablet: Android, with Nix-on-Droid (github.com/nix-community/nix-on-droid), which is Nix in a terminal and no
-# NixOS. So this is its whole configuration, and of the features it has those of `home.base`: Neovim, Yazi, git, gh and
-# the SSH configuration. What NixOS gives the others, such as Claude Code and barec, it names itself. It is a client of
-# the server that can also write and compile C offline (README: The tablet):
+# NixOS. So this is its whole configuration, and of the features it has those of `home.base`: Neovim, Go, Yazi, git, gh
+# and the SSH configuration. What NixOS gives the others, such as Claude Code and barec, it names itself. It is a client
+# of the server that can also write and build Go offline (README: The tablet):
 #   balaur-apply   switch to the newest main
 #   server         a terminal on the server that connects again by itself
 #   vault-sync     as on the others; vault-watch runs it, because there are no timers
@@ -64,11 +64,6 @@ let
           openssh
           procps
           util-linux
-
-          # C, also offline. `man` is Home Manager's; these are its pages on C and Linux.
-          gcc
-          gnumake
-          man-pages
 
           claude-code
           barec

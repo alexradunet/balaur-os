@@ -28,7 +28,7 @@ when something is wrong. A command written with `sudo` needs root: `machine.md` 
 | Alex's notes, your memory and skills | `~/Vault`, kept in step with the other machines by `vault-sync` |
 | barec's settings | `~/.config/barec/config.json`; set on the server, and the vault carries them to the others |
 
-Tools: `nvim` (Neovim with LazyVim, the editor), `lazygit`, `yazi` (files; Alex starts it with `y`), `hc` (herdr-core: keeps terminals running), `clip` (copy a file or stdin), `pane` (other terminals), `git`,
+Tools: `nvim` (Neovim with LazyVim, the editor), `go` (what Alex develops in), `lazygit`, `yazi` (files; Alex starts it with `y`), `hc` (herdr-core: keeps terminals running), `clip` (copy a file or stdin), `pane` (other terminals), `git`,
 `curl`, `jq`. For anything else, once: `nix shell nixpkgs#NAME -c COMMAND`. It installs nothing.
 A program downloaded from elsewhere mostly does not run on NixOS, unless it is statically linked.
 

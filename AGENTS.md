@@ -6,7 +6,7 @@ machine is a head.
 - **server**: headless, reached over SSH (an OVHcloud VPS).
 - **laptop**: niri on its own hardware.
 - **tablet**: Android with Nix-on-Droid, which is Nix in a terminal and no NixOS. All of it is `modules/hosts/tablet.nix`;
-  of the features it has only `home.base`, and it names Claude Code, barec and the C compiler itself. No push reaches it:
+  of the features it has only `home.base`, and it names Claude Code and barec itself. No push reaches it:
   Alex runs `balaur-apply` there.
 
 `hostname` says which one you are on. Unless Alex names another target, a request means the machine you are on.

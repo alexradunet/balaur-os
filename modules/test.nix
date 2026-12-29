@@ -94,7 +94,7 @@ in
                   user(machine, "balaur-check")
                   user(machine, "inbox")
                   user(machine, "hc run --bg --no-parent --name main echo from-the-session && sleep 2 && pane read main | grep -x from-the-session && cat .ssh/config")
-                  user(machine, "nvim --version && yazi --version && claude --version && jq --version && barec --version")
+                  user(machine, "nvim --version && yazi --version && claude --version && jq --version && barec --version && go version")
                   user(machine, "test -e Vault/skills/balaur/SKILL.md && test -e Vault/skills/balaur/machine.md")
                   machine.succeed("jq . /etc/balaur/access.json")
                   assert "0 loaded" in machine.succeed("systemctl --failed")
@@ -105,7 +105,7 @@ in
               user(laptop, f"{tablet} bash -n ${self'.checks.tablet}/home/home-files/.profile")
               user(laptop, f"{tablet} nvim --version && {tablet} inbox")
               user(laptop, f"{tablet} TERM=foot clear && {tablet} claude --version && {tablet} barec --version")
-              user(laptop, f"cd /tmp/tablet && echo \"int main(void) {{ return 0; }}\" > a.c && {tablet} make CC=gcc a && ./a && {tablet} man -w 3 printf")
+              user(laptop, f"cd /tmp/tablet && printf \"package main\\nimport _ \\\"net/http\\\"\\nfunc main() {{ println(42) }}\\n\" > a.go && {tablet} GOENV=${self'.checks.tablet}/home/home-files/.config/go/env go build a.go && ./a && {tablet} gopls version")
               key = user(laptop, f"{tablet} vault-sync key 2>/dev/null").strip()
               assert key.endswith("vault@tablet"), key
               server.succeed(
