@@ -20,7 +20,7 @@ let
     ".config/foot"
     ".config/gh/config.yml"
     ".config/git/config"
-    ".config/helix/config.toml"
+    ".config/nvim"
     ".config/fuzzel"
     ".config/niri"
     ".config/waybar"

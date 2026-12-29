@@ -1,5 +1,5 @@
 # The tablet: Android, with Nix-on-Droid (github.com/nix-community/nix-on-droid), which is Nix in a terminal and no
-# NixOS. So this is its whole configuration, and of the features it has those of `home.base`: Helix, Yazi, git, gh and
+# NixOS. So this is its whole configuration, and of the features it has those of `home.base`: Neovim, Yazi, git, gh and
 # the SSH configuration. What NixOS gives the others, such as Claude Code and barec, it names itself. It is a client of
 # the server that can also write and compile C offline (README: The tablet):
 #   balaur-apply   switch to the newest main
@@ -86,8 +86,8 @@ let
         etc."vault-sync.gitignore".source = ../vault/gitignore;
         etcBackupExtension = ".before-balaur";
         sessionVariables = {
-          EDITOR = "hx";
-          VISUAL = "hx";
+          EDITOR = "nvim";
+          VISUAL = "nvim";
           BAREC_HOST = "tablet"; # the folder of its sessions in the vault
         };
         motd = null;

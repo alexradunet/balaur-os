@@ -94,7 +94,7 @@ in
                   user(machine, "balaur-check")
                   user(machine, "inbox")
                   user(machine, "hc run --bg --no-parent --name main echo from-the-session && sleep 2 && pane read main | grep -x from-the-session && cat .ssh/config")
-                  user(machine, "hx --version && yazi --version && claude --version && jq --version && barec --version")
+                  user(machine, "nvim --version && yazi --version && claude --version && jq --version && barec --version")
                   user(machine, "test -e Vault/skills/balaur/SKILL.md && test -e Vault/skills/balaur/machine.md")
                   machine.succeed("jq . /etc/balaur/access.json")
                   assert "0 loaded" in machine.succeed("systemctl --failed")
@@ -103,7 +103,7 @@ in
               laptop.succeed("install -d -o ${user} /tmp/tablet")
               tablet = "env HOME=/tmp/tablet PATH=${self'.checks.tablet}/programs/bin"
               user(laptop, f"{tablet} bash -n ${self'.checks.tablet}/home/home-files/.profile")
-              user(laptop, f"{tablet} hx --version && {tablet} inbox")
+              user(laptop, f"{tablet} nvim --version && {tablet} inbox")
               user(laptop, f"{tablet} TERM=foot clear && {tablet} claude --version && {tablet} barec --version")
               user(laptop, f"cd /tmp/tablet && echo \"int main(void) {{ return 0; }}\" > a.c && {tablet} make CC=gcc a && ./a && {tablet} man -w 3 printf")
               key = user(laptop, f"{tablet} vault-sync key 2>/dev/null").strip()
@@ -182,9 +182,9 @@ in
               laptop.wait_until_succeeds("pgrep -u ${user} -f \"hc attach barec$\" && su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 hc get barec'")
               screen("niri msg action spawn -- foot -a yazi yazi")
               laptop.wait_until_succeeds("pgrep -u ${user} -x \"yazi|.yazi-wrapped\"")
-              # As a graphical program opens a text file: GLib has to find a terminal for Helix.
-              screen("niri msg action spawn -- ${pkgs.glib.bin}/bin/gio launch /etc/profiles/per-user/${user}/share/applications/Helix.desktop")
-              laptop.wait_until_succeeds("pgrep -u ${user} -x \"hx|.hx-wrapped\"")
+              # As a graphical program opens a text file: GLib has to find a terminal for Neovim.
+              screen("niri msg action spawn -- ${pkgs.glib.bin}/bin/gio launch /etc/profiles/per-user/${user}/share/applications/nvim.desktop")
+              laptop.wait_until_succeeds("pgrep -u ${user} -x \"nvim|.nvim-wrapped\"")
               for program, app in ("nmgui", "com.network.manager"), ("blueman-manager", "blueman-manager"):
                   screen(f"niri msg action spawn -- {program}")
                   laptop.wait_until_succeeds(f"su - ${user} -c 'NIRI_SOCKET=$(ls /run/user/1000/niri.wayland-2.*.sock) niri msg --json windows' | grep -F {app}")
