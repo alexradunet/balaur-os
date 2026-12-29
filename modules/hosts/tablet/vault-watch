@@ -1,11 +1,12 @@
 #!/bin/sh
-# Sync ~/Vault every 5 minutes while a terminal is open: the tablet has no timers. Each new terminal starts it
-# (profile.sh), and only one runs.
+# Sync ~/Vault, and take barec's settings from it, every 5 minutes while a terminal is open: the tablet has no timers.
+# Each new terminal starts it (profile.sh), and only one runs.
 state=$HOME/.local/state/balaur
 mkdir -p "$state"
 exec 8> "$state/vault-watch.lock"
 flock -n 8 || exit 0
 while pgrep -x bash >/dev/null; do
     vault-sync 8>&-
+    barec-config
     sleep 300 8>&-
 done

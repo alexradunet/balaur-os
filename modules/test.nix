@@ -42,6 +42,8 @@ in
           ];
           nixpkgs.hostPlatform = "x86_64-linux";
           users.users.${user}.password = "test";
+          # On eth1 nobody answers DHCP: NetworkManager would give up after 45 seconds and take the address from the test away.
+          networking.networkmanager.unmanaged = [ "eth1" ];
           virtualisation = {
             memorySize = 3072; # dictation holds its model in memory
             qemu.options = [ "-vga none -device virtio-gpu-pci" ];
@@ -102,6 +104,8 @@ in
               tablet = "env HOME=/tmp/tablet PATH=${self'.checks.tablet}/programs/bin"
               user(laptop, f"{tablet} bash -n ${self'.checks.tablet}/home/home-files/.profile")
               user(laptop, f"{tablet} hx --version && {tablet} inbox")
+              user(laptop, f"{tablet} TERM=foot clear && {tablet} claude --version && {tablet} barec --version")
+              user(laptop, f"cd /tmp/tablet && echo \"int main(void) {{ return 0; }}\" > a.c && {tablet} make CC=gcc a && ./a && {tablet} man -w 3 printf")
               key = user(laptop, f"{tablet} vault-sync key 2>/dev/null").strip()
               assert key.endswith("vault@tablet"), key
               server.succeed(
@@ -171,6 +175,7 @@ in
               screen("niri msg action close-window")
               server.wait_until_fails("pgrep -u ${user} -f \"hc attach t[0-9]+$\"")
               server.succeed("su - ${user} -c 'XDG_RUNTIME_DIR=/run/user/1000 hc ls --label balaur=term' | grep -F '\"address\"'")
+              laptop.wait_until_fails("pgrep -u ${user} -f \"^foot -a foot\\.server\\.\"") # --back leaves out what still has a window
               screen("term server --back")
               server.wait_until_succeeds("pgrep -u ${user} -f \"hc attach t[0-9]+$\"")
               screen("barec-window")

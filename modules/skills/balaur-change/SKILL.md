@@ -5,7 +5,8 @@ description: Make a lasting change to this machine (install a program, a setting
 ---
 # A lasting change to this machine
 
-Everything is in `~/Projects/balaur-os`, as NixOS modules. Read its `AGENTS.md` first.
+Everything is in `~/Projects/balaur-os`, as NixOS modules. Read its `AGENTS.md` first. The tablet is no NixOS: a change
+to it goes in `modules/hosts/tablet.nix`, and `balaur-apply` takes the place of `nixos-rebuild`.
 
 1. `balaur-status`, and `git status` in the repository. If there is uncommitted work, tell Alex before adding to it.
 2. Find the feature's file in `modules/`, or make a new one: every `.nix` file there is imported by itself. A feature

@@ -1,6 +1,7 @@
 # The tablet: Android, with Nix-on-Droid (github.com/nix-community/nix-on-droid), which is Nix in a terminal and no
 # NixOS. So this is its whole configuration, and of the features it has those of `home.base`: Helix, Yazi, git, gh and
-# the SSH configuration. It is a client of the server that can also edit offline (README: The tablet):
+# the SSH configuration. What NixOS gives the others, such as Claude Code and barec, it names itself. It is a client of
+# the server that can also write and compile C offline (README: The tablet):
 #   balaur-apply   switch to the newest main
 #   server         a terminal on the server that connects again by itself
 #   vault-sync     as on the others; vault-watch runs it, because there are no timers
@@ -19,6 +20,22 @@ let
     { pkgs, ... }:
     let
       script = name: file: pkgs.writeScriptBin name (builtins.readFile file);
+      # Android calls every device localhost.
+      hostScript =
+        name: file:
+        pkgs.writeScriptBin name (
+          lib.replaceStrings [ "$(hostname)" ] [ "tablet" ] (builtins.readFile file)
+        );
+
+      # No cache has these two, so the tablet builds them. Without their tests, which the other machines run: Android
+      # denies a build its pseudoterminals (nix.package below), and one failed test would stop the whole switch.
+      claude-code =
+        (pkgs.callPackage "${inputs.nixpkgs-unstable}/pkgs/by-name/cl/claude-code/package.nix" { })
+        .overrideAttrs
+          { doInstallCheck = false; };
+      barec = inputs.barec.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs {
+        doCheck = false;
+      };
     in
     {
       system.stateVersion = "24.05"; # the release this began with; never raise it
@@ -40,17 +57,24 @@ let
           gnugrep
           gnused
           jq
+          ncurses # clear
           openssh
           procps
           util-linux
 
+          # C, also offline. `man` is Home Manager's; these are its pages on C and Linux.
+          gcc
+          gnumake
+          man-pages
+
+          claude-code
+          barec
+          (hostScript "barec-config" ../barec/barec-config)
+
           (script "inbox" ../status/inbox)
           (script "server" ./tablet/server)
           (script "vault-watch" ./tablet/vault-watch)
-          # Android calls every device localhost.
-          (writeScriptBin "vault-sync" (
-            lib.replaceStrings [ "host=$(hostname)" ] [ "host=tablet" ] (builtins.readFile ../vault/vault-sync)
-          ))
+          (hostScript "vault-sync" ../vault/vault-sync)
           # Not what GitHub had an hour ago, which Nix remembers.
           (writeShellScriptBin "balaur-apply" ''
             exec nix-on-droid switch --option tarball-ttl 0 --flake "''${1:-github:${repo}}#tablet"
@@ -61,6 +85,7 @@ let
         sessionVariables = {
           EDITOR = "hx";
           VISUAL = "hx";
+          BAREC_HOST = "tablet"; # the folder of its sessions in the vault
         };
         motd = null;
       };
@@ -85,9 +110,12 @@ let
           # What every new terminal does; also Yazi's `y`.
           programs.bash = {
             enable = true;
-            profileExtra = builtins.readFile ./tablet/profile.sh;
+            profileExtra = builtins.readFile ./tablet/profile.sh + builtins.readFile ../barec/barec.sh;
           };
-          home.file.".termux/termux.properties".source = ./tablet/termux.properties;
+          home.file = {
+            ".termux/termux.properties".source = ./tablet/termux.properties;
+            "Vault/skills/balaur/machine.md".source = ../skills/balaur/tablet.md;
+          };
         };
       };
     };
@@ -96,7 +124,10 @@ let
   on =
     system: modules:
     inputs.nix-on-droid.lib.nixOnDroidConfiguration {
-      pkgs = import inputs.nixpkgs { inherit system; };
+      pkgs = import inputs.nixpkgs {
+        inherit system;
+        config.allowUnfreePredicate = pkg: lib.getName pkg == "claude-code";
+      };
       modules = [ tablet ] ++ modules;
     };
 in

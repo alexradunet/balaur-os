@@ -1,13 +1,13 @@
 ---
 name: balaur
-description: What this machine is (one of Alex's two NixOS machines), where things are, how to find out what is wrong
-  with it, and what to ask first. Read before any task about this machine, its config, software or files.
+description: What this machine is (one of Alex's machines: server, laptop or tablet), where things are, how to find out
+  what is wrong with it, and what to ask first. Read before any task about this machine, its config, software or files.
 ---
 # This machine
 
 One head of Balaur OS: Alex's machines are one dragon, with one git repository as its body and each machine a head. This
-one is `server` (a VPS, reached over SSH) or `laptop` (niri); `hostname` says which. Both run NixOS and are built from that
-repository.
+one is `server` (a VPS, reached over SSH), `laptop` (niri) or the tablet (Android, where `hostname` says `localhost`). The
+first two run NixOS, and what follows is written for them; the tablet has only Nix, and its `machine.md` says what differs.
 
 **Read `~/Vault/skills/balaur/machine.md` now.** It says how root works here, what else to ask first, and where to look
 when something is wrong. A command written with `sudo` needs root: `machine.md` says whether you run it or Alex does.
@@ -25,8 +25,8 @@ when something is wrong. A command written with `sudo` needs root: `machine.md` 
 | What | Where |
 |---|---|
 | barec, the program you may be | built by Nix from `github:alexradunet/barec-ai-harness`, at the commit in `flake.lock`; newer every night |
-| Alex's notes, your memory and skills | `~/Vault`, kept in step with the other machine by `vault-sync` |
-| barec's settings | `~/.config/barec/config.json`; set on the server, and the vault carries them to the laptop |
+| Alex's notes, your memory and skills | `~/Vault`, kept in step with the other machines by `vault-sync` |
+| barec's settings | `~/.config/barec/config.json`; set on the server, and the vault carries them to the others |
 
 Tools: `hx` (Helix, the editor), `yazi` (files; Alex starts it with `y`), `hc` (herdr-core: keeps terminals running), `clip` (copy a file or stdin), `pane` (other terminals), `git`,
 `curl`, `jq`. For anything else, once: `nix shell nixpkgs#NAME -c COMMAND`. It installs nothing.
