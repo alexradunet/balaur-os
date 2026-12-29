@@ -35,9 +35,7 @@ let
           { doInstallCheck = false; };
       barec = inputs.barec.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs {
         doCheck = false;
-        # proot does not know the system call (fchmodat2) with which cp gives a copied folder its permissions, and the usual
-        # copy of the source fails. This one leaves them alone.
-        unpackPhase = "mkdir source; cp -r --no-preserve=mode $src/. source; cd source";
+        preHook = cpWithoutMode;
       };
     in
     {
@@ -142,6 +140,38 @@ let
       };
     };
 
+  # proot does not know the system call (fchmodat2) with which cp and tar give what they made its permissions: "No such
+  # file or directory". So what the tablet has to build itself, because no cache has it, copies without them.
+  cpWithoutMode = ''cp() { command cp --no-preserve=mode "$@"; }'';
+  # Neovim's plugins are such: no cache has most of them for ARM. Nix itself unpacks their sources, without tar.
+  overlay = _: prev: {
+    vimPlugins = prev.vimPlugins.extend (
+      _:
+      lib.mapAttrs (
+        _: plugin:
+        if !(lib.isDerivation plugin && plugin ? overrideAttrs) then
+          plugin
+        else
+          plugin.overrideAttrs (old: {
+            preHook = cpWithoutMode;
+            src =
+              if
+                lib.any (end: lib.hasSuffix end (old.src.url or "")) [
+                  ".tar.gz"
+                  ".zip"
+                ]
+              then
+                fetchTarball {
+                  inherit (old.src) url;
+                  sha256 = old.src.outputHash;
+                }
+              else
+                old.src;
+          })
+      )
+    );
+  };
+
   # Android's own processors are ARM. On x86 it is the same configuration, for the other machines to build and check.
   on =
     system: modules:
@@ -149,6 +179,7 @@ let
       pkgs = import inputs.nixpkgs {
         inherit system;
         config.allowUnfreePredicate = pkg: lib.getName pkg == "claude-code";
+        overlays = [ overlay ];
       };
       modules = [ tablet ] ++ modules;
     };
