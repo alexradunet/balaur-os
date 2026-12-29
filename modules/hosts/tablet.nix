@@ -35,6 +35,9 @@ let
           { doInstallCheck = false; };
       barec = inputs.barec.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs {
         doCheck = false;
+        # proot does not know the system call (fchmodat2) with which cp gives a copied folder its permissions, and the usual
+        # copy of the source fails. This one leaves them alone.
+        unpackPhase = "mkdir source; cp -r --no-preserve=mode $src/. source; cd source";
       };
     in
     {
