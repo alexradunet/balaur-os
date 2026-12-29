@@ -110,23 +110,33 @@ let
             enable = true;
             profileExtra = builtins.readFile ./tablet/profile.sh + builtins.readFile ../barec/barec.sh;
           };
-          # To learn Go from, also offline: cloned once, and Alex's own from then on. Without a connection the switch goes on,
-          # and the next one tries again.
+          # To learn Go from, also offline: fetched once, and Alex's own from then on. Without a connection the switch goes
+          # on, and the next one tries again.
           home.activation.learnGo = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
             export GIT_SSL_CAINFO=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-            for repo in quii/learn-go-with-tests dariubs/GoBooks; do
-              to=$HOME/Projects/''${repo#*/}
-              [ -e "$to" ] || run ${pkgs.git}/bin/git clone --depth 1 "https://github.com/$repo.git" "$to" ||
-                echo "$repo could not be cloned; the next balaur-apply tries again"
-            done
-            # The modules its code needs.
+            later() { echo "$1 could not be fetched; the next balaur-apply tries again"; }
+            clone() { # OWNER/REPO FOLDER
+              [ -e "$2" ] || run ${pkgs.git}/bin/git clone --depth 1 "https://github.com/$1.git" "$2" || later "$1"
+            }
+            clone dariubs/GoBooks "$HOME/Projects/GoBooks"
+            clone quii/learn-go-with-tests "$HOME/Projects/learn-go-with-tests"
             [ ! -e "$HOME/Projects/learn-go-with-tests/go.mod" ] ||
-              run ${pkgs.go}/bin/go -C "$HOME/Projects/learn-go-with-tests" mod download ||
-              echo "the modules of learn-go-with-tests could not be fetched; the next balaur-apply tries again"
+              run ${pkgs.go}/bin/go -C "$HOME/Projects/learn-go-with-tests" mod download || later "what learn-go-with-tests needs"
+
+            # The Go tour, `tour`. Some of its exercises import golang.org/x/tour, which it looks for only there. What it is
+            # built from is 400 MB, and goes again.
+            clone golang/tour "$HOME/go/src/golang.org/x/tour"
+            if [ ! -e "$HOME/go/bin/tour" ]; then
+              modules=$(mktemp -d)
+              GOMODCACHE=$modules run ${pkgs.go}/bin/go install -modcacherw golang.org/x/website/tour@latest || later "the Go tour"
+              rm -rf "$modules"
+            fi
           '';
+          home.sessionPath = [ "$HOME/go/bin" ]; # what `go install` makes
           home.file = {
             ".termux/termux.properties".source = ./tablet/termux.properties;
             "Vault/skills/balaur/machine.md".source = ../skills/balaur/tablet.md;
+            "guide.md".source = ./tablet/guide.md; # for Alex: how to begin
           };
         };
       };
