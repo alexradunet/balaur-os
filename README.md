@@ -117,6 +117,10 @@ Go needs no connection either, but for modules it has not fetched yet: `go mod i
 `go doc fmt.Printf` for the library. The agents do need one. Log in to `claude` once; barec gets its settings and key from
 the vault, once that has been joined and a new terminal opened.
 
+To learn Go from, the switch clones [learn-go-with-tests](https://github.com/quii/learn-go-with-tests), a book with its code,
+and [GoBooks](https://github.com/dariubs/GoBooks), a list of books, to `~/Projects`. They are only cloned, never updated.
+Before going offline, `go test ./...` once in the first: it compiles what the later ones reuse.
+
 ## Keys
 
 Only the server takes SSH logins: keys only, never root, and only those in `modules/ssh.nix`. `~/.ssh/authorized_keys`

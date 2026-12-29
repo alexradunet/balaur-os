@@ -103,13 +103,27 @@ let
       home-manager = {
         useGlobalPkgs = true;
         backupFileExtension = "before-balaur";
-        config = {
+        config = { lib, ... }: {
           imports = [ base ];
           # What every new terminal does; also Yazi's `y`.
           programs.bash = {
             enable = true;
             profileExtra = builtins.readFile ./tablet/profile.sh + builtins.readFile ../barec/barec.sh;
           };
+          # To learn Go from, also offline: cloned once, and Alex's own from then on. Without a connection the switch goes on,
+          # and the next one tries again.
+          home.activation.learnGo = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+            export GIT_SSL_CAINFO=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+            for repo in quii/learn-go-with-tests dariubs/GoBooks; do
+              to=$HOME/Projects/''${repo#*/}
+              [ -e "$to" ] || run ${pkgs.git}/bin/git clone --depth 1 "https://github.com/$repo.git" "$to" ||
+                echo "$repo could not be cloned; the next balaur-apply tries again"
+            done
+            # The modules its code needs.
+            [ ! -e "$HOME/Projects/learn-go-with-tests/go.mod" ] ||
+              run ${pkgs.go}/bin/go -C "$HOME/Projects/learn-go-with-tests" mod download ||
+              echo "the modules of learn-go-with-tests could not be fetched; the next balaur-apply tries again"
+          '';
           home.file = {
             ".termux/termux.properties".source = ./tablet/termux.properties;
             "Vault/skills/balaur/machine.md".source = ../skills/balaur/tablet.md;
