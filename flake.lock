@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798501120,
-        "narHash": "sha256-KZuKstoUdzWMQ9kjkwQ1KlHplud1z4cAiDRUQs2BV3k=",
+        "lastModified": 1798633008,
+        "narHash": "sha256-Lg9cYWpxV6FYPmKAcqiVk0MvoDw4cQHdABx15uMd0QQ=",
         "owner": "alexradunet",
         "repo": "barec-ai-harness",
-        "rev": "6909d27b12901e75ba577379432eee7ec4f03156",
+        "rev": "337bb74a677734d30d91a7f68f542cb3d4b9f88f",
         "type": "github"
       },
       "original": {
@@ -167,11 +167,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1798525466,
-        "narHash": "sha256-AV/dLwfn0HGrHFC0+CuFF8jTvdygZOooMIMN8dcycwc=",
+        "lastModified": 1798627441,
+        "narHash": "sha256-uL+VwtefSFGHFkQv2/jqwzHQB7WsnK2KZAVAA5dggV8=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "2b3e32f383b898dd2d63f0133062d3f176925674",
+        "rev": "02a9f7a576edafdffba565cbfd9fabf5996e88f6",
         "type": "github"
       },
       "original": {
@@ -216,11 +216,11 @@
     "nixpkgs-unstable": {
       "flake": false,
       "locked": {
-        "lastModified": 1798465808,
-        "narHash": "sha256-5MIUMnEVzI7fB5zVYtp7fVQCyDzDlwexov826oEZs/E=",
+        "lastModified": 1798585937,
+        "narHash": "sha256-cFFBlN1oB3vUYCTO5xXnLITRXejvLt/Nu7qx63hJFRs=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "c4761e97a7a1219b83355ea42658cecc5f6d9b40",
+        "rev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
         "type": "github"
       },
       "original": {
