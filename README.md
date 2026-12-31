@@ -174,7 +174,8 @@ builds it from barec's `main`, runs its tests, and the nightly update brings its
 are made on the server, in `~/.config/barec/config.json`, and the vault carries them to the others, with the API key in
 `~/Vault/.barec/env/`. That key is in the vault's history for good: revoke it at its provider if it leaks.
 
-To build a change to barec: `nix build` in `~/Projects/barec-ai-harness`, or `nix develop` there, then `make`. To try it on this
+To build a change to barec: `nix build` in `~/Projects/barec-ai-harness`, which also runs its tests, or for a quick one
+`go build -o build/barec ./cmd/barec` there. To try it on this
 machine before it is pushed, add `--override-input barec ~/Projects/barec-ai-harness` to `nixos-rebuild`. What barec and Claude
 Code know about these machines is in `modules/skills/`.
 
